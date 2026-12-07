@@ -150,6 +150,9 @@ func Build(graph model.Graph, report analysis.Report, catalog Catalog, now time.
 			"If validation fails, stop changes, preserve source data, and follow the independently verified rollback procedure.",
 		},
 	}
+	if report.InferredCount > 0 {
+		plan.Checks = append(plan.Checks, "Verify possible dependencies separately. The restore order covers observed relationships.")
+	}
 	for id := range external {
 		plan.Prerequisites = append(plan.Prerequisites, id)
 	}

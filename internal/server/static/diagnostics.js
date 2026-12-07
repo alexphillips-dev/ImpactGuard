@@ -86,6 +86,7 @@ export function projectDiagnosticSummary(value) {
   const {environment, snapshot, inventory, discovery, history} = value;
   if (![environment, snapshot, inventory, discovery, history].every(asRecord) || !Array.isArray(value.coverage)) return null;
   if (!environmentModes.includes(environment.mode)) return null;
+  const possibleBacking = inventory.storage_possible_backing;
   const storageReasons = Object.entries(histogram(inventory.storage_unresolved_reasons, [...storageReasonLabels.keys()]))
     .filter(([, total]) => total > 0);
   return {
@@ -121,6 +122,8 @@ export function projectDiagnosticSummary(value) {
       node_count: count(inventory.node_count),
       edge_count: count(inventory.edge_count),
       ...Object.fromEntries(Object.entries(inventoryFields).map(([field, keys]) => [field, histogram(inventory[field], keys)])),
+      ...(Number.isSafeInteger(possibleBacking) && possibleBacking > 0 && possibleBacking <= 1_000_000
+        ? {storage_possible_backing: possibleBacking} : {}),
       ...(storageReasons.length ? {storage_unresolved_reasons: Object.fromEntries(storageReasons)} : {}),
       quality: Object.fromEntries(qualityFields.map(field => [field, count(inventory.quality?.[field])])),
     },
@@ -306,8 +309,9 @@ export function createDiagnostics(root, loadSupport) {
     if (server) {
       const {environment, snapshot, inventory, history, discovery} = server;
       const {verified = 0, virtual_share: shareLevel = 0, missing = 0, unresolved = 0} = inventory.storage_resolution;
+      const possibleBacking = inventory.storage_possible_backing ? ` (${inventory.storage_possible_backing} with possible backing)` : '';
       const storageCoverage = verified || shareLevel || missing || unresolved
-        ? `${verified} physically verified · ${shareLevel} share-level · ${missing} missing · ${unresolved} unresolved`
+        ? `${verified} physically verified · ${shareLevel} share-level${possibleBacking} · ${missing} missing · ${unresolved} unresolved`
         : '';
       const storageReasons = Object.entries(inventory.storage_unresolved_reasons ?? {}).map(([reason, total]) =>
         `${storageReasonLabels.get(reason)} (${total})`);

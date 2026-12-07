@@ -78,6 +78,31 @@ func TestUnclassifiedAndIncompleteDoNotReportKnownLowRisk(t *testing.T) {
 	}
 }
 
+func TestPossibleShareBackingKeepsPoolRiskUnknown(t *testing.T) {
+	g := model.Graph{
+		Nodes: []model.Node{
+			{ID: "pool", Kind: "pool", Name: "cache"},
+			{ID: "path", Kind: "storage_path", Name: "/mnt/user/appdata/example", Attributes: map[string]string{"storage_resolution": "virtual_share"}},
+			{ID: "container", Kind: "container", Name: "example"},
+		},
+		Edges: []model.Edge{
+			{From: "path", To: "pool", Relation: "hosted_on", Confidence: "inferred"},
+			{From: "container", To: "path", Relation: "mounts", Confidence: "observed"},
+		},
+		Coverage: []model.Coverage{
+			{Source: "docker", Status: "complete"},
+			{Source: "libvirt", Status: "unavailable", Reason: "vm_manager_disabled"},
+			{Source: "unraid-storage", Status: "complete"},
+			{Source: "storage-path-resolution", Status: "partial", Reason: "mountinfo_partial"},
+		},
+	}
+	report, err := Analyze(g, "pool", "failure")
+	if err != nil || report.ObservedCount != 0 || report.InferredCount != 2 || report.CoverageState != "partial" || report.Risk != "unknown" ||
+		countRule(report, "IG-STORAGE-002") != 1 {
+		t.Fatalf("possible backing must preserve uncertainty: %+v, %v", report, err)
+	}
+}
+
 func TestStoragePreflightUsesKnownResolutionAndScope(t *testing.T) {
 	g := fixture()
 	g.Nodes = append(g.Nodes,

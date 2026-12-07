@@ -33,13 +33,13 @@ var (
 
 type storageRead func(context.Context, string) ([]byte, error)
 type storageProbe func(string) (fs.FileInfo, error)
-type storageReadLink func(string) (string, error)
+type storageReadPathMetadata func(string) (string, error)
 
 // CollectStorage reads emhttp state and this process's mount table. It only
 // checks filesystem metadata on paths a caller already obtained from a
 // collector, and only after establishing a supported local mount root.
 func CollectStorage(ctx context.Context, paths []model.Node) (model.Graph, error) {
-	return collectStorage(ctx, paths, readStorageState, os.Lstat, os.Readlink)
+	return collectStorage(ctx, paths, readStorageState, os.Lstat, os.Readlink, readShareLocations)
 }
 
 func readStorageState(ctx context.Context, name string) ([]byte, error) {
@@ -73,12 +73,14 @@ type storageVolume struct {
 type storagePathResult struct {
 	target     model.Node
 	relation   string
+	confidence string
 	resolution string
 	reason     string
 	evidence   model.Evidence
+	entryMode  fs.FileMode
 }
 
-func collectStorage(ctx context.Context, paths []model.Node, read storageRead, probe storageProbe, readLink storageReadLink) (model.Graph, error) {
+func collectStorage(ctx context.Context, paths []model.Node, read storageRead, probe storageProbe, readLink, readLocations storageReadPathMetadata) (model.Graph, error) {
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	g := model.Graph{SchemaVersion: "1.0", CollectedAt: now, Origin: "unraid-storage"}
 	nodes := map[string]model.Node{}
@@ -159,9 +161,13 @@ func collectStorage(ctx context.Context, paths []model.Node, read storageRead, p
 		result := storagePath(p.Name, volumes, disksWarning == "", shares, mounts, probe)
 		var backing storagePathResult
 		if result.relation == "within_share" {
-			backing = exclusiveShareBacking(p.Name, result.target, volumes, mounts, probe, readLink)
-			if backing.resolution == "verified" {
-				result.resolution = "verified"
+			if result.target.Attributes["exclusive"] == "yes" {
+				backing = exclusiveShareBacking(p.Name, result.target, volumes, mounts, probe, readLink)
+				if backing.resolution == "verified" {
+					result.resolution = "verified"
+				}
+			} else {
+				backing = ordinaryShareBacking(p.Name, volumes, mounts, probe, readLocations)
 			}
 		}
 		switch result.resolution {
@@ -179,7 +185,7 @@ func collectStorage(ctx context.Context, paths []model.Node, read storageRead, p
 			nodes[link.target.ID] = link.target
 			link.evidence.ObservedAt = now
 			g.Edges = append(g.Edges, model.Edge{
-				From: p.ID, To: link.target.ID, Relation: link.relation, Confidence: "observed", Evidence: []model.Evidence{link.evidence},
+				From: p.ID, To: link.target.ID, Relation: link.relation, Confidence: link.confidence, Evidence: []model.Evidence{link.evidence},
 			})
 		}
 	}
@@ -317,7 +323,7 @@ func storagePath(name string, volumes map[string]storageVolume, volumeInventoryC
 			share = shareNode(parts[1], "reference_only")
 		}
 		return storagePathResult{
-			target: share, relation: "within_share", resolution: "virtual_share",
+			target: share, relation: "within_share", resolution: "virtual_share", confidence: "observed",
 			evidence: model.Evidence{Source: "Unraid user share path", Detail: "Configured path uses the " + first + " virtual share view."},
 		}
 	}
@@ -338,12 +344,12 @@ func directStoragePath(name string, volume storageVolume, mounts []storageMount,
 	if reason := volumeMountUnresolvedReason(volume, name, mounts); reason != "" {
 		return storagePathResult{resolution: "unresolved", reason: reason}
 	}
-	resolution, reason := inspectLocalPath(name, probe)
+	mode, resolution, reason := inspectLocalPath(name, probe)
 	if resolution != "verified" {
 		return storagePathResult{resolution: resolution, reason: reason}
 	}
 	return storagePathResult{
-		target: volume.node, relation: "hosted_on", resolution: "verified",
+		target: volume.node, relation: "hosted_on", resolution: "verified", confidence: "observed", entryMode: mode,
 		evidence: model.Evidence{
 			Source: "Unraid disks.ini and kernel mount table", Detail: "The local " + volume.filesystem + " mount at " + volume.mountPoint + " covers the configured path; no symlinks were found.",
 		},
@@ -359,24 +365,26 @@ func validPathPart(name string) bool {
 		!strings.ContainsAny(name, "/\\") && utf8.ValidString(name) && strings.IndexFunc(name, unicode.IsControl) == -1
 }
 
-func inspectLocalPath(name string, probe storageProbe) (string, string) {
+func inspectLocalPath(name string, probe storageProbe) (fs.FileMode, string, string) {
 	parent := ""
+	var mode fs.FileMode
 	parts := strings.Split(strings.TrimPrefix(name, "/"), "/")
 	for i, part := range parts {
 		parent += "/" + part
 		info, err := probe(parent)
 		switch {
 		case errors.Is(err, fs.ErrNotExist) && i >= 2:
-			return "missing", ""
+			return 0, "missing", ""
 		case err != nil:
-			return "unresolved", model.StoragePathMetadataUnavailable
+			return 0, "unresolved", model.StoragePathMetadataUnavailable
 		case info.Mode()&fs.ModeSymlink != 0:
-			return "unresolved", model.StorageSymlink
+			return 0, "unresolved", model.StorageSymlink
 		case i+1 < len(parts) && !info.IsDir():
-			return "unresolved", model.StoragePathMetadataUnavailable
+			return 0, "unresolved", model.StoragePathMetadataUnavailable
 		}
+		mode = info.Mode()
 	}
-	return "verified", ""
+	return mode, "verified", ""
 }
 
 func storagePathAttributes(previous map[string]string, resolution, reason string) map[string]string {

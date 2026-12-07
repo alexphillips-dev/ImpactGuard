@@ -121,7 +121,7 @@ func TestCollectStorageProvesOwnershipAndRetainsAmbiguity(t *testing.T) {
 			Attributes: map[string]string{"mount_type": "bind"},
 		})
 	}
-	g, err := collectStorage(context.Background(), paths, read, probe, nil)
+	g, err := collectStorage(context.Background(), paths, read, probe, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -239,7 +239,7 @@ func TestCollectStorageChecksExclusiveShareBacking(t *testing.T) {
 				return link, tc.linkErr
 			}
 			input := []model.Node{{ID: pathID, Kind: "storage_path", Name: path}}
-			g, err := collectStorage(context.Background(), input, fixtureStorageReader(storageTestDisks, shares, baseMounts+mount), probe, readLink)
+			g, err := collectStorage(context.Background(), input, fixtureStorageReader(storageTestDisks, shares, baseMounts+mount), probe, readLink, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -287,6 +287,160 @@ func TestCollectStorageChecksExclusiveShareBacking(t *testing.T) {
 	}
 }
 
+func TestCollectStorageInfersSingleShareEntryLocation(t *testing.T) {
+	const requested = "/mnt/user/appdata/fixture"
+	const stockMount = "27 20 0:40 / /mnt/user rw,nosuid,nodev - fuse.shfs shfs rw,user_id=0,group_id=0\n"
+	const rawUnknown = "synthetic-private-location"
+	for _, tc := range []struct {
+		name, raw, path, volume, mount, symlink string
+		locateErr                               error
+		logicalMode, physicalMode               fs.FileMode
+		exclusive, readsLocation, probesDirect  bool
+		inferred                                bool
+	}{
+		{name: "one known pool for a directory", raw: "cache_apps", logicalMode: fs.ModeDir, physicalMode: fs.ModeDir, readsLocation: true, probesDirect: true, inferred: true},
+		{name: "one known disk for a file", raw: "disk1", volume: "disk1", readsLocation: true, probesDirect: true, inferred: true},
+		{name: "multiple reported volumes", raw: "cache_apps,cache_data", readsLocation: true},
+		{name: "empty location", readsLocation: true},
+		{name: "read failure", raw: "cache_apps", locateErr: fs.ErrPermission, readsLocation: true},
+		{name: "unknown volume", raw: rawUnknown, readsLocation: true},
+		{name: "name with known disk prefix", raw: "disk10", readsLocation: true},
+		{name: "partial name of a known pool", raw: "cache_app", readsLocation: true},
+		{name: "space before the name", raw: " cache_apps", readsLocation: true},
+		{name: "newline after the name", raw: "cache_apps\n", readsLocation: true},
+		{name: "null byte after the name", raw: "cache_apps\x00", readsLocation: true},
+		{name: "trailing delimiter", raw: "cache_apps,", readsLocation: true},
+		{name: "logical ancestor is a symlink", raw: "cache_apps", symlink: "/mnt/user/appdata"},
+		{name: "logical entry is a symlink", raw: "cache_apps", symlink: requested},
+		{name: "physical entry is a symlink", raw: "cache_apps", symlink: "/mnt/cache_apps/appdata/fixture", readsLocation: true, probesDirect: true},
+		{name: "entry types differ", raw: "cache_apps", logicalMode: fs.ModeDir, readsLocation: true, probesDirect: true},
+		{name: "logical entry is a special file", raw: "cache_apps", logicalMode: fs.ModeDevice},
+		{name: "user share filesystem is untrusted", raw: "cache_apps", mount: "27 20 0:40 / /mnt/user rw - tmpfs none rw\n"},
+		{name: "user share child mount is shadowed", raw: "cache_apps", mount: stockMount + "28 27 0:41 / /mnt/user/appdata rw - tmpfs none rw\n"},
+		{name: "physical mount is shadowed", raw: "cache_apps", mount: stockMount + "28 21 0:41 / /mnt/cache_apps rw - tmpfs none rw\n", readsLocation: true},
+		{name: "deprecated user0 view", raw: "cache_apps", path: "/mnt/user0/appdata/fixture", mount: stockMount + "28 20 0:41 / /mnt/user0 rw - fuse.shfs shfs rw\n"},
+		{name: "exclusive share has no ordinary fallback", raw: "cache_apps", exclusive: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path, volume, mount := tc.path, tc.volume, tc.mount
+			if path == "" {
+				path = requested
+			}
+			if volume == "" {
+				volume = "cache_apps"
+			}
+			if mount == "" {
+				mount = stockMount
+			}
+			shares := storageTestShares
+			if tc.exclusive {
+				shares = storageTestExclusiveShares
+			}
+			directRoot := "/mnt/" + volume
+			directShare := directRoot + "/appdata"
+			direct := directShare + "/fixture"
+			checked := map[string]bool{}
+			probe := func(name string) (fs.FileInfo, error) {
+				checked[name] = true
+				var mode fs.FileMode
+				switch name {
+				case "/mnt", "/mnt/user", "/mnt/user/appdata":
+					mode = fs.ModeDir
+				case path:
+					mode = tc.logicalMode
+				case directRoot, directShare, direct:
+					if !tc.probesDirect {
+						t.Fatalf("probed an unverified backing path: %s", name)
+					}
+					if name == direct {
+						mode = tc.physicalMode
+					} else {
+						mode = fs.ModeDir
+					}
+				default:
+					t.Fatalf("unexpected metadata probe: %s", name)
+					return nil, fs.ErrPermission
+				}
+				if name == tc.symlink {
+					mode = fs.ModeSymlink
+				}
+				return simpleStorageInfo{mode: mode}, nil
+			}
+			reads := 0
+			readLocations := func(name string) (string, error) {
+				if !tc.readsLocation || name != requested || !checked["/mnt"] || !checked["/mnt/user"] ||
+					!checked["/mnt/user/appdata"] || !checked[requested] {
+					t.Fatalf("read locations for an unverified logical path: %s", name)
+				}
+				reads++
+				return tc.raw, tc.locateErr
+			}
+			aliasRead := false
+			readLink := func(name string) (string, error) {
+				if !tc.exclusive || name != "/mnt/user/appdata" {
+					t.Fatalf("attempted to follow an ordinary share link: %s", name)
+				}
+				aliasRead = true
+				return "", fs.ErrPermission
+			}
+			const pathID = "share-entry"
+			input := []model.Node{{ID: pathID, Kind: "storage_path", Name: path}}
+			g, err := collectStorage(context.Background(), input, fixtureStorageReader(storageTestDisks, shares, storageTestMounts+mount), probe, readLink, readLocations)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if (reads > 0) != tc.readsLocation || checked[direct] != tc.probesDirect {
+				t.Fatalf("unexpected location/backing checks: locations=%d, paths=%v", reads, checked)
+			}
+			if aliasRead != tc.exclusive {
+				t.Fatalf("unexpected exclusive alias check: %t", aliasRead)
+			}
+			if !slices.Contains(g.Warnings, model.VirtualShareBackingWarning) {
+				t.Fatal("entry placement removed virtual share uncertainty")
+			}
+			foundPath := false
+			for _, node := range g.Nodes {
+				if node.ID == pathID {
+					foundPath = true
+					if node.Attributes["storage_resolution"] != "virtual_share" || node.Attributes[model.StorageUnresolvedReasonAttribute] != "" {
+						t.Fatalf("unexpected logical path metadata: %+v", node)
+					}
+				}
+			}
+			if !foundPath {
+				t.Fatal("configured share path was omitted from the graph")
+			}
+			wantEdges := map[string]model.Edge{
+				"within_share": {To: model.StableID("share", "appdata"), Confidence: "observed", Evidence: []model.Evidence{{Source: "Unraid user share path"}}},
+			}
+			if tc.inferred {
+				kind := "pool"
+				if volume == "disk1" {
+					kind = "disk"
+				}
+				wantEdges["hosted_on"] = model.Edge{To: model.StableID(kind, volume), Confidence: "inferred", Evidence: []model.Evidence{{Source: "Unraid share entry location and kernel mount table"}}}
+			}
+			for _, edge := range g.Edges {
+				expected, ok := wantEdges[edge.Relation]
+				if !ok || edge.From != pathID || edge.To != expected.To || edge.Confidence != expected.Confidence ||
+					len(edge.Evidence) != 1 || edge.Evidence[0].Source != expected.Evidence[0].Source || edge.Evidence[0].ObservedAt == "" {
+					t.Fatalf("unexpected share location evidence: %+v", edge)
+				}
+				delete(wantEdges, edge.Relation)
+			}
+			if len(wantEdges) != 0 {
+				t.Fatalf("missing share location evidence: %+v", wantEdges)
+			}
+			if tc.raw == rawUnknown {
+				data, err := json.Marshal(g)
+				if err != nil || strings.Contains(string(data), rawUnknown) {
+					t.Fatalf("unexpected private location data in graph (marshal error: %v)", err)
+				}
+			}
+		})
+	}
+}
+
 func TestCollectStorageKeepsUserShareRootsVirtual(t *testing.T) {
 	paths := []model.Node{
 		{ID: "user-root", Kind: "storage_path", Name: "/mnt/user"},
@@ -299,7 +453,7 @@ func TestCollectStorageKeepsUserShareRootsVirtual(t *testing.T) {
 		}, func(name string) (string, error) {
 			t.Fatalf("read a link for a virtual share root: %s", name)
 			return "", fs.ErrPermission
-		})
+		}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -343,7 +497,7 @@ func TestCollectStorageMatchesEncryptedArraySlotDevice(t *testing.T) {
 					t.Error("probed a path on an unverified device")
 				}
 				return simpleStorageInfo{mode: fs.ModeDir}, nil
-			}, nil)
+			}, nil, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -411,7 +565,7 @@ func TestCollectStorageFailsClosedOnMissingOrConflictingEvidence(t *testing.T) {
 			g, err := collectStorage(context.Background(), paths, fixtureStorageReader(tc.disks, storageTestShares, tc.mounts), func(path string) (fs.FileInfo, error) {
 				t.Errorf("probed path before establishing ownership: %s", path)
 				return nil, fs.ErrPermission
-			}, nil)
+			}, nil, nil)
 			if err != nil || len(g.Edges) != 0 {
 				t.Fatalf("expected no physical edge: %+v (%v)", g, err)
 			}
@@ -450,7 +604,7 @@ func TestCollectStorageReadsLongMountRowsAndEscapedPaths(t *testing.T) {
 			t.Errorf("probed an unsupported nested mount: %s", name)
 		}
 		return simpleStorageInfo{mode: fs.ModeDir}, nil
-	}, nil)
+	}, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -514,7 +668,7 @@ func TestCollectStorageScopesMountFailuresAndRetainsVirtualShares(t *testing.T) 
 					t.Errorf("probed a path without physical mount evidence: %s", name)
 				}
 				return simpleStorageInfo{mode: fs.ModeDir}, nil
-			}, nil)
+			}, nil, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -550,7 +704,7 @@ func TestCollectStoragePathLimitKeepsSourceFailures(t *testing.T) {
 		g, err := collectStorage(context.Background(), paths, fixtureStorageReader(storageTestDisks, storageTestShares, tc.mounts), func(name string) (fs.FileInfo, error) {
 			t.Fatalf("unexpected probe for a path outside the inspection limit: %s", name)
 			return nil, fs.ErrPermission
-		}, nil)
+		}, nil, nil)
 		if err != nil {
 			t.Fatal(err)
 		}

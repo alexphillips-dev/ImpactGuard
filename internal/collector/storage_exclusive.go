@@ -9,7 +9,7 @@ import (
 // Unraid 7.4.1 exposes the exclusive status in shares.ini. Its stock File
 // Manager follows the link at the share root. Use only that one link and
 // require its exact target to lie on a known pool before checking the path.
-func exclusiveShareBacking(name string, share model.Node, volumes map[string]storageVolume, mounts []storageMount, probe storageProbe, readLink storageReadLink) storagePathResult {
+func exclusiveShareBacking(name string, share model.Node, volumes map[string]storageVolume, mounts []storageMount, probe storageProbe, readLink storageReadPathMetadata) storagePathResult {
 	const userShares = "/mnt/user"
 	if readLink == nil || share.Attributes["exclusive"] != "yes" || !strings.HasPrefix(name, userShares+"/") {
 		return storagePathResult{}
@@ -19,10 +19,10 @@ func exclusiveShareBacking(name string, share model.Node, volumes map[string]sto
 	if !matches || (suffix != "" && suffix[0] != '/') {
 		return storagePathResult{}
 	}
-	if !exclusiveShareMountVisible(name, mounts) {
+	if !userShareMountVisible(name, mounts) {
 		return storagePathResult{}
 	}
-	if resolution, _ := inspectLocalPath(userShares, probe); resolution != "verified" {
+	if _, resolution, _ := inspectLocalPath(userShares, probe); resolution != "verified" {
 		return storagePathResult{}
 	}
 	target, err := readLink(alias)
@@ -49,7 +49,7 @@ func exclusiveShareBacking(name string, share model.Node, volumes map[string]sto
 	return result
 }
 
-func exclusiveShareMountVisible(name string, mounts []storageMount) bool {
+func userShareMountVisible(name string, mounts []storageMount) bool {
 	rootSeen, userSharesSeen := false, false
 	for _, mount := range mounts {
 		if mount.point == "/" {

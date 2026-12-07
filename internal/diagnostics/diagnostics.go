@@ -78,21 +78,22 @@ type Coverage struct {
 }
 
 type Inventory struct {
-	NodeCount          int            `json:"node_count"`
-	EdgeCount          int            `json:"edge_count"`
-	ResourceKinds      map[string]int `json:"resource_kinds"`
-	Relations          map[string]int `json:"relations"`
-	Confidence         map[string]int `json:"confidence"`
-	EvidenceSources    map[string]int `json:"evidence_sources"`
-	EvidenceAge        map[string]int `json:"evidence_age"`
-	DockerState        map[string]int `json:"docker_state"`
-	MountType          map[string]int `json:"mount_type"`
-	VMState            map[string]int `json:"vm_state"`
-	StorageResolution  map[string]int `json:"storage_resolution"`
-	StorageUnresolved  map[string]int `json:"storage_unresolved_reasons,omitempty"`
-	Filesystems        map[string]int `json:"filesystems"`
-	NetworkAttachments map[string]int `json:"network_attachments"`
-	Quality            Quality        `json:"quality"`
+	NodeCount              int            `json:"node_count"`
+	EdgeCount              int            `json:"edge_count"`
+	ResourceKinds          map[string]int `json:"resource_kinds"`
+	Relations              map[string]int `json:"relations"`
+	Confidence             map[string]int `json:"confidence"`
+	EvidenceSources        map[string]int `json:"evidence_sources"`
+	EvidenceAge            map[string]int `json:"evidence_age"`
+	DockerState            map[string]int `json:"docker_state"`
+	MountType              map[string]int `json:"mount_type"`
+	VMState                map[string]int `json:"vm_state"`
+	StorageResolution      map[string]int `json:"storage_resolution"`
+	StoragePossibleBacking int            `json:"storage_possible_backing,omitempty"`
+	StorageUnresolved      map[string]int `json:"storage_unresolved_reasons,omitempty"`
+	Filesystems            map[string]int `json:"filesystems"`
+	NetworkAttachments     map[string]int `json:"network_attachments"`
+	Quality                Quality        `json:"quality"`
 }
 
 type Quality struct {
@@ -436,6 +437,7 @@ func describeInventory(g model.Graph, now time.Time) Inventory {
 	connected := map[string]bool{}
 	networks := map[networkPair]bool{}
 	networkCount := map[string]int{}
+	possibleBacking := map[string]bool{}
 	for _, edge := range g.Edges {
 		relation := group(edge.Relation, "mounts", "disk_on", "hosted_on", "within_share", "attached_to", "configured_for",
 			"shares_network_namespace", "requires", "routes_to", "protected_by", "reads_from")
@@ -451,6 +453,9 @@ func describeInventory(g model.Graph, now time.Time) Inventory {
 			confidence[key] |= 1
 		case "inferred":
 			confidence[key] |= 2
+			if relation == "hosted_on" {
+				possibleBacking[edge.From] = true
+			}
 		}
 		connected[edge.From], connected[edge.To] = true, true
 		if relation == "attached_to" || relation == "configured_for" {
@@ -499,6 +504,9 @@ func describeInventory(g model.Graph, now time.Time) Inventory {
 			summary.MountType[group(node.Attributes["mount_type"], "bind", "volume", "block", "file")]++
 			resolution := group(node.Attributes["storage_resolution"], "verified", "missing", "virtual_share", "unresolved")
 			summary.StorageResolution[resolution]++
+			if resolution == "virtual_share" && possibleBacking[node.ID] {
+				summary.StoragePossibleBacking++
+			}
 			if resolution == "unresolved" {
 				reason := category(node.Attributes[model.StorageUnresolvedReasonAttribute], "unknown",
 					model.StorageInvalidPath, model.StorageOutsideManaged, model.StorageVolumeUnverified, model.StorageMountTableUnavailable,
@@ -526,7 +534,7 @@ func evidenceGroup(value string) string {
 		return "libvirt"
 	case "Unraid disks.ini and kernel mount table", "Unraid exclusive share and kernel mount table":
 		return "storage_inventory"
-	case "Unraid user share path":
+	case "Unraid user share path", "Unraid share entry location and kernel mount table":
 		return "storage_virtual_share"
 	case "synthetic fixture", "synthetic-demo":
 		return "synthetic"

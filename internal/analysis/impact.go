@@ -368,13 +368,13 @@ func scoreRisk(report *Report, paths []*pathState, nodes map[string]model.Node, 
 		report.RiskExplanation += " Incomplete coverage or evidence limits the scope of the assessment."
 	}
 	switch {
+	case incomplete && report.ObservedCount == 0 && !blocker:
+		report.Risk = "unknown"
+		report.RiskExplanation = "Coverage or evidence is incomplete. The assessment cannot establish risk for this change."
 	case score >= 80:
 		report.Risk = "critical"
 	case score >= 55:
 		report.Risk = "high"
-	case incomplete && len(paths) == 0:
-		report.Risk = "unknown"
-		report.RiskExplanation = "Coverage or evidence is incomplete. The assessment cannot establish risk for this change."
 	case score >= 25:
 		report.Risk = "moderate"
 	}

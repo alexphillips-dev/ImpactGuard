@@ -153,6 +153,7 @@
           },
           "additionalProperties": {"type": "integer", "minimum": 0, "maximum": 1000000}
         },
+        "storage_possible_backing": {"type": "integer", "minimum": 0, "maximum": 1000000},
         "storage_unresolved_reasons": {
           "type": "object",
           "propertyNames": {

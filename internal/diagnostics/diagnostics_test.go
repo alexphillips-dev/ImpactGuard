@@ -243,6 +243,37 @@ func TestSupportBundleCountsOnlyApprovedUnresolvedStorageReasons(t *testing.T) {
 	}
 }
 
+func TestSupportBundleCountsDistinctSharePathsWithPossibleBacking(t *testing.T) {
+	now := time.Date(2026, 12, 7, 10, 0, 0, 0, time.UTC)
+	g := model.Graph{
+		Origin:      "unraid-host",
+		CollectedAt: now.Format(time.RFC3339),
+		Nodes: []model.Node{
+			{ID: "share-path", Kind: "storage_path", Name: "/mnt/user/private", Attributes: map[string]string{"storage_resolution": "virtual_share"}},
+			{ID: "other-share-path", Kind: "storage_path", Attributes: map[string]string{"storage_resolution": "virtual_share"}},
+			{ID: "direct", Kind: "storage_path", Attributes: map[string]string{"storage_resolution": "verified"}},
+			{ID: "pool", Kind: "pool"}, {ID: "other-pool", Kind: "pool"},
+		},
+		Edges: []model.Edge{
+			{From: "share-path", To: "pool", Relation: "hosted_on", Confidence: "inferred", Evidence: []model.Evidence{{
+				Source: "Unraid share entry location and kernel mount table", Detail: "private evidence details",
+			}}},
+			{From: "share-path", To: "other-pool", Relation: "hosted_on", Confidence: "inferred"},
+			{From: "direct", To: "pool", Relation: "hosted_on", Confidence: "observed"},
+		},
+	}
+	bundle := Build(g, nil, 4096, now)
+	summary := bundle.Inventory
+	if summary.StoragePossibleBacking != 1 || summary.StorageResolution["virtual_share"] != 2 || summary.StorageResolution["verified"] != 1 ||
+		summary.EvidenceSources["storage_virtual_share"] != 1 {
+		t.Fatalf("unexpected aggregate path coverage: %+v", summary)
+	}
+	encoded := diagnosticJSON(t, bundle)
+	if !bytes.Contains(encoded, []byte(`"storage_possible_backing":1`)) || bytes.Contains(encoded, []byte("private")) {
+		t.Fatal("possible backing must be exported as a count without source values")
+	}
+}
+
 func TestSupportBundleCapsAttemptsAndRejectsPrivateStepNames(t *testing.T) {
 	const captures = 80
 	now := time.Date(2026, 11, 10, 9, 41, 23, 654321000, time.UTC)

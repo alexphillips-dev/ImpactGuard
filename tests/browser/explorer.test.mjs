@@ -126,6 +126,7 @@ const diagnosticSummary = {
     evidence_age: {unknown: 1}, quality: {duplicate_name_groups: 1, [diagnosticsSecret]: 1},
     docker_state: {running: 1}, filesystems: {zfs: 1}, mount_type: {bind: 1},
     storage_resolution: {verified: 1, virtual_share: 2, missing: 1, unresolved: 3},
+    storage_possible_backing: 1,
     storage_unresolved_reasons: {outside_managed_storage: 2, mount_scope_uncertain: 1, mount_not_found: diagnosticsSecret, [diagnosticsSecret]: 7},
     network_attachments: {none: 1}, vm_state: {},
   },
@@ -244,6 +245,10 @@ test('impact explorer works with Chromium and the native gateway contract', {tim
           diagnosticReads += 1;
           if (diagnosticMode === 'failure') return json(response, {error: diagnosticsSecret}, 503);
           if (diagnosticMode === 'invalid') return json(response, {...diagnosticSummary, sanitized: false});
+          if (diagnosticMode === 'invalid-backing') return json(response, {
+            ...diagnosticSummary,
+            inventory: {...diagnosticSummary.inventory, storage_possible_backing: diagnosticsSecret},
+          });
           const summary = refreshCount < 2 ? diagnosticSummary : {
             ...diagnosticSummary,
             coverage: diagnosticSummary.coverage.map(row => row.source === 'libvirt'
@@ -258,6 +263,7 @@ test('impact explorer works with Chromium and the native gateway contract', {tim
       if (url.pathname === '/api/v1/status') return json(response, {snapshot_id: 'empty', freshness: 'unknown', coverage: []});
       if (url.pathname === '/api/v1/diagnostics') {
         const inventory = {...diagnosticSummary.inventory, storage_resolution: {verified: 0, unknown: 1, [diagnosticsSecret]: 9}};
+        delete inventory.storage_possible_backing;
         delete inventory.storage_unresolved_reasons;
         return json(response, {...diagnosticSummary, inventory, environment: {...diagnosticSummary.environment, mode: 'standalone'}});
       }
@@ -358,7 +364,7 @@ test('impact explorer works with Chromium and the native gateway contract', {tim
   assert.match(await state("document.querySelector('#diagnostic-summary').textContent"), /7\.4\.1/);
   assert.match(await state("document.querySelector('#diagnostic-summary').textContent"), /Fresh capture · Partial coverage/);
   const summaryText = await state("document.querySelector('#diagnostic-summary').textContent");
-  assert.match(summaryText, /Storage path coverage\s*1 physically verified · 2 share-level · 1 missing · 3 unresolved/);
+  assert.match(summaryText, /Storage path coverage\s*1 physically verified · 2 share-level \(1 with possible backing\) · 1 missing · 3 unresolved/);
   assert.match(summaryText, /Unresolved storage paths.*Outside managed storage \(2\).*Mount scope uncertain \(1\)/);
   assert.doesNotMatch(summaryText, new RegExp(diagnosticsSecret));
   assert.match(await state("document.querySelector('#diagnostic-coverage').textContent"), /Docker.*partial.*stale/);
@@ -382,6 +388,7 @@ test('impact explorer works with Chromium and the native gateway contract', {tim
   assert.equal(support.sanitized, true);
   assert.equal(support.server_status, 'available');
   assert.equal(support.server.inventory.evidence_sources.storage_virtual_share, 1);
+  assert.equal(support.server.inventory.storage_possible_backing, 1);
   assert.deepEqual(support.server.inventory.storage_unresolved_reasons, {outside_managed_storage: 2, mount_scope_uncertain: 1});
   assert.equal(support.server.inventory.quality.duplicate_name_groups, 1);
   assert.equal(support.server.snapshot.coverage_state, 'partial');
@@ -416,9 +423,13 @@ test('impact explorer works with Chromium and the native gateway contract', {tim
   diagnosticMode = 'invalid';
   await evaluate("document.querySelector('#diagnostic-reload').click()");
   await waitFor("document.querySelector('#diagnostic-preview').textContent.includes('invalid_response')", 'Unsafe response was not rejected');
-  diagnosticMode = 'available';
+  diagnosticMode = 'invalid-backing';
   await evaluate("document.querySelector('#diagnostic-reload').click()");
   await waitFor("document.querySelector('#diagnostic-status').textContent.includes('ready')", 'Diagnostics could not recover after reload');
+  const invalidBacking = JSON.parse(await state("document.querySelector('#diagnostic-preview').textContent"));
+  assert.equal(Object.hasOwn(invalidBacking.server.inventory, 'storage_possible_backing'), false);
+  assert.doesNotMatch(await state("document.querySelector('#diagnostic-summary').textContent"), /with possible backing/);
+  diagnosticMode = 'available';
   await evaluate(`
     (async () => {
       const reload = document.querySelector('#diagnostic-reload');
@@ -580,6 +591,7 @@ test('impact explorer works with Chromium and the native gateway contract', {tim
   const standalone = JSON.parse(await state("document.querySelector('#diagnostic-preview').textContent"));
   assert.equal(standalone.server.environment.mode, 'standalone');
   assert.equal(standalone.browser.environment.mode, 'standalone');
+  assert.equal(Object.hasOwn(standalone.server.inventory, 'storage_possible_backing'), false);
   assert.equal(Object.hasOwn(standalone.server.inventory, 'storage_unresolved_reasons'), false);
   assert.doesNotMatch(await state("document.querySelector('#diagnostic-summary').textContent"), /Storage path coverage|Unresolved storage paths/);
   assert.equal(refreshRequests, 5, 'Standalone mode ran an inventory capture');

@@ -29,7 +29,7 @@ func TestPlanOrderAndExactRestoreScope(t *testing.T) {
 		{From: "service", To: "network", Confidence: "observed", Relation: "attached_to"},
 		{From: "pool", To: "copy", Confidence: "observed", Relation: "protected_by"},
 	}}
-	r := analysis.Report{Selected: model.Node{ID: "pool"}, Scenario: "failure", Impacts: []analysis.Impacted{
+	r := analysis.Report{Selected: model.Node{ID: "pool"}, Scenario: "failure", InferredCount: 1, Impacts: []analysis.Impacted{
 		{ID: "db", Classification: "observed"}, {ID: "service", Classification: "observed"}, {ID: "maybe", Classification: "inferred"},
 	}}
 	now := time.Date(2026, 10, 15, 10, 0, 0, 0, time.UTC)
@@ -47,8 +47,9 @@ func TestPlanOrderAndExactRestoreScope(t *testing.T) {
 		t.Fatalf("another artifact incorrectly counted: %s", got)
 	}
 	catalog.Records[0].Restore.ArtifactSHA256 = artifact
-	if got := Build(g, r, catalog, now).Readiness; got != "verified_restore" {
-		t.Fatalf("matching drill did not qualify: %s", got)
+	verified := Build(g, r, catalog, now)
+	if verified.Readiness != "verified_restore" || !strings.Contains(strings.Join(verified.Checks, " "), "Verify possible dependencies separately.") {
+		t.Fatalf("matching drill should verify the observed scope and retain the inferred warning: %+v", verified)
 	}
 	g.Coverage = []model.Coverage{{Source: "docker", Stale: true}}
 	if got := Build(g, r, catalog, now).Readiness; got != "unknown" {
