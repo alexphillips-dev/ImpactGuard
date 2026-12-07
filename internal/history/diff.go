@@ -118,6 +118,8 @@ func configurationNodes(nodes []model.Node) map[string]model.Node {
 			delete(node.Attributes, "health")
 		case "storage_path":
 			delete(node.Attributes, model.StorageUnresolvedReasonAttribute)
+		case "share":
+			delete(node.Attributes, "exclusive")
 		}
 		result[node.ID] = node
 	}

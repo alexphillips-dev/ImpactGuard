@@ -80,10 +80,12 @@ func TestDiffIgnoresAddedStorageDiagnosticReason(t *testing.T) {
 	after := capture("2026-12-07T11:00:00Z")
 	for _, g := range []*model.Graph{&before, &after} {
 		path := model.Node{ID: "path", Kind: "storage_path", Name: "/mnt/pool/appdata", Attributes: map[string]string{"storage_resolution": "unresolved"}}
+		share := model.Node{ID: "share", Kind: "share", Name: "Appdata", Attributes: map[string]string{"cachePool": "pool"}}
 		if g == &after {
 			path.Attributes[model.StorageUnresolvedReasonAttribute] = model.StorageMountNotFound
+			share.Attributes["exclusive"] = "yes"
 		}
-		g.Nodes = append(g.Nodes, path)
+		g.Nodes = append(g.Nodes, path, share)
 	}
 	if report := requireDiff(t, before, after); len(report.Resources) != 0 || len(report.Dependencies) != 0 {
 		t.Fatalf("diagnostic reason changed the semantic diff: %+v", report)

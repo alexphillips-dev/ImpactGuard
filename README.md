@@ -15,7 +15,7 @@ The dev installer targets x86-64 Unraid 7.2.9+, 7.3.x, and 7.4.x within those re
 ## What the preview covers
 
 - Capture live and stopped Docker containers, recorded mounts and network assignments, VM definitions, and Unraid storage inventory. Collection runs locally when the page opens and on demand through **Refresh**. Last-known observations survive an incomplete source refresh and are marked stale.
-- Trace direct and indirect impact for failure, removal, update, migration, path changes, and network changes. Shared network membership creates separate container-to-network links. Virtual user shares keep their separate identity even when actual backing storage is unknown.
+- Trace direct and indirect impact for failure, removal, update, migration, path changes, and network changes. Shared network membership creates separate container-to-network links. Virtual user shares keep their separate identity. ImpactGuard can verify backing on a managed pool when Unraid reports an exclusive share and the live link and mount evidence agree.
 - Review evidence-based preflight findings, export reports with identifiers redacted by default, and view a manual recovery checklist. Recovery becomes verified only with operator evidence of a successful drill for the same artifact and scope.
 - Inspect bounded snapshot history and semantic diffs from the local CLI. The WebGUI stores recent snapshots for the current boot. Saving snapshots across reboots is opt-in through a local history directory.
 - The authenticated WebGUI exposes fixed analysis reads and a rate-limited inventory refresh. ImpactGuard performs analysis and records snapshots. It has no workload control operations and requires no separate network listener.

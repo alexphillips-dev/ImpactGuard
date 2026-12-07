@@ -19,7 +19,7 @@ var diskStateFields = map[string]bool{
 }
 
 var shareStateFields = map[string]bool{
-	"name": true, "useCache": true, "cachePool": true, "cachePool2": true,
+	"name": true, "useCache": true, "cachePool": true, "cachePool2": true, "exclusive": true,
 }
 
 // emhttp state uses quoted INI sections and assignments. Only fields used for

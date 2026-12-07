@@ -305,6 +305,10 @@ export function createDiagnostics(root, loadSupport) {
     captures.replaceChildren();
     if (server) {
       const {environment, snapshot, inventory, history, discovery} = server;
+      const {verified = 0, virtual_share: shareLevel = 0, missing = 0, unresolved = 0} = inventory.storage_resolution;
+      const storageCoverage = verified || shareLevel || missing || unresolved
+        ? `${verified} physically verified · ${shareLevel} share-level · ${missing} missing · ${unresolved} unresolved`
+        : '';
       const storageReasons = Object.entries(inventory.storage_unresolved_reasons ?? {}).map(([reason, total]) =>
         `${storageReasonLabels.get(reason)} (${total})`);
       const facts = [
@@ -314,6 +318,7 @@ export function createDiagnostics(root, loadSupport) {
         ['Snapshot', [captureStateLabel(snapshot.capture_freshness ?? snapshot.freshness), coverageStateLabel(snapshot.coverage_state),
           snapshot.state === 'available' ? '' : readable(snapshot.state)].filter(Boolean).join(' · ')],
         ['Inventory', `${inventory.node_count} components · ${inventory.edge_count} dependencies`],
+        ...(storageCoverage ? [['Storage path coverage', storageCoverage]] : []),
         ...(storageReasons.length ? [['Unresolved storage paths', storageReasons.join(' · ')]] : []),
         ['History', history.state === 'available' ? `${history.snapshots} snapshots` : readable(history.state)],
         ['Refresh history', discovery.attempts.length ? `${discovery.attempts.length} recorded attempts` : readable(discovery.journal_state)],

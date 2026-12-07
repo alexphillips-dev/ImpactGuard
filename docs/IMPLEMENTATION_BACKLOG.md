@@ -37,6 +37,7 @@
 - [x] Parse long and escaped Linux mount records within fixed bounds. Report sanitized failure reasons and require unambiguous current evidence for direct paths.
 - [x] Keep physical verification available for unrelated mounts when a deleted or namespace-relative filesystem root has a trustworthy mount point.
 - [x] Verify the exact Unraid mapper device for encrypted XFS array disks. Export sanitized counts for why paths could not be verified.
+- [x] Verify configured exclusive user-share paths against the live share symlink and the backing pool mount. Preserve the logical share relationship.
 - **Accept:** test cache_apps and cache_data, multi-pool share, share with mover, symbolic link; no false pool attribution.
 
 ### IG-006 — Libvirt VM collector

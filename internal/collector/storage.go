@@ -33,12 +33,13 @@ var (
 
 type storageRead func(context.Context, string) ([]byte, error)
 type storageProbe func(string) (fs.FileInfo, error)
+type storageReadLink func(string) (string, error)
 
 // CollectStorage reads emhttp state and this process's mount table. It only
 // checks filesystem metadata on paths a caller already obtained from a
 // collector, and only after establishing a supported local mount root.
 func CollectStorage(ctx context.Context, paths []model.Node) (model.Graph, error) {
-	return collectStorage(ctx, paths, readStorageState, os.Lstat)
+	return collectStorage(ctx, paths, readStorageState, os.Lstat, os.Readlink)
 }
 
 func readStorageState(ctx context.Context, name string) ([]byte, error) {
@@ -77,7 +78,7 @@ type storagePathResult struct {
 	evidence   model.Evidence
 }
 
-func collectStorage(ctx context.Context, paths []model.Node, read storageRead, probe storageProbe) (model.Graph, error) {
+func collectStorage(ctx context.Context, paths []model.Node, read storageRead, probe storageProbe, readLink storageReadLink) (model.Graph, error) {
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	g := model.Graph{SchemaVersion: "1.0", CollectedAt: now, Origin: "unraid-storage"}
 	nodes := map[string]model.Node{}
@@ -110,6 +111,9 @@ func collectStorage(ctx context.Context, paths []model.Node, read storageRead, p
 			continue
 		}
 		n := shareNode(name, "listed")
+		if fields["exclusive"] == "yes" {
+			n.Attributes["exclusive"] = "yes"
+		}
 		for _, key := range []string{"cachePool", "cachePool2"} {
 			if unraidStorageName.MatchString(fields[key]) {
 				n.Attributes[key] = fields[key]
@@ -153,6 +157,13 @@ func collectStorage(ctx context.Context, paths []model.Node, read storageRead, p
 			continue
 		}
 		result := storagePath(p.Name, volumes, disksWarning == "", shares, mounts, probe)
+		var backing storagePathResult
+		if result.relation == "within_share" {
+			backing = exclusiveShareBacking(p.Name, result.target, volumes, mounts, probe, readLink)
+			if backing.resolution == "verified" {
+				result.resolution = "verified"
+			}
+		}
 		switch result.resolution {
 		case "virtual_share":
 			virtual++
@@ -161,14 +172,16 @@ func collectStorage(ctx context.Context, paths []model.Node, read storageRead, p
 		}
 		p.Attributes = storagePathAttributes(p.Attributes, result.resolution, result.reason)
 		nodes[p.ID] = p
-		if result.relation == "" || p.ID == result.target.ID {
-			continue
+		for _, link := range [...]storagePathResult{result, backing} {
+			if link.relation == "" || p.ID == link.target.ID {
+				continue
+			}
+			nodes[link.target.ID] = link.target
+			link.evidence.ObservedAt = now
+			g.Edges = append(g.Edges, model.Edge{
+				From: p.ID, To: link.target.ID, Relation: link.relation, Confidence: "observed", Evidence: []model.Evidence{link.evidence},
+			})
 		}
-		nodes[result.target.ID] = result.target
-		result.evidence.ObservedAt = now
-		g.Edges = append(g.Edges, model.Edge{
-			From: p.ID, To: result.target.ID, Relation: result.relation, Confidence: "observed", Evidence: []model.Evidence{result.evidence},
-		})
 	}
 	if coverage.Status == "complete" && (virtual > 0 || unresolved > 0 || disksWarning != "") {
 		coverage.Status, coverage.Reason = "partial", "storage_backing_unresolved"
@@ -200,7 +213,7 @@ func mountCoverageDetail(reason string) string {
 	case "mountinfo_line_too_long":
 		return "A kernel mount table record exceeded the size limit."
 	case "mountinfo_partial":
-		return "Some mount records could not verify physical storage. ImpactGuard checked paths outside the affected mounts."
+		return "Some kernel mount records could not be used. Direct storage paths can still be verified where the evidence is complete."
 	default:
 		return "ImpactGuard could not verify physical storage from the kernel mount records."
 	}
@@ -293,7 +306,10 @@ func storagePath(name string, volumes map[string]storageVolume, volumeInventoryC
 	parts := strings.Split(strings.TrimPrefix(name, "/mnt/"), "/")
 	first := parts[0]
 	if first == "user" || first == "user0" {
-		if len(parts) < 2 || !validPathPart(parts[1]) {
+		if len(parts) == 1 {
+			return storagePathResult{resolution: "virtual_share"}
+		}
+		if !validPathPart(parts[1]) {
 			return storagePathResult{resolution: "unresolved", reason: model.StorageInvalidPath}
 		}
 		share, ok := shares[parts[1]]
@@ -312,6 +328,10 @@ func storagePath(name string, volumes map[string]storageVolume, volumeInventoryC
 		}
 		return storagePathResult{resolution: "unresolved", reason: model.StorageOutsideManaged}
 	}
+	return directStoragePath(name, volume, mounts, probe)
+}
+
+func directStoragePath(name string, volume storageVolume, mounts []storageMount, probe storageProbe) storagePathResult {
 	if !volume.mounted {
 		return storagePathResult{resolution: "unresolved", reason: model.StorageVolumeUnverified}
 	}

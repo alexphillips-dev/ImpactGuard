@@ -524,7 +524,7 @@ func evidenceGroup(value string) string {
 		return "docker"
 	case "libvirt domain XML":
 		return "libvirt"
-	case "Unraid disks.ini and kernel mount table":
+	case "Unraid disks.ini and kernel mount table", "Unraid exclusive share and kernel mount table":
 		return "storage_inventory"
 	case "Unraid user share path":
 		return "storage_virtual_share"

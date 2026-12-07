@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026.12.07.08 — Verify physical storage for exclusive shares
+
+ImpactGuard can verify the backing pool for configured paths on Unraid exclusive shares. See the [release notes](docs/releases/2026.12.07.08.md).
+
 ## 2026.12.07.07 — Explain unresolved storage paths
 
 Diagnostics counts why paths remain unresolved, and storage discovery recognizes the documented encrypted XFS array device for the matching disk slot. See the [release notes](docs/releases/2026.12.07.07.md).

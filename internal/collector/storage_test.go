@@ -7,6 +7,7 @@ import (
 	"io"
 	"io/fs"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -57,6 +58,14 @@ cachePool="cache_apps"
 cachePool2="cache_data"
 useCache="prefer"
 comment="private secret"
+`
+
+const storageTestExclusiveShares = `["appdata"]
+name="appdata"
+cachePool="cache_apps"
+cachePool2=""
+useCache="only"
+exclusive="yes"
 `
 
 const storageTestMounts = `20 1 0:1 / / rw - rootfs rootfs rw
@@ -112,7 +121,7 @@ func TestCollectStorageProvesOwnershipAndRetainsAmbiguity(t *testing.T) {
 			Attributes: map[string]string{"mount_type": "bind"},
 		})
 	}
-	g, err := collectStorage(context.Background(), paths, read, probe)
+	g, err := collectStorage(context.Background(), paths, read, probe, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -156,6 +165,164 @@ func TestCollectStorageProvesOwnershipAndRetainsAmbiguity(t *testing.T) {
 	}
 }
 
+func TestCollectStorageChecksExclusiveShareBacking(t *testing.T) {
+	const share = "/mnt/user/appdata"
+	const requested = share + "/plex/cache"
+	const target = "/mnt/cache_apps/appdata"
+	const userMount = "27 20 0:40 / /mnt/user rw,nosuid,nodev - fuse.shfs shfs rw,user_id=0,group_id=0\n"
+	for _, tc := range []struct {
+		name, path, shares, mount, link, extraSymlink string
+		linkErr                                       error
+		readsLink, checksTarget, verified             bool
+		withoutKnownRoot                              bool
+	}{
+		{name: "exclusive share with proven direct path", readsLink: true, checksTarget: true, verified: true},
+		{name: "ordinary share", shares: storageTestShares},
+		{name: "exclusive status but ordinary directory", readsLink: true, linkErr: fs.ErrInvalid},
+		{name: "deprecated user0 view", path: "/mnt/user0/appdata/plex/cache"},
+		{name: "link names a different share", link: "/mnt/cache_apps/another", readsLink: true},
+		{name: "link points outside managed pools", link: "/mnt/foreign/appdata", readsLink: true},
+		{name: "link points to an array disk", link: "/mnt/disk1/appdata", readsLink: true},
+		{name: "link uses relative traversal", link: "../../cache_apps/appdata", readsLink: true},
+		{name: "suffix contains another symlink", extraSymlink: target + "/plex", readsLink: true, checksTarget: true},
+		{name: "user share mount point is itself a symlink", extraSymlink: "/mnt/user"},
+		{name: "untrusted user share mount", mount: "27 20 0:40 / /mnt/user rw - tmpfs none rw\n"},
+		{name: "untrusted shfs source", mount: "27 20 0:40 / /mnt/user rw - fuse.shfs unknown rw\n"},
+		{name: "shadowed user share mount", mount: userMount + "28 27 0:41 / /mnt/user rw - tmpfs none rw\n"},
+		{name: "shadowed path below the user share mount", mount: userMount + "28 27 0:41 / /mnt/user/appdata/plex rw - tmpfs none rw\n"},
+		{name: "duplicate namespace root", mount: userMount + "28 20 0:41 / / rw - tmpfs none rw\n"},
+		{name: "missing namespace root", withoutKnownRoot: true},
+		{name: "uncertain namespace root", mount: userMount + "28 20 0:41 /retired//deleted / rw - tmpfs none rw\n", withoutKnownRoot: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path, shares, mount, link := tc.path, tc.shares, tc.mount, tc.link
+			if path == "" {
+				path = requested
+			}
+			if shares == "" {
+				shares = storageTestExclusiveShares
+			}
+			if mount == "" {
+				mount = userMount
+			}
+			if link == "" {
+				link = target
+			}
+			baseMounts := storageTestMounts
+			if tc.withoutKnownRoot {
+				_, baseMounts, _ = strings.Cut(baseMounts, "\n")
+			}
+			const pathID = "exclusive-path"
+			checked := map[string]bool{}
+			linkRead := false
+			probe := func(name string) (fs.FileInfo, error) {
+				checked[name] = true
+				switch name {
+				case "/mnt", "/mnt/user", "/mnt/cache_apps", target, target + "/plex", target + "/plex/cache":
+					if strings.HasPrefix(name, "/mnt/cache_apps") && !tc.checksTarget {
+						t.Fatalf("probed a direct path without a matching share alias: %s", name)
+					}
+					if tc.extraSymlink == name {
+						return simpleStorageInfo{mode: fs.ModeSymlink}, nil
+					}
+					return simpleStorageInfo{mode: fs.ModeDir}, nil
+				default:
+					t.Fatalf("unexpected path metadata probe: %s", name)
+					return nil, fs.ErrPermission
+				}
+			}
+			readLink := func(name string) (string, error) {
+				if !tc.readsLink || name != share || !checked["/mnt"] || !checked["/mnt/user"] {
+					t.Fatalf("read an unverified share alias: %s", name)
+				}
+				linkRead = true
+				return link, tc.linkErr
+			}
+			input := []model.Node{{ID: pathID, Kind: "storage_path", Name: path}}
+			g, err := collectStorage(context.Background(), input, fixtureStorageReader(storageTestDisks, shares, baseMounts+mount), probe, readLink)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if linkRead != tc.readsLink || checked[target] != tc.checksTarget ||
+				(tc.verified && !checked[target+"/plex/cache"]) {
+				t.Fatalf("unexpected probe coverage: link=%t, paths=%v", linkRead, checked)
+			}
+			if virtualWarning := slices.Contains(g.Warnings, model.VirtualShareBackingWarning); virtualWarning == tc.verified {
+				t.Fatalf("unexpected virtual backing warning for resolution: %t", virtualWarning)
+			}
+			resolution := "virtual_share"
+			wantEdges := map[string]string{"within_share": model.StableID("share", "appdata")}
+			wantSources := map[string]string{
+				"within_share": "Unraid user share path",
+				"hosted_on":    "Unraid exclusive share and kernel mount table",
+			}
+			if tc.verified {
+				resolution = "verified"
+				wantEdges["hosted_on"] = model.StableID("pool", "cache_apps")
+			}
+			foundPath := false
+			for _, node := range g.Nodes {
+				if node.ID == pathID {
+					foundPath = true
+					if node.Attributes["storage_resolution"] != resolution || node.Attributes[model.StorageUnresolvedReasonAttribute] != "" {
+						t.Fatalf("unexpected configured path metadata: %+v", node)
+					}
+					break
+				}
+			}
+			if !foundPath {
+				t.Fatal("configured path was omitted from the graph")
+			}
+			for _, edge := range g.Edges {
+				if edge.From != pathID || wantEdges[edge.Relation] != edge.To || edge.Confidence != "observed" ||
+					len(edge.Evidence) != 1 || edge.Evidence[0].Source != wantSources[edge.Relation] || edge.Evidence[0].ObservedAt == "" {
+					t.Fatalf("unexpected dependency evidence: %+v", edge)
+				}
+				delete(wantEdges, edge.Relation)
+			}
+			if len(wantEdges) != 0 {
+				t.Fatalf("missing dependency evidence: %+v", wantEdges)
+			}
+		})
+	}
+}
+
+func TestCollectStorageKeepsUserShareRootsVirtual(t *testing.T) {
+	paths := []model.Node{
+		{ID: "user-root", Kind: "storage_path", Name: "/mnt/user"},
+		{ID: "user0-root", Kind: "storage_path", Name: "/mnt/user0"},
+	}
+	g, err := collectStorage(context.Background(), paths, fixtureStorageReader(storageTestDisks, storageTestExclusiveShares, storageTestMounts),
+		func(name string) (fs.FileInfo, error) {
+			t.Fatalf("probed a virtual share root: %s", name)
+			return nil, fs.ErrPermission
+		}, func(name string) (string, error) {
+			t.Fatalf("read a link for a virtual share root: %s", name)
+			return "", fs.ErrPermission
+		})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(g.Edges) != 0 {
+		t.Fatalf("virtual share roots created dependencies: %+v", g.Edges)
+	}
+	roots := 0
+	for _, node := range g.Nodes {
+		if node.Kind == "storage_path" {
+			roots++
+			if node.Attributes["storage_resolution"] != "virtual_share" || node.Attributes[model.StorageUnresolvedReasonAttribute] != "" {
+				t.Fatalf("expected virtual share root metadata: %+v", node)
+			}
+		}
+		if node.Kind == "share" && node.Name != "appdata" {
+			t.Fatalf("fabricated a share from a root: %+v", node)
+		}
+	}
+	if roots != len(paths) {
+		t.Fatalf("expected %d virtual share roots, got %d", len(paths), roots)
+	}
+}
+
 func TestCollectStorageMatchesEncryptedArraySlotDevice(t *testing.T) {
 	path := model.Node{ID: "encrypted-path", Kind: "storage_path", Name: "/mnt/disk1/appdata"}
 	for _, tc := range []struct {
@@ -176,7 +343,7 @@ func TestCollectStorageMatchesEncryptedArraySlotDevice(t *testing.T) {
 					t.Error("probed a path on an unverified device")
 				}
 				return simpleStorageInfo{mode: fs.ModeDir}, nil
-			})
+			}, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -244,7 +411,7 @@ func TestCollectStorageFailsClosedOnMissingOrConflictingEvidence(t *testing.T) {
 			g, err := collectStorage(context.Background(), paths, fixtureStorageReader(tc.disks, storageTestShares, tc.mounts), func(path string) (fs.FileInfo, error) {
 				t.Errorf("probed path before establishing ownership: %s", path)
 				return nil, fs.ErrPermission
-			})
+			}, nil)
 			if err != nil || len(g.Edges) != 0 {
 				t.Fatalf("expected no physical edge: %+v (%v)", g, err)
 			}
@@ -283,7 +450,7 @@ func TestCollectStorageReadsLongMountRowsAndEscapedPaths(t *testing.T) {
 			t.Errorf("probed an unsupported nested mount: %s", name)
 		}
 		return simpleStorageInfo{mode: fs.ModeDir}, nil
-	})
+	}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -347,7 +514,7 @@ func TestCollectStorageScopesMountFailuresAndRetainsVirtualShares(t *testing.T) 
 					t.Errorf("probed a path without physical mount evidence: %s", name)
 				}
 				return simpleStorageInfo{mode: fs.ModeDir}, nil
-			})
+			}, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -383,7 +550,7 @@ func TestCollectStoragePathLimitKeepsSourceFailures(t *testing.T) {
 		g, err := collectStorage(context.Background(), paths, fixtureStorageReader(storageTestDisks, storageTestShares, tc.mounts), func(name string) (fs.FileInfo, error) {
 			t.Fatalf("unexpected probe for a path outside the inspection limit: %s", name)
 			return nil, fs.ErrPermission
-		})
+		}, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
