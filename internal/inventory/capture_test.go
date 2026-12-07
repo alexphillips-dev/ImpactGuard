@@ -60,6 +60,37 @@ func TestCaptureRetainsLastCompleteSourceOnFailure(t *testing.T) {
 	}
 }
 
+func TestStagedCoverageRetainsLatestReasonWithOldObservation(t *testing.T) {
+	dir := t.TempDir()
+	now := time.Date(2026, 12, 7, 10, 0, 0, 0, time.UTC)
+	previous := testSource("libvirt", now)
+	previous.Coverage[0].ObservedAt = previous.CollectedAt
+	previous.Coverage[0].Reason = "vm_no_domains"
+	previous.Normalize()
+	if err := writeGraph(dir, "libvirt.json", previous); err != nil {
+		t.Fatal(err)
+	}
+	current := testSource("libvirt", now.Add(time.Minute))
+	current.Coverage[0].Status = "unavailable"
+	current.Coverage[0].Reason = "vm_manager_disabled"
+	current.Coverage = append(current.Coverage, model.Coverage{Source: "libvirt-dependencies", Status: "unavailable"})
+	capture := stage(dir, sourceResult{id: "libvirt", graph: current}, "libvirt", current.CollectedAt)
+	if capture.complete || len(capture.graph.Coverage) != 2 {
+		t.Fatalf("latest coverage was lost: %+v", capture)
+	}
+	if row := capture.graph.Coverage[0]; row.ObservedAt != previous.CollectedAt || row.Status != "partial" || !row.Stale || row.Reason != "vm_manager_disabled" {
+		t.Fatalf("latest cause and retained timestamp disagree: %+v", row)
+	}
+	if row := capture.graph.Coverage[1]; row.Source != "libvirt-dependencies" || row.Status != "unavailable" || row.Stale {
+		t.Fatalf("newly reported coverage limit was changed: %+v", row)
+	}
+	current.Coverage[0].Reason = ""
+	capture = stage(dir, sourceResult{id: "libvirt", graph: current}, "libvirt", current.CollectedAt)
+	if reason := capture.graph.Coverage[0].Reason; reason != "" {
+		t.Fatalf("retained a prior reason for an unclassified latest attempt: %q", reason)
+	}
+}
+
 func testSource(name string, now time.Time) model.Graph {
 	return model.Graph{SchemaVersion: "1.0", Origin: name, CollectedAt: now.Format(time.RFC3339),
 		Coverage: []model.Coverage{{Source: name, Status: "complete"}}}

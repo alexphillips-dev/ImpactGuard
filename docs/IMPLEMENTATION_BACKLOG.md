@@ -34,11 +34,13 @@
 - [ ] Separate named pool, filesystem, device, user share, cache settings, mover policy, direct mount and path binding.
 - [ ] Handle `/mnt/user`, `/mnt/user0`, `/mnt/<pool>`, `/mnt/diskN`, absent paths, symlinks, Btrfs/ZFS and unmounted pools.
 - [x] Emit `hosted_on` only with Unraid and kernel evidence. Keep virtual and unresolved paths separate.
+- [x] Parse long and escaped Linux mount records within fixed bounds. Report sanitized failure reasons and require unambiguous current evidence for direct paths.
 - **Accept:** test cache_apps and cache_data, multi-pool share, share with mover, symbolic link; no false pool attribution.
 
 ### IG-006 — Libvirt VM collector
 - [ ] Read-only VM domain metadata; parse disks, backing chains, virtual networks and auto-start without changing libvirt state.
 - [ ] Validate domain IDs, offline VMs, escaped XML, missing disk path, RBD/network volumes; do not fetch guest credentials.
+- [x] Distinguish explicit VM Manager disablement, local service failures, timeouts, and a successfully enumerated empty inventory.
 - **Accept:** fixture VM vdisk on cache_apps is found; VM under `/mnt/user/domains` remains ambiguous pending share resolution.
 
 ### IG-007 — Unraid native API adapter
@@ -73,6 +75,7 @@
 ### IG-012 — Risk/freshness/coverage UX
 - [ ] Calibrate severity with user-selected criticality and scenario; keep transparent non-probability language.
 - [ ] Always show unknown coverage and changed-since-capture badge.
+- [x] Display capture freshness and collection coverage independently. Scope preflight coverage and unknown risk to the selected component and scenario.
 - **Accept:** no 'safe' verdict when critical collector source unavailable.
 
 ### IG-013 — Export/share offline plan (read-only)

@@ -5,6 +5,8 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io/fs"
+	"path"
 	"strings"
 	"unicode/utf8"
 )
@@ -85,46 +87,183 @@ type storageMount struct {
 	root       string
 	filesystem string
 	source     string
+	uncertain  bool
 }
 
-var mountEscapes = strings.NewReplacer(
-	"\\"+"040", " ", "\\"+"011", "\t", "\\"+"012", "\n", "\\"+"134", "\\",
-)
+const maxMountInfoRecord = 1 << 20
 
-func parseMountTable(data []byte) ([]storageMount, error) {
-	if len(data) == 0 || len(data) > maxStorageState {
-		return nil, errors.New("invalid mount table size")
+var mountEscapes = map[string]byte{
+	"040": ' ', "011": '\t', "012": '\n', "134": '\\', "043": '#',
+}
+
+func readMountTable(ctx context.Context, read storageRead) ([]storageMount, string) {
+	data, err := read(ctx, unraidMountInfo)
+	switch {
+	case err == nil:
+		return parseMountTable(data)
+	case errors.Is(err, fs.ErrPermission):
+		return nil, "mountinfo_access_denied"
+	case errors.Is(err, errStorageOpen):
+		return nil, "mountinfo_open_failed"
+	case errors.Is(err, errStorageTooLarge):
+		return nil, "mountinfo_too_large"
+	default:
+		return nil, "mountinfo_read_failed"
 	}
-	mounts := []storageMount{}
-	scanner := bufio.NewScanner(bytes.NewReader(data))
-	for scanner.Scan() {
-		left, right, ok := strings.Cut(scanner.Text(), " - ")
-		base, fsDetails := strings.Fields(left), strings.Fields(right)
-		if !ok || len(base) < 6 || len(fsDetails) < 3 || !strings.HasPrefix(base[3], "/") || !strings.HasPrefix(base[4], "/") {
-			return nil, errors.New("invalid mount table record")
+}
+
+func parseMountTable(data []byte) ([]storageMount, string) {
+	if len(data) > maxStorageState {
+		return nil, "mountinfo_too_large"
+	}
+	if len(data) == 0 {
+		return nil, "mountinfo_empty"
+	}
+	var mounts []storageMount
+	var reason string
+	var validRecords int
+	for len(data) > 0 {
+		var line []byte
+		line, data, _ = bytes.Cut(data, []byte{'\n'})
+		tooLong := len(line) > maxMountInfoRecord
+		if tooLong {
+			line = line[:maxMountInfoRecord]
 		}
-		mounts = append(mounts, storageMount{
-			point: mountEscapes.Replace(base[4]), root: mountEscapes.Replace(base[3]),
-			filesystem: fsDetails[0], source: mountEscapes.Replace(fsDetails[1]),
-		})
+		m := parseMountRecord(string(line), tooLong)
+		if m.point == "" {
+			// Without a trustworthy mount point this record could cover any
+			// path. Earlier records alone cannot establish physical ownership.
+			if tooLong {
+				return nil, "mountinfo_line_too_long"
+			}
+			return nil, "mountinfo_parse_failed"
+		}
+		if !m.uncertain {
+			validRecords++
+		} else if tooLong {
+			reason = "mountinfo_line_too_long"
+		} else if reason == "" {
+			reason = "mountinfo_partial"
+		}
+		mounts = append(mounts, m)
 	}
-	return mounts, scanner.Err()
+	if validRecords == 0 {
+		if reason == "mountinfo_partial" {
+			return nil, "mountinfo_parse_failed"
+		}
+		return nil, reason
+	}
+	return mounts, reason
+}
+
+func parseMountRecord(line string, tooLong bool) storageMount {
+	// Linux uses literal ASCII spaces between fields and escapes whitespace
+	// within the mount point. Unicode whitespace can be part of a path.
+	base := strings.SplitN(line, " ", 7)
+	if len(base) < 6 || (tooLong && len(base) != 7) || !mountNumber(base[0]) || !mountNumber(base[1]) {
+		return storageMount{}
+	}
+	major, minor, _ := strings.Cut(base[2], ":")
+	if !mountNumber(major) || !mountNumber(minor) || !mountOptions(base[5]) {
+		return storageMount{}
+	}
+	root, rootOK := mountPath(base[3])
+	point, pointOK := mountPath(base[4])
+	if !rootOK || !pointOK {
+		return storageMount{}
+	}
+	m := storageMount{point: point, uncertain: true}
+	if tooLong || len(base) != 7 {
+		return m
+	}
+	// Unknown optional tags are permitted. Only the required fields on the
+	// right of the separator are used as evidence.
+	details := base[6]
+	if strings.HasPrefix(details, "- ") {
+		details = details[2:]
+	} else {
+		var ok bool
+		_, details, ok = strings.Cut(details, " - ")
+		if !ok {
+			return m
+		}
+	}
+	fields := strings.SplitN(details, " ", 3)
+	if len(fields) != 3 || fields[0] == "" || fields[1] == "" || !mountOptions(fields[2]) {
+		return m
+	}
+	filesystem, fsOK := decodeMountField(fields[0])
+	source, sourceOK := decodeMountField(fields[1])
+	if !fsOK || !sourceOK {
+		return m
+	}
+	return storageMount{point: point, root: root, filesystem: filesystem, source: source}
+}
+
+func mountNumber(field string) bool {
+	return field != "" && strings.Trim(field, "0123456789") == ""
+}
+
+func mountOptions(field string) bool {
+	mode, _, _ := strings.Cut(field, ",")
+	return mode == "rw" || mode == "ro"
+}
+
+func mountPath(field string) (string, bool) {
+	name, valid := decodeMountField(field)
+	return name, valid && path.IsAbs(name) && path.Clean(name) == name
+}
+
+func decodeMountField(field string) (string, bool) {
+	if strings.ContainsAny(field, "\x00\t\n") {
+		return "", false
+	}
+	i := strings.IndexByte(field, '\\')
+	if i < 0 {
+		return field, true
+	}
+	var decoded strings.Builder
+	decoded.Grow(len(field))
+	for i >= 0 {
+		decoded.WriteString(field[:i])
+		field = field[i+1:]
+		if len(field) < 3 {
+			return "", false
+		}
+		value, ok := mountEscapes[field[:3]]
+		if !ok {
+			return "", false
+		}
+		decoded.WriteByte(value)
+		field = field[3:]
+		i = strings.IndexByte(field, '\\')
+	}
+	decoded.WriteString(field)
+	return decoded.String(), true
 }
 
 func volumeOwnsMount(volume storageVolume, target string, mounts []storageMount) bool {
 	found := false
 	seen := map[string]bool{}
 	for _, m := range mounts {
-		if m.point != volume.mountPoint && !strings.HasPrefix(m.point, volume.mountPoint+"/") {
+		if m.point != "/" && m.point != target && !strings.HasPrefix(target, m.point+"/") {
 			continue
 		}
-		if m.point != target && !strings.HasPrefix(target, m.point+"/") {
-			continue
-		}
-		if seen[m.point] || m.filesystem != volume.filesystem || m.root != "/" {
+		if m.uncertain || seen[m.point] {
 			return false
 		}
 		seen[m.point] = true
+		if m.point == "/" {
+			continue
+		}
+		if m.point != volume.mountPoint && !strings.HasPrefix(m.point, volume.mountPoint+"/") {
+			// An intervening mount above the expected volume root could
+			// hide the recorded mount. Its visibility is unverified.
+			return false
+		}
+		if m.filesystem != volume.filesystem || m.root != "/" {
+			return false
+		}
 		if m.point == volume.mountPoint {
 			if !matchesVolumeSource(volume, m.source) {
 				return false

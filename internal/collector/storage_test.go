@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"io/fs"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -160,6 +162,9 @@ func TestCollectStorageFailsClosedOnMissingOrConflictingEvidence(t *testing.T) {
 		{"no mount", storageTestDisks, "", "complete", "unavailable"},
 		{"conflicting pool record", storageTestDisks + "\n[\"cache_apps\"]\ntype=\"Cache\"\n", storageTestMounts, "partial", "partial"},
 		{"stacked root", storageTestDisks, storageTestMounts + "27 21 8:17 / /mnt/cache_apps rw - btrfs /dev/sdc1 rw\n", "complete", "partial"},
+		{"stacked namespace root", storageTestDisks, storageTestMounts + "27 20 0:37 / / rw - tmpfs none rw\n", "complete", "partial"},
+		{"intervening mnt mount", storageTestDisks, storageTestMounts + "27 20 0:37 / /mnt rw - tmpfs none rw\n", "complete", "partial"},
+		{"stacked mnt mounts", storageTestDisks, storageTestMounts + "27 20 0:37 / /mnt rw - tmpfs none rw\n28 27 0:38 / /mnt rw - tmpfs none rw\n", "complete", "partial"},
 		{"incorrect source", storageTestDisks, strings.Replace(storageTestMounts, "/dev/sdc1", "/dev/sdx1", 1), "complete", "partial"},
 		{"mount only has bind root", storageTestDisks, strings.Replace(storageTestMounts, "8:17 / /mnt", "8:17 /external /mnt", 1), "complete", "partial"},
 		{"malformed table", storageTestDisks, "broken mount table", "complete", "unavailable"},
@@ -180,8 +185,147 @@ func TestCollectStorageFailsClosedOnMissingOrConflictingEvidence(t *testing.T) {
 			if status["unraid-storage"] != tc.inventory || status["storage-path-resolution"] != tc.resolution {
 				t.Fatalf("unexpected coverage: %+v", status)
 			}
+			if tc.inventory == "unavailable" {
+				for _, c := range g.Coverage {
+					if (c.Source == "unraid-storage" || c.Source == "storage-path-resolution") && c.Reason != "storage_inventory_unavailable" {
+						t.Fatalf("missing storage inventory failure reason: %+v", c)
+					}
+				}
+			}
 		})
 	}
+}
+
+func TestCollectStorageReadsLongMountRowsAndEscapedPaths(t *testing.T) {
+	// A container overlay can have a long lowerdir option. Continue through
+	// it, and keep ASCII delimiters distinct from Unicode path data.
+	mounts := "19 20 0:34 / /run/containers/overlay rw shared:19 future:1 - overlay overlay rw,lowerdir=" +
+		strings.Repeat("/var/lib/docker/overlay2/l/synthetic:", 3000) + "/lower\n" + storageTestMounts +
+		"28 22 0:35 / /mnt/cache_data/movie\u2003library rw - cifs none rw\n" +
+		`29 22 0:36 / /mnt/cache_data/back\134040slash rw - zfs cache_data/nested rw` + "\n"
+	paths := []model.Node{
+		{ID: "direct", Kind: "storage_path", Name: "/mnt/cache_apps/appdata"},
+		{ID: "unicode", Kind: "storage_path", Name: "/mnt/cache_data/movie\u2003library/movie"},
+		{ID: "backslash", Kind: "storage_path", Name: `/mnt/cache_data/back\040slash/movie`},
+	}
+	g, err := collectStorage(context.Background(), paths, fixtureStorageReader(storageTestDisks, storageTestShares, mounts), func(name string) (fs.FileInfo, error) {
+		if strings.Contains(name, "\u2003") {
+			t.Errorf("probed an unsupported nested mount: %s", name)
+		}
+		return simpleStorageInfo{mode: fs.ModeDir}, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	resolutions := map[string]string{}
+	for _, node := range g.Nodes {
+		resolutions[node.ID] = node.Attributes["storage_resolution"]
+	}
+	if resolutions["direct"] != "verified" || resolutions["unicode"] != "unresolved" || resolutions["backslash"] != "verified" {
+		t.Fatalf("unexpected resolutions after long overlay row: %+v", resolutions)
+	}
+	if got := storageTestCoverage(t, g); got.Status != "partial" || got.Reason != "storage_backing_unresolved" {
+		t.Fatalf("long mount row caused a table failure: %+v", got)
+	}
+}
+
+func TestCollectStorageScopesMountFailuresAndRetainsVirtualShares(t *testing.T) {
+	const begin = "30 21 0:37 / "
+	const openMarker = "synthetic-private-mount-source"
+	longOptions := " rw - overlay overlay rw,lowerdir=" + strings.Repeat("x", maxMountInfoRecord)
+	tests := []struct {
+		name, mounts, status, reason string
+		readErr                      error
+		physical                     bool
+	}{
+		{name: "scoped malformed sibling", mounts: storageTestMounts + begin + "/mnt/cache_apps/appdata-other rw - cifs " + openMarker, status: "partial", reason: "mountinfo_partial", physical: true},
+		{name: "scoped malformed parent", mounts: storageTestMounts + begin + "/mnt/cache_apps rw - cifs " + openMarker, status: "partial", reason: "mountinfo_partial"},
+		{name: "scoped malformed root", mounts: storageTestMounts + begin + "/ rw - cifs " + openMarker, status: "partial", reason: "mountinfo_partial"},
+		{name: "undecodable prefix", mounts: storageTestMounts + "bad ID 0:37 / /mnt/elsewhere rw - cifs none rw", status: "unavailable", reason: "mountinfo_parse_failed"},
+		{name: "undecodable mount point", mounts: storageTestMounts + begin + `/mnt/cache_apps\999 rw - cifs none rw`, status: "unavailable", reason: "mountinfo_parse_failed"},
+		{name: "all malformed", mounts: begin + "/mnt/other rw - cifs " + openMarker, status: "unavailable", reason: "mountinfo_parse_failed"},
+		{name: "long unaffected row", mounts: begin + "/run/other" + longOptions + "\n" + storageTestMounts, status: "partial", reason: "mountinfo_line_too_long", physical: true},
+		{name: "long overlapping row", mounts: storageTestMounts + begin + "/mnt/cache_apps/appdata" + longOptions, status: "partial", reason: "mountinfo_line_too_long"},
+		{name: "long undecodable prefix", mounts: storageTestMounts + strings.Repeat("x", maxMountInfoRecord+1), status: "unavailable", reason: "mountinfo_line_too_long"},
+		{name: "table limit", mounts: storageTestMounts + strings.Repeat("x", maxStorageState), status: "unavailable", reason: "mountinfo_too_large"},
+		{name: "read limit", readErr: errStorageTooLarge, status: "unavailable", reason: "mountinfo_too_large"},
+		{name: "empty", status: "unavailable", reason: "mountinfo_empty"},
+		{name: "open failure", readErr: errors.Join(errStorageOpen, errors.New(openMarker)), status: "unavailable", reason: "mountinfo_open_failed"},
+		{name: "access denied", readErr: errors.Join(errStorageOpen, fs.ErrPermission), status: "unavailable", reason: "mountinfo_access_denied"},
+		{name: "read failure with incomplete data", mounts: storageTestMounts, readErr: io.ErrUnexpectedEOF, status: "unavailable", reason: "mountinfo_read_failed"},
+	}
+	paths := []model.Node{
+		{ID: "direct", Kind: "storage_path", Name: "/mnt/cache_apps/appdata/plex"},
+		{ID: "share", Kind: "storage_path", Name: "/mnt/user/appdata/plex"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			read := fixtureStorageReader(storageTestDisks, storageTestShares, "")
+			g, err := collectStorage(context.Background(), paths, func(ctx context.Context, file string) ([]byte, error) {
+				if file == unraidMountInfo {
+					return []byte(tc.mounts), tc.readErr
+				}
+				return read(ctx, file)
+			}, func(name string) (fs.FileInfo, error) {
+				if !tc.physical || strings.HasPrefix(name, "/mnt/user") {
+					t.Errorf("probed a path without physical mount evidence: %s", name)
+				}
+				return simpleStorageInfo{mode: fs.ModeDir}, nil
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			relations := map[string]string{}
+			for _, edge := range g.Edges {
+				relations[edge.From] = edge.Relation
+			}
+			physical := relations["direct"] == "hosted_on"
+			if physical != tc.physical || relations["share"] != "within_share" {
+				t.Fatalf("unexpected dependency evidence: %+v", relations)
+			}
+			if got := storageTestCoverage(t, g); got.Status != tc.status || got.Reason != tc.reason || strings.Contains(got.Detail, openMarker) {
+				t.Fatalf("unexpected redacted mount coverage: %+v", got)
+			}
+		})
+	}
+}
+
+func TestStorageReadReportsOpenFailure(t *testing.T) {
+	_, err := readStorageState(context.Background(), filepath.Join(t.TempDir(), "missing"))
+	if !errors.Is(err, errStorageOpen) || !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("expected a distinguishable open failure, got %v", err)
+	}
+}
+
+func TestCollectStoragePathLimitKeepsSourceFailures(t *testing.T) {
+	paths := make([]model.Node, maxStoragePaths+1)
+	paths[maxStoragePaths] = model.Node{ID: "over-limit", Kind: "storage_path", Name: "/mnt/cache_apps/appdata"}
+	for _, tc := range []struct{ mounts, status, reason string }{
+		{storageTestMounts, "partial", "storage_path_limit"},
+		{"", "unavailable", "mountinfo_read_failed"},
+	} {
+		g, err := collectStorage(context.Background(), paths, fixtureStorageReader(storageTestDisks, storageTestShares, tc.mounts), func(name string) (fs.FileInfo, error) {
+			t.Fatalf("unexpected probe for a path outside the inspection limit: %s", name)
+			return nil, fs.ErrPermission
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := storageTestCoverage(t, g); got.Status != tc.status || got.Reason != tc.reason {
+			t.Fatalf("unexpected path limit coverage: %+v", got)
+		}
+	}
+}
+
+func storageTestCoverage(t *testing.T, g model.Graph) model.Coverage {
+	t.Helper()
+	for _, coverage := range g.Coverage {
+		if coverage.Source == "storage-path-resolution" {
+			return coverage
+		}
+	}
+	t.Fatal("missing storage-path-resolution coverage")
+	return model.Coverage{}
 }
 
 func fixtureStorageReader(disks, shares, mounts string) storageRead {

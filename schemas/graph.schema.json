@@ -18,6 +18,15 @@
     "node": {"type": "object", "additionalProperties": false, "required": ["id","kind","name"], "properties": {"id": {"type":"string","minLength":1,"maxLength":256}, "kind": {"type":"string","minLength":1}, "name": {"type":"string","minLength":1}, "criticality": {"enum":["high","normal","low", ""]}, "attributes": {"type":"object", "additionalProperties":{"type":"string"}}}},
     "evidence": {"type": "object", "additionalProperties": false, "required": ["source","detail"], "properties": {"source":{"type":"string","minLength":1}, "detail":{"type":"string","minLength":1}, "observed_at":{"type":"string","format":"date-time"}}},
     "edge": {"type":"object", "additionalProperties":false, "required":["from","to","relation","confidence","evidence"],"properties":{"from":{"type":"string","minLength":1},"to":{"type":"string","minLength":1},"relation":{"type":"string","minLength":1},"confidence":{"enum":["observed","inferred"]},"evidence":{"type":"array","minItems":1,"items":{"$ref":"#/$defs/evidence"}}}},
-    "coverage": {"type":"object","additionalProperties":false,"required":["source","status"],"properties":{"source":{"type":"string","minLength":1},"status":{"enum":["complete","partial","unavailable","demo"]},"detail":{"type":"string"},"observed_at":{"type":"string","format":"date-time"},"stale":{"type":"boolean"}}}
+    "coverage": {"type":"object","additionalProperties":false,"required":["source","status"],"properties":{"source":{"type":"string","minLength":1},"status":{"enum":["complete","partial","unavailable","demo"]},"detail":{"type":"string"},"observed_at":{"type":"string","format":"date-time"},"stale":{"type":"boolean"},"reason":{"$ref":"#/$defs/coverageReason"}}},
+    "coverageReason": {
+      "enum": [
+        "mountinfo_open_failed", "mountinfo_access_denied", "mountinfo_read_failed", "mountinfo_too_large",
+        "mountinfo_empty", "mountinfo_line_too_long", "mountinfo_parse_failed", "mountinfo_partial",
+        "storage_inventory_unavailable", "storage_path_limit", "storage_backing_unresolved",
+        "vm_manager_disabled", "vm_service_unreachable", "vm_discovery_timeout", "vm_discovery_failed",
+        "vm_inventory_too_large", "vm_no_domains", "vm_client_unavailable", "vm_access_denied"
+      ]
+    }
   }
 }

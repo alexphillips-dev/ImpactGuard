@@ -1,4 +1,7 @@
-import {buildReportExport, reportMarkdown} from './explorer.js';
+import {
+  buildReportExport, captureStateLabel, coverageReasonLabel, coverageRows, coverageSourceLabel, coverageStateLabel,
+  reportMarkdown, scopeCoverageState,
+} from './explorer.js';
 
 const svgNamespace = 'http://www.w3.org/2000/svg';
 const kindColors = new Map([
@@ -33,22 +36,33 @@ function dateText(value) {
 
 export function renderCoverage(elements, facts) {
   const recordedAt = dateText(facts.capturedAt);
-  elements.freshness.textContent = recordedAt ? `Captured ${recordedAt}` : 'Capture time unavailable';
-  elements.coverageStatus.hidden = !facts.stale && !facts.unknown && !facts.isDemo;
-  if (facts.isDemo) elements.coverageStatus.textContent = 'Synthetic example. These results do not describe a live server.';
-  else if (facts.stale) elements.coverageStatus.textContent = 'This snapshot is stale. Current dependencies may differ.';
-  else if (facts.unknown) elements.coverageStatus.textContent = 'Current source coverage is incomplete or unavailable. Some dependencies may be missing.';
+  elements.freshness.textContent = [captureStateLabel(facts.captureState), coverageStateLabel(facts.coverageState),
+    recordedAt ? `Captured ${recordedAt}` : 'Capture time unavailable'].join(' · ');
+  const notices = [];
+  if (facts.isDemo) notices.push('Synthetic example. These results do not describe a live server.');
+  if (facts.captureState === 'stale') notices.push('This snapshot is stale. Current dependencies may differ.');
+  if (facts.coverageState === 'partial') notices.push('Inventory coverage is incomplete. Some dependencies may be missing.');
+  if (facts.coverageState === 'unknown') notices.push('Inventory coverage could not be determined.');
+  elements.coverageStatus.textContent = notices.join(' ');
+  elements.coverageStatus.hidden = notices.length === 0;
   elements.coverageList.replaceChildren();
   for (const source of facts.coverage) {
-    const state = typeof source.status === 'string' && source.status ? kindLabel(source.status) : 'unknown';
-    const item = element('li');
-    item.append(element('strong', source.source), document.createTextNode(` · ${state}`));
+    const item = coverageItem(source);
     if (source.detail) item.append(element('p', source.detail));
     const observedAt = dateText(source.last_success_at ?? source.observed_at);
     if (observedAt) item.append(element('small', `Last observed ${observedAt}`));
     elements.coverageList.append(item);
   }
   if (!facts.coverage.length) elements.coverageList.append(element('li', 'Source coverage is unavailable.'));
+}
+
+function coverageItem(source) {
+  const state = ['complete', 'partial', 'unavailable', 'demo'].includes(source.status) ? source.status : 'unknown';
+  const reason = coverageReasonLabel(source.reason);
+  const context = [state, source.stale === true ? 'retained stale data' : '', reason].filter(Boolean).join(' · ');
+  const item = element('li');
+  item.append(element('strong', coverageSourceLabel(source.source)), document.createTextNode(` · ${context}`));
+  return item;
 }
 
 function createPositions(nodes) {
@@ -134,10 +148,11 @@ function summaryLine(label, value) {
   return line;
 }
 
-export function renderReport(elements, report, names, incomplete) {
+export function renderReport(elements, report, names, legacyIncomplete) {
   const riskLevels = ['low', 'moderate', 'high', 'critical', 'unknown'];
   const impacts = Array.isArray(report.impacts) ? report.impacts : [];
-  const risk = riskLevels.includes(report.risk) && (impacts.length || !incomplete) ? report.risk : 'unknown';
+  const scopeState = scopeCoverageState(report);
+  const risk = riskLevels.includes(report.risk) && (scopeState || impacts.length || !legacyIncomplete) ? report.risk : 'unknown';
   elements.selectedBadge.hidden = false;
   elements.selectedBadge.textContent = report.selected.name;
   elements.risk.className = `risk risk-${risk}`;
@@ -159,7 +174,9 @@ export function renderReport(elements, report, names, incomplete) {
   row.append(summary);
 
   const list = element('ul', undefined, 'impact-list');
-  if (!impacts.length) list.append(element('li', 'No dependent components were found in this snapshot. Review source coverage before making a change.', 'impact-note'));
+  if (!impacts.length) list.append(element('li', scopeState === 'complete'
+    ? 'No dependent components were found for this scenario in this snapshot.'
+    : 'No dependent components were found in this snapshot. Review source coverage before making a change.', 'impact-note'));
   for (const impact of impacts) {
     const item = element('li', undefined, 'impact-row');
     const detail = element('div');
@@ -183,18 +200,51 @@ export function renderReport(elements, report, names, incomplete) {
     list.append(item);
   }
   row.append(list);
-  elements.resultsContent.replaceChildren(row);
+  elements.resultsContent.replaceChildren();
+  if (scopeState) elements.resultsContent.append(scopedCoverage(scopeState, report.coverage_limits));
+  elements.resultsContent.append(row);
   if (report.details_limited) elements.resultsContent.append(element('p', 'Some detail is abbreviated. The totals include all discovered impacts.', 'state-notice'));
   if (report.disclaimer) elements.resultsContent.append(element('p', report.disclaimer, 'disclaimer'));
   if (report.assessment || report.findings?.length) elements.resultsContent.append(preflightDetails(report, names));
   if (report.recovery) elements.resultsContent.append(recoveryDetails(report.recovery, names));
-  if (report.warnings?.length) {
-    const warnings = element('details');
-    warnings.append(element('summary', `Limitations and warnings (${report.warnings.length})`));
-    for (const warning of report.warnings) warnings.append(element('p', warning));
-    elements.resultsContent.append(warnings);
-  }
+  if (Array.isArray(report.warnings) && report.warnings.length) elements.resultsContent.append(reportWarnings(report.warnings));
   elements.resultsContent.append(exportDetails(report));
+}
+
+function scopedCoverage(state, limits) {
+  const section = element('div', undefined, 'state-notice scope-coverage');
+  section.append(element('strong', `Scenario · ${coverageStateLabel(state)}`));
+  const sources = coverageRows(limits);
+  if (sources.length) {
+    const list = element('ul');
+    for (const source of sources) list.append(coverageItem(source));
+    section.append(list);
+  } else if (state !== 'complete') {
+    section.append(element('p', 'Review the preflight checks and evidence for this scenario.'));
+  }
+  return section;
+}
+
+function reportWarnings(entries) {
+  const grouped = new Map();
+  const coverage = [];
+  for (const warning of entries) {
+    if (typeof warning !== 'string') continue;
+    grouped.set(warning, (grouped.get(warning) ?? 0) + 1);
+  }
+  const warnings = element('details');
+  warnings.append(element('summary', `Limitations and warnings (${grouped.size})`));
+  for (const [warning, count] of grouped) {
+    const paragraph = element('p', count > 1 ? `${warning} (${count} occurrences)` : warning);
+    if (warning.startsWith('Coverage incomplete: ')) coverage.push(paragraph);
+    else warnings.append(paragraph);
+  }
+  if (coverage.length) {
+    const sourceWarnings = element('details');
+    sourceWarnings.append(element('summary', `Source coverage warnings (${coverage.length})`), ...coverage);
+    warnings.append(sourceWarnings);
+  }
+  return warnings;
 }
 
 function preflightDetails(report, names) {
@@ -207,6 +257,10 @@ function preflightDetails(report, names) {
     for (const item of report.assessment.manual_checks) checks.append(element('li', item));
     details.append(checks);
   }
+  const groups = new Map([
+    ['IG-COVERAGE-001', {label: 'Scenario source coverage warnings', entries: []}],
+    ['IG-STORAGE-002', {label: 'Storage path verification warnings', entries: []}],
+  ]);
   for (const finding of findings) {
     const section = element('div', undefined, 'state-notice');
     section.append(element('strong', `${kindLabel(finding.kind)} · ${finding.severity} · ${finding.check_status}`));
@@ -222,7 +276,17 @@ function preflightDetails(report, names) {
       }
       section.append(evidence);
     }
-    details.append(section);
+    const group = groups.get(finding.rule_id);
+    if (group) group.entries.push(section);
+    else details.append(section);
+  }
+  for (const {label, entries} of groups.values()) {
+    if (entries.length === 1) details.append(entries[0]);
+    if (entries.length > 1) {
+      const group = element('details');
+      group.append(element('summary', `${label} (${entries.length})`), ...entries);
+      details.append(group);
+    }
   }
   return details;
 }

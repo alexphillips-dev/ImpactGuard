@@ -103,6 +103,8 @@
         "freshness": {
           "enum": ["demo", "fresh", "stale", "unknown"]
         },
+        "capture_freshness": {"enum": ["demo", "fresh", "stale", "unknown"]},
+        "coverage_state": {"enum": ["complete", "partial", "unknown"]},
         "risk": {
           "enum": ["low", "moderate", "high", "critical", "unknown"]
         },

@@ -112,7 +112,7 @@ with tarfile.open(archive, "r:xz") as package:
             raise SystemExit(f"Packaged asset {asset.name} differs from the reviewed source")
     if package.extractfile(f"{libexec}/index.html").read() != (static / "index.html").read_bytes():
         raise SystemExit("Packaged browser document differs from the reviewed source")
-    packaged_license = package.extractfile(f"{libexec}/LICENSE").read().replace(b"\r\n", b"\n")
+    packaged_license = package.extractfile(f"{libexec}/LICENSE").read()
     repository_license = (root / "LICENSE").read_bytes().replace(b"\r\n", b"\n")
     if packaged_license != repository_license:
         raise SystemExit("Packaged license differs from repository license")

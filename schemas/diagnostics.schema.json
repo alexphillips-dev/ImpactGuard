@@ -53,6 +53,8 @@
         "freshness": {
           "enum": ["demo", "fresh", "stale", "unknown"]
         },
+        "capture_freshness": {"enum": ["demo", "fresh", "stale", "unknown"]},
+        "coverage_state": {"enum": ["complete", "partial", "unknown"]},
         "age": {
           "enum": ["under_1m", "1m_to_15m", "15m_to_1h", "1h_to_1d", "1d_to_7d", "over_7d", "future", "unknown"]
         },
@@ -73,6 +75,7 @@
         "status": {
           "enum": ["complete", "partial", "unavailable", "demo", "unknown"]
         },
+        "reason": {"anyOf": [{"$ref": "#/$defs/coverageReason"}, {"const": "multiple"}]},
         "stale": {"type": "boolean"},
         "age": {
           "enum": ["under_1m", "1m_to_15m", "15m_to_1h", "1h_to_1d", "1d_to_7d", "over_7d", "future", "unknown"]
@@ -229,7 +232,8 @@
         "duration": {"$ref": "#/$defs/duration"},
         "outcome": {
           "enum": ["complete", "partial", "unavailable", "failed", "timed_out", "unknown"]
-        }
+        },
+        "reason": {"$ref": "#/$defs/coverageReason"}
       }
     },
     "history": {
@@ -243,6 +247,15 @@
         "snapshots": {"type": "integer", "minimum": 0, "maximum": 1000000},
         "unavailable": {"type": "integer", "minimum": 0, "maximum": 1000000}
       }
+    },
+    "coverageReason": {
+      "enum": [
+        "mountinfo_open_failed", "mountinfo_access_denied", "mountinfo_read_failed", "mountinfo_too_large",
+        "mountinfo_empty", "mountinfo_line_too_long", "mountinfo_parse_failed", "mountinfo_partial",
+        "storage_inventory_unavailable", "storage_path_limit", "storage_backing_unresolved",
+        "vm_manager_disabled", "vm_service_unreachable", "vm_discovery_timeout", "vm_discovery_failed",
+        "vm_inventory_too_large", "vm_no_domains", "vm_client_unavailable", "vm_access_denied"
+      ]
     },
     "duration": {
       "enum": ["under_100ms", "100ms_to_1s", "1s_to_5s", "5s_to_15s", "15s_to_30s", "over_30s", "unknown"]

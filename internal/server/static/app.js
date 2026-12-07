@@ -14,7 +14,7 @@ const elements = Object.fromEntries(Object.entries({
 }).map(([name, id]) => [name, root.querySelector(`#${id}`)]));
 
 const state = {
-  graph: null, index: null, selected: '', snapshotID: '', incomplete: true, snapshotRequest: null, analysisRequest: null,
+  graph: null, index: null, selected: '', snapshotID: '', legacyIncomplete: true, snapshotRequest: null, analysisRequest: null,
 };
 const diagnostics = createDiagnostics(root, async signal => {
   const {value} = await fetchJSON(apiURL('diagnostics'), {signal}, 'diagnostics');
@@ -122,7 +122,7 @@ function installGraph(graph, status, snapshotID) {
   state.graph = graph;
   state.index = indexGraph(graph);
   state.snapshotID = graph.snapshot_id ?? status?.snapshot_id ?? '';
-  state.incomplete = facts.stale || facts.unknown;
+  state.legacyIncomplete = !facts.isDemo && (facts.captureState !== 'fresh' || facts.coverageState !== 'complete');
   elements.mode.textContent = facts.isDemo ? 'Synthetic demo' : 'Read-only snapshot';
   elements.workspace.textContent = facts.isDemo ? 'Example workspace' : 'Local workspace';
   summarize(graph);
@@ -159,11 +159,10 @@ async function analyze() {
       resetReport('The snapshot changed during analysis. Reload the page or refresh the snapshot to review updated results.');
       return;
     }
-    if (report.freshness === 'stale' || report.freshness === 'unknown') {
-      state.incomplete = true;
-      renderCoverage(elements, snapshotFacts(state.graph, {freshness: report.freshness, coverage: report.coverage}));
-    }
-    renderReport(elements, report, state.index.nodes, state.incomplete);
+    if (report.freshness === 'stale' || report.freshness === 'unknown') state.legacyIncomplete = true;
+    const captureFreshness = report.capture_freshness ?? report.freshness;
+    if (captureFreshness === 'stale' || captureFreshness === 'unknown') renderCoverage(elements, snapshotFacts(state.graph, report));
+    renderReport(elements, report, state.index.nodes, state.legacyIncomplete);
     diagnostics.setScenario(report);
     const count = Number.isInteger(report.observed_count) && Number.isInteger(report.inferred_count)
       ? report.observed_count + report.inferred_count

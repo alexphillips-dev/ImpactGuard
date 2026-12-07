@@ -93,7 +93,7 @@ for source in "${assets[@]}"; do
     install -m 0644 -- "$source" "$web/assets/$version/${source##*/}"
 done
 install -m 0644 -- "$static_dir/index.html" "$libexec/index.html"
-install -m 0644 -- LICENSE "$libexec/LICENSE"
+sed 's/\r$//' LICENSE > "$libexec/LICENSE"
 printf '%s\n' "$version" > "$libexec/version"
 cat > "$files/install/slack-desc" <<'EOF'
 impactguard: ImpactGuard (read-only maintenance planning)

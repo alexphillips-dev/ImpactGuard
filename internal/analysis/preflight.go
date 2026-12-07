@@ -25,40 +25,35 @@ type Finding struct {
 	AutoFixAvailable bool             `json:"auto_fix_available"`
 }
 
-func preflight(graph model.Graph, nodes map[string]model.Node, selected model.Node, scenario string, affected map[string]*pathState, unclassified bool) ([]Finding, bool) {
+type preflightResult struct {
+	findings       []Finding
+	coverageState  string
+	coverageLimits []model.Coverage
+	virtualShare   bool
+}
+
+func preflight(graph model.Graph, nodes map[string]model.Node, selected model.Node, scenario string, affected map[string]*pathState, unclassified bool) preflightResult {
 	var findings []Finding
-	incomplete := len(graph.Coverage) == 0 || unclassified
-	coverage := make(map[string]model.Coverage, len(graph.Coverage))
-	for _, source := range graph.Coverage {
-		// A duplicate coverage row cannot mask an incomplete observation.
-		existing, exists := coverage[source.Source]
-		if !exists || (!existing.Stale && (source.Stale || existing.Status == "complete")) {
-			coverage[source.Source] = source
-		}
-		if source.Status == "complete" && !source.Stale || source.Status == "demo" && graph.Origin == "synthetic-demo" {
-			continue
-		}
-		incomplete = true
-		detail := "Source coverage is " + source.Status + "."
-		if source.Stale {
-			detail = "Source observations are from a previous capture."
-		}
-		findings = append(findings, finding("IG-COVERAGE-001", "source_coverage", "warning", "unknown",
-			"Review source coverage and collect an updated snapshot before judging the full change impact.",
-			[]string{selected.ID}, model.Evidence{Source: source.Source, Detail: detail, ObservedAt: source.ObservedAt}))
-	}
+	coverage := coverageBySource(graph)
+	scope := coverageScope{sources: make(map[string]bool)}
+	scope.includeNode(selected)
+	virtualShare := selected.Kind == "share"
 
 	paths := make(map[string]bool)
 	if selected.Kind == "storage_path" {
 		paths[selected.ID] = true
 	}
 	for id := range affected {
-		if nodes[id].Kind == "storage_path" {
+		node := nodes[id]
+		scope.includeNode(node)
+		virtualShare = virtualShare || node.Kind == "share"
+		if node.Kind == "storage_path" {
 			paths[id] = true
 		}
 	}
+	checkPrerequisites := scenario == "update" || scenario == "remove" || scenario == "migration" || scenario == "path_change"
 	for _, edge := range graph.Edges {
-		if edge.From == selected.ID && edge.Confidence == "observed" && nodes[edge.To].Kind == "storage_path" {
+		if checkPrerequisites && edge.From == selected.ID && edge.Confidence == "observed" && nodes[edge.To].Kind == "storage_path" {
 			switch edge.Relation {
 			case "mounts", "disk_on", "reads_from":
 				paths[edge.To] = true
@@ -66,14 +61,21 @@ func preflight(graph model.Graph, nodes map[string]model.Node, selected model.No
 		}
 		if edge.Confidence == "observed" && edge.Relation == "configured_for" &&
 			(edge.To == selected.ID || edge.From == selected.ID && scenario == "update") {
+			scope.includeNode(nodes[edge.From])
+			scope.includeNode(nodes[edge.To])
 			findings = append(findings, finding("IG-NETWORK-001", "configured_network_assignment", "info", "observed",
 				"Check whether this stored assignment is still intended and verify it when the workload starts.",
 				[]string{edge.From, edge.To}, edge.Evidence...))
 		}
 	}
 
+	_, storageImpact := scope.sources["storage-path-resolution"]
+	if len(paths) > 0 {
+		scope.sources["storage-path-resolution"] = true
+	}
 	storageCoverage, storageKnown := coverage["storage-path-resolution"]
-	storageFresh := storageKnown && !storageCoverage.Stale && storageCoverage.Status != "unavailable"
+	storageFresh := storageKnown && coverageQuality(storageCoverage, graph.Origin) <= coveragePartial
+	var virtualPaths, unresolvedPaths []string
 	for id := range paths {
 		node := nodes[id]
 		resolution := node.Attributes["storage_resolution"]
@@ -81,25 +83,48 @@ func preflight(graph model.Graph, nodes map[string]model.Node, selected model.No
 			(strings.HasPrefix(node.Name, "/mnt/user/") || strings.HasPrefix(node.Name, "/mnt/user0/")) {
 			resolution = "virtual_share"
 		}
-		evidence := model.Evidence{Source: "storage-path-resolution", ObservedAt: storageCoverage.ObservedAt}
 		switch resolution {
 		case "missing":
 			if storageFresh {
-				evidence.Detail = "The collector could not find the configured local path beneath its verified mounted storage."
 				findings = append(findings, finding("IG-STORAGE-001", "missing_configured_path", "blocker", "observed",
-					"Confirm the storage is mounted and restore or correct the configured path before this change.", []string{id}, evidence))
-				break
+					"Confirm the storage is mounted and restore or correct the configured path before this change.", []string{id},
+					model.Evidence{Source: "storage-path-resolution", ObservedAt: storageCoverage.ObservedAt,
+						Detail: "The collector could not find the configured local path beneath its verified mounted storage."}))
+				continue
 			}
-			fallthrough
-		case "unresolved", "virtual_share":
-			incomplete = true
-			evidence.Detail = "The current physical ownership or existence of the configured path has not been verified."
-			if resolution == "virtual_share" {
-				evidence.Detail = "The path uses a virtual user share. The physical backing can span storage devices."
+		case "verified":
+			if storageFresh {
+				continue
 			}
-			findings = append(findings, finding("IG-STORAGE-002", "unverified_storage_path", "warning", "unknown",
-				"Verify the path, its backing storage, and any mover or share settings before changing it.", []string{id}, evidence))
+		case "virtual_share":
+			virtualPaths = append(virtualPaths, id)
+			continue
 		}
+		unresolvedPaths = append(unresolvedPaths, id)
+	}
+	if len(unresolvedPaths) > 0 {
+		findings = append(findings, storagePathFinding(unresolvedPaths, storageCoverage.ObservedAt,
+			"The current physical ownership or existence of the configured path has not been verified."))
+	}
+	if len(virtualPaths) > 0 {
+		findings = append(findings, storagePathFinding(virtualPaths, storageCoverage.ObservedAt,
+			"The path uses a virtual user share. The physical backing can span storage devices."))
+	}
+
+	unverifiedPaths := len(unresolvedPaths) > 0 || len(virtualPaths) > 0
+	scope.directPathsAllChecked = !scope.all && !storageImpact && !unclassified && len(paths) > 0 && !unverifiedPaths
+	state, limits := assessCoverage(graph.Origin, coverage, scope, unclassified || unverifiedPaths)
+	for _, source := range limits {
+		detail := "Source coverage is " + source.Status + "."
+		if source.Stale {
+			detail = "Source observations are from a previous capture."
+		}
+		if source.Reason == "vm_manager_disabled" {
+			detail += " VM Manager is disabled. Stored VM definitions could not be checked."
+		}
+		findings = append(findings, finding("IG-COVERAGE-001", "source_coverage", "warning", "unknown",
+			"Review source coverage and collect an updated snapshot before judging the full change impact.",
+			[]string{selected.ID}, model.Evidence{Source: source.Source, Detail: detail, ObservedAt: source.ObservedAt}))
 	}
 
 	switch scenario {
@@ -110,21 +135,28 @@ func preflight(graph model.Graph, nodes map[string]model.Node, selected model.No
 				"Verify restoration from an independent backup covering the affected data and keep a rollback option.", []string{selected.ID}))
 		}
 	}
-	if docker, known := coverage["docker"]; known && !docker.Stale && docker.Status != "unavailable" && selected.Kind == "container" && scenario == "update" {
+	if docker, known := coverage["docker"]; known && coverageQuality(docker, graph.Origin) <= coveragePartial && selected.Kind == "container" && scenario == "update" {
 		findings = append(findings, overlappingPortBindings(graph, selected, docker)...)
 	}
 
 	slices.SortFunc(findings, compareFinding)
 	// Sort before deduplication and bound only after blockers and warnings are ordered.
 	findings = slices.CompactFunc(findings, func(a, b Finding) bool { return compareFinding(a, b) == 0 })
-	if len(findings) > maxFindings {
-		findings = append(findings[:maxFindings-1], finding("IG-COVERAGE-002", "findings_abbreviated", "info", "unknown",
-			"Review individual components for findings omitted from this large report.", []string{selected.ID}))
+	if len(findings) > maxFindings || len(virtualPaths) > maxDetailedImpacts || len(unresolvedPaths) > maxDetailedImpacts {
+		findings = append(findings[:min(len(findings), maxFindings-1)], finding("IG-COVERAGE-002", "findings_abbreviated", "info", "unknown",
+			"Review individual components for findings and references omitted from this large report.", []string{selected.ID}))
 	}
 	if findings == nil {
 		findings = []Finding{}
 	}
-	return findings, incomplete
+	return preflightResult{findings: findings, coverageState: state, coverageLimits: limits, virtualShare: virtualShare || len(virtualPaths) > 0}
+}
+
+func storagePathFinding(ids []string, observedAt, detail string) Finding {
+	slices.Sort(ids)
+	return finding("IG-STORAGE-002", "unverified_storage_path", "warning", "unknown",
+		"Verify each path, its backing storage, and any mover or share settings before changing it.", ids[:min(len(ids), maxDetailedImpacts)],
+		model.Evidence{Source: "storage-path-resolution", Detail: detail, ObservedAt: observedAt})
 }
 
 func finding(rule, kind, severity, status, manual string, ids []string, evidence ...model.Evidence) Finding {

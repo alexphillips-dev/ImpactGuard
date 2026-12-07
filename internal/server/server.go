@@ -74,27 +74,33 @@ func prepareSnapshot(g model.Graph) *snapshot {
 }
 
 type snapshotMetadata struct {
-	SnapshotID  string `json:"snapshot_id"`
-	CollectedAt string `json:"collected_at"`
-	AgeSeconds  *int64 `json:"age_seconds"`
-	Freshness   string `json:"freshness"`
+	SnapshotID       string `json:"snapshot_id"`
+	CollectedAt      string `json:"collected_at"`
+	AgeSeconds       *int64 `json:"age_seconds"`
+	Freshness        string `json:"freshness"`
+	CaptureFreshness string `json:"capture_freshness"`
 }
 
 func (s *snapshot) metadata(now time.Time) snapshotMetadata {
-	meta := snapshotMetadata{SnapshotID: s.id, CollectedAt: s.graph.CollectedAt, Freshness: "unknown"}
+	meta := snapshotMetadata{SnapshotID: s.id, CollectedAt: s.graph.CollectedAt, Freshness: "unknown", CaptureFreshness: "unknown"}
 	if !now.Before(s.captured) && !s.unavailable {
 		age := now.Sub(s.captured)
 		seconds := int64(age / time.Second)
 		meta.AgeSeconds = &seconds
+		meta.CaptureFreshness = "fresh"
+		if age >= staleAfter {
+			meta.CaptureFreshness = "stale"
+		}
 		if !now.Before(s.latestObservation) {
-			meta.Freshness = "fresh"
-			if age >= staleAfter || s.staleSource {
+			meta.Freshness = meta.CaptureFreshness
+			if s.staleSource {
 				meta.Freshness = "stale"
 			}
 		}
 	}
 	if s.graph.Origin == "synthetic-demo" {
 		meta.Freshness = "demo"
+		meta.CaptureFreshness = "demo"
 	}
 	return meta
 }

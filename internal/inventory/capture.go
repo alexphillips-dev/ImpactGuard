@@ -140,12 +140,30 @@ func stage(dir string, src sourceResult, primary, timestamp string) stagedSource
 	}
 	last, err := graph.FromFile(filepath.Join(dir, src.id+".json"))
 	if err == nil {
+		current := make(map[string]model.Coverage, len(src.graph.Coverage))
+		for _, c := range src.graph.Coverage {
+			if c.Status != "complete" {
+				current[c.Source] = c
+			}
+		}
+		retained := make(map[string]bool, len(last.Coverage))
 		for i := range last.Coverage {
 			c := &last.Coverage[i]
+			retained[c.Source] = true
 			c.Stale = true
-			if c.Source == primary {
+			c.Reason = ""
+			attempted, failed := current[c.Source]
+			if failed {
+				c.Reason = attempted.Reason
+			}
+			if c.Source == primary || failed {
 				c.Status = "partial"
 				c.Detail = "Latest collection was incomplete. Showing the last complete observation."
+			}
+		}
+		for _, attempted := range src.graph.Coverage {
+			if !retained[attempted.Source] && attempted.Status != "complete" {
+				last.Coverage = append(last.Coverage, attempted)
 			}
 		}
 		return stagedSource{src.id, last, false}

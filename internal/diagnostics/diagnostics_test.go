@@ -154,7 +154,7 @@ func TestSupportBundleBucketsEvidenceFreshnessAndCaptureTimings(t *testing.T) {
 	bundle := Build(g, &n, 4096, now)
 	if bundle.Environment.PluginVersion != n.PluginVersion || bundle.Environment.UnraidVersion != n.UnraidVersion ||
 		bundle.Environment.Mode != "unraid" || bundle.Snapshot.State != "available" || bundle.Snapshot.Age != "1m_to_15m" ||
-		bundle.Snapshot.Size != "under_64kib" || bundle.Snapshot.Freshness != "stale" || bundle.Snapshot.WarningCount != 2 {
+		bundle.Snapshot.Size != "under_64kib" || bundle.Snapshot.Freshness != "stale" || bundle.Snapshot.CaptureFreshness != "fresh" || bundle.Snapshot.WarningCount != 2 {
 		t.Fatalf("environment or snapshot diagnostics lost useful aggregate facts: %+v %+v", bundle.Environment, bundle.Snapshot)
 	}
 	if len(bundle.Coverage) != 2 || bundle.Coverage[0] != (Coverage{Source: "docker", Status: "partial", Stale: true, Age: "15m_to_1h", Count: 1}) {
@@ -185,6 +185,34 @@ func TestSupportBundleBucketsEvidenceFreshnessAndCaptureTimings(t *testing.T) {
 		len(rejected.Coverage) != 0 || len(rejected.Discovery.Attempts) != 0 ||
 		rejected.History.State != "unknown" || rejected.History.Snapshots != 0 {
 		t.Fatalf("untrusted native metadata unexpectedly authorized diagnostic projection: %+v", rejected)
+	}
+}
+
+func TestSupportBundleReportsFreshPartialCaptureAndClosedReasons(t *testing.T) {
+	now := time.Date(2026, 12, 7, 10, 0, 0, 0, time.UTC)
+	g, n := diagnosticFixture("reasons", now)
+	g.Coverage = []model.Coverage{
+		{Source: "libvirt", Status: "unavailable", Reason: "vm_manager_disabled"},
+		{Source: "docker", Status: "complete", Reason: "ig-export-secret-raw-reason"},
+		{Source: "storage-path-resolution", Status: "partial", Reason: "mountinfo_partial"},
+		{Source: "storage-path-resolution", Status: "partial", Reason: "storage_path_limit"},
+	}
+	n.Captures[0].Sources = []CaptureSource{
+		{Source: "libvirt", Outcome: "unavailable", Reason: "vm_manager_disabled"},
+		{Source: "docker", Outcome: "failed", Reason: "ig-export-secret-raw-reason"},
+	}
+	bundle := Build(g, &n, 4096, now)
+	if bundle.Snapshot.Freshness != "fresh" || bundle.Snapshot.CaptureFreshness != "fresh" || bundle.Snapshot.CoverageState != "partial" {
+		t.Fatalf("freshness and collection completeness were conflated: %+v", bundle.Snapshot)
+	}
+	if rows := bundle.Coverage; len(rows) != 3 || rows[0].Reason != "" || rows[1].Reason != "vm_manager_disabled" || rows[2].Reason != "multiple" || rows[2].Count != 2 {
+		t.Fatalf("sanitized reasons were omitted or incorrectly grouped: %+v", rows)
+	}
+	if steps := bundle.Discovery.Attempts[0].Sources; len(steps) != 2 || steps[0].Reason != "vm_manager_disabled" || steps[1].Reason != "" {
+		t.Fatalf("attempt reason was omitted or unsafe: %+v", steps)
+	}
+	if bytes.Contains(diagnosticJSON(t, bundle), []byte("ig-export-secret")) {
+		t.Fatal("sanitized bundle contains a raw category")
 	}
 }
 

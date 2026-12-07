@@ -6,6 +6,7 @@ import (
 	"encoding/xml"
 	"errors"
 	"io"
+	"os"
 	"os/exec"
 	"regexp"
 	"strings"
@@ -16,18 +17,82 @@ import (
 
 const (
 	libvirtURI       = "qemu:///system"
+	libvirtConfig    = "/boot/config/domain.cfg"
+	libvirtMaxConfig = 64 << 10
+	libvirtMaxStderr = 8 << 10
 	libvirtMaxResult = 1 << 20
 	libvirtMaxVMs    = 256
 )
 
-var libvirtUUID = regexp.MustCompile("^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
+var (
+	libvirtUUID        = regexp.MustCompile("^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
+	libvirtSetting     = regexp.MustCompile(`^([A-Za-z_][A-Za-z0-9_]*)[ \t]*=[ \t]*"((?:[^"\\\r\n]|\\.)*)"$`)
+	libvirtSocketError = regexp.MustCompile(`(?m)^error: Failed to connect socket to '/[^'\r\n]+': (No such file or directory|Connection refused|Permission denied|Operation not permitted)\r?$`)
+)
 
 type virshRunner func(context.Context, ...string) ([]byte, error)
 
-// CollectLibvirt opens a local read-only connection and reads domain metadata.
-// It does not open VM disk paths, ask libvirt for security data, or retain XML.
+type vmDiscoveryFailure string
+
+const (
+	vmManagerDisabled    vmDiscoveryFailure = "vm_manager_disabled"
+	vmServiceUnreachable vmDiscoveryFailure = "vm_service_unreachable"
+	vmDiscoveryTimeout   vmDiscoveryFailure = "vm_discovery_timeout"
+	vmDiscoveryFailed    vmDiscoveryFailure = "vm_discovery_failed"
+	vmInventoryTooLarge  vmDiscoveryFailure = "vm_inventory_too_large"
+	vmClientUnavailable  vmDiscoveryFailure = "vm_client_unavailable"
+	vmAccessDenied       vmDiscoveryFailure = "vm_access_denied"
+	vmNoDomains                             = "vm_no_domains"
+)
+
+func (reason vmDiscoveryFailure) Error() string { return string(reason) }
+
+// CollectLibvirt checks the VM Manager setting and reads local domain metadata
+// over a read-only connection. It does not open VM disk paths, ask libvirt for
+// security data, or retain XML.
 func CollectLibvirt(ctx context.Context) (model.Graph, error) {
-	return collectLibvirt(ctx, runVirsh)
+	return collectLibvirt(ctx, runVirsh, libvirtManagerDisabled(ctx, libvirtConfig))
+}
+
+// The Unraid 7.2.9, 7.3.6 and 7.4.1 VM Settings page writes SERVICE as
+// "enable" or "disable" in domain.cfg. Missing or unrecognized settings
+// leave the state unknown, so the collector still attempts discovery.
+func libvirtManagerDisabled(ctx context.Context, name string) bool {
+	if ctx.Err() != nil {
+		return false
+	}
+	info, err := os.Lstat(name)
+	if err != nil || !info.Mode().IsRegular() || info.Size() > libvirtMaxConfig {
+		return false
+	}
+	file, err := os.Open(name)
+	if err != nil {
+		return false
+	}
+	defer file.Close()
+	raw, err := io.ReadAll(io.LimitReader(file, libvirtMaxConfig+1))
+	if err != nil || len(raw) > libvirtMaxConfig {
+		return false
+	}
+
+	var service string
+	for _, line := range strings.Split(string(raw), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || line[0] == '#' || line[0] == ';' {
+			continue
+		}
+		parts := libvirtSetting.FindStringSubmatch(line)
+		if parts == nil {
+			return false
+		}
+		if parts[1] == "SERVICE" {
+			if service != "" || (parts[2] != "enable" && parts[2] != "disable") {
+				return false
+			}
+			service = parts[2]
+		}
+	}
+	return service == "disable"
 }
 
 func runVirsh(ctx context.Context, args ...string) ([]byte, error) {
@@ -37,39 +102,91 @@ func runVirsh(ctx context.Context, args ...string) ([]byte, error) {
 	cmd.Env = []string{"LC_ALL=C", "PATH=/usr/sbin:/usr/bin:/sbin:/bin"}
 	cmd.WaitDelay = 200 * time.Millisecond
 	var out boundedVMOutput
-	cmd.Stdout, cmd.Stderr = &out, io.Discard
-	if err := cmd.Run(); err != nil {
-		return nil, err
+	var stderr virshStderr
+	cmd.Stdout, cmd.Stderr = &out, &stderr
+	if err := cmd.Run(); err != nil || out.tooLarge {
+		return nil, classifyVirshFailure(err, perCommand.Err(), out.tooLarge, stderr.sample)
 	}
 	return out.Bytes(), nil
 }
 
-type boundedVMOutput struct{ bytes.Buffer }
+// Retain a bounded sample for identifying a fixed socket error. Never include
+// this buffer or the command error in a graph, log, or support export.
+type virshStderr struct{ sample []byte }
+
+func (w *virshStderr) Write(p []byte) (int, error) {
+	w.sample = append(w.sample, p[:min(len(p), libvirtMaxStderr+1-len(w.sample))]...)
+	return len(p), nil
+}
+
+func classifyVirshFailure(err, contextErr error, tooLarge bool, stderr []byte) vmDiscoveryFailure {
+	switch {
+	case tooLarge:
+		return vmInventoryTooLarge
+	case errors.Is(contextErr, context.DeadlineExceeded), errors.Is(err, context.DeadlineExceeded), errors.Is(err, exec.ErrWaitDelay):
+		return vmDiscoveryTimeout
+	case errors.Is(err, os.ErrNotExist):
+		return vmClientUnavailable
+	case errors.Is(err, os.ErrPermission):
+		return vmAccessDenied
+	}
+	var exitError *exec.ExitError
+	if errors.As(err, &exitError) && len(stderr) <= libvirtMaxStderr {
+		// libvirt reports the errno of a failed local socket connection in
+		// src/rpc/virnetsocket.c. The generic hypervisor error is ambiguous.
+		if match := libvirtSocketError.FindSubmatch(stderr); match != nil {
+			if string(match[1]) == "Permission denied" || string(match[1]) == "Operation not permitted" {
+				return vmAccessDenied
+			}
+			return vmServiceUnreachable
+		}
+	}
+	return vmDiscoveryFailed
+}
+
+type boundedVMOutput struct {
+	bytes.Buffer
+	tooLarge bool
+}
 
 func (b *boundedVMOutput) Write(p []byte) (int, error) {
 	if len(p) > libvirtMaxResult-b.Len() {
-		return 0, errors.New("VM metadata exceeds size limit")
+		b.tooLarge = true
+		return 0, vmInventoryTooLarge
 	}
 	return b.Buffer.Write(p)
 }
 
 func (b *boundedVMOutput) ReadFrom(r io.Reader) (int64, error) {
 	n, err := b.Buffer.ReadFrom(io.LimitReader(r, int64(libvirtMaxResult-b.Len()+1)))
-	if err == nil && b.Len() > libvirtMaxResult {
-		err = errors.New("VM metadata exceeds size limit")
+	if b.Len() > libvirtMaxResult {
+		b.tooLarge = true
+		err = vmInventoryTooLarge
 	}
 	return n, err
 }
 
-func collectLibvirt(ctx context.Context, run virshRunner) (model.Graph, error) {
+func collectLibvirt(ctx context.Context, run virshRunner, managerDisabled bool) (model.Graph, error) {
 	ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
 	defer cancel()
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	g := model.Graph{SchemaVersion: "1.0", CollectedAt: now, Origin: "libvirt"}
 	coverage := model.Coverage{Source: "libvirt", Status: "complete", Detail: "Local active and inactive VM definitions were enumerated."}
-	raw, err := run(ctx, "list", "--all", "--uuid")
-	if err != nil || len(raw) > libvirtMaxResult {
-		coverage.Status, coverage.Detail = "unavailable", "The local read-only libvirt inventory could not be read."
+	var raw []byte
+	var err error
+	if managerDisabled {
+		err = vmManagerDisabled
+	} else {
+		raw, err = run(ctx, "list", "--all", "--uuid")
+		if len(raw) > libvirtMaxResult {
+			err = vmInventoryTooLarge
+		}
+	}
+	if err != nil {
+		coverage.Status = "unavailable"
+		reason := vmFailureReason(err, ctx.Err())
+		coverage.Reason = string(reason)
+		coverage.Detail = vmDiscoveryDetail(reason)
 		g.Coverage = []model.Coverage{coverage}
 		g.Normalize()
 		return g, g.Validate()
@@ -78,34 +195,51 @@ func collectLibvirt(ctx context.Context, run virshRunner) (model.Graph, error) {
 	nodes := map[string]model.Node{}
 	seen := map[string]bool{}
 	missed, unresolved := false, false
-	for i, id := range strings.Fields(string(raw)) {
-		if i >= libvirtMaxVMs || ctx.Err() != nil {
-			missed = true
+	markMissed := func(err error) {
+		missed = true
+		if err != nil && (coverage.Reason == "" || coverage.Reason == string(vmDiscoveryFailed)) {
+			coverage.Reason = string(vmFailureReason(err, ctx.Err()))
+		}
+	}
+	ids := strings.Fields(string(raw))
+	if len(ids) == 0 {
+		coverage.Reason, coverage.Detail = vmNoDomains, "Libvirt reported no active or inactive VM definitions."
+	}
+	for i, id := range ids {
+		if i >= libvirtMaxVMs {
+			markMissed(vmInventoryTooLarge)
+			break
+		}
+		if err := ctx.Err(); err != nil {
+			markMissed(err)
 			break
 		}
 		id = strings.ToLower(id)
 		if !libvirtUUID.MatchString(id) || seen[id] {
-			missed = true
+			markMissed(nil)
 			continue
 		}
 		seen[id] = true
 		xmlData, err := run(ctx, "dumpxml", id)
 		if err != nil {
-			missed = true
+			markMissed(err)
 			continue
 		}
 		domain, err := parseLibvirtXML(xmlData)
 		if err != nil || strings.ToLower(strings.TrimSpace(domain.UUID)) != id || !validPathPart(domain.Name) {
-			missed = true
+			markMissed(err)
 			continue
 		}
 		vm := model.Node{ID: model.StableID("vm", id), Kind: "vm", Name: domain.Name, Attributes: map[string]string{}}
 		state, err := run(ctx, "dominfo", id)
-		if err == nil && len(state) <= libvirtMaxResult {
+		if len(state) > libvirtMaxResult {
+			err = vmInventoryTooLarge
+		}
+		if err == nil {
 			readVMState(vm.Attributes, state)
 		}
 		if vm.Attributes["state"] == "" {
-			missed = true
+			markMissed(err)
 		}
 		nodes[vm.ID] = vm
 		scope := "saved"
@@ -131,6 +265,33 @@ func collectLibvirt(ctx context.Context, run virshRunner) (model.Graph, error) {
 	}
 	g.Normalize()
 	return g, g.Validate()
+}
+
+func vmFailureReason(err, contextErr error) vmDiscoveryFailure {
+	var reason vmDiscoveryFailure
+	if errors.As(err, &reason) {
+		return reason
+	}
+	return classifyVirshFailure(err, contextErr, false, nil)
+}
+
+func vmDiscoveryDetail(reason vmDiscoveryFailure) string {
+	switch reason {
+	case vmManagerDisabled:
+		return "VM Manager is disabled in Unraid settings."
+	case vmServiceUnreachable:
+		return "The local libvirt service could not be reached."
+	case vmDiscoveryTimeout:
+		return "The local libvirt inventory timed out."
+	case vmInventoryTooLarge:
+		return "The local libvirt inventory exceeded the collection limit."
+	case vmClientUnavailable:
+		return "The local libvirt client is unavailable."
+	case vmAccessDenied:
+		return "Access to the local libvirt inventory was denied."
+	default:
+		return "The local read-only libvirt inventory could not be read."
+	}
 }
 
 type virshDomain struct {

@@ -170,7 +170,7 @@ func validCaptures(entries []diagnostics.Capture) bool {
 			default:
 				return false
 			}
-			if seen[source.Source] || source.DurationMS < 0 || source.DurationMS > maxCaptureDurationMS {
+			if seen[source.Source] || source.DurationMS < 0 || source.DurationMS > maxCaptureDurationMS || !model.KnownCoverageReason(source.Reason) {
 				return false
 			}
 			seen[source.Source] = true
@@ -215,31 +215,42 @@ func measuredDuration(start time.Time) int64 {
 
 func observeProvider(ctx context.Context, name string, started time.Time, g model.Graph, err error) diagnostics.CaptureSource {
 	outcome := "unknown"
+	reason := ""
+	for _, source := range g.Coverage {
+		if source.Source == name {
+			outcome = source.Status
+			reason = source.Reason
+			break
+		}
+	}
 	switch {
 	case errors.Is(err, context.DeadlineExceeded) || errors.Is(ctx.Err(), context.DeadlineExceeded):
 		outcome = "timed_out"
 	case err != nil:
 		outcome = "failed"
 	default:
-		for _, source := range g.Coverage {
-			if source.Source == name {
-				switch source.Status {
-				case "complete", "partial", "unavailable":
-					outcome = source.Status
-				}
-				break
-			}
+		switch outcome {
+		case "complete", "partial", "unavailable":
+		default:
+			outcome = "unknown"
 		}
-		if outcome == "complete" {
-			for _, source := range g.Coverage {
-				if source.Status != "complete" || source.Stale {
-					outcome = "partial"
-					break
-				}
+		for _, source := range g.Coverage {
+			if source.Status == "complete" && !source.Stale {
+				continue
+			}
+			if outcome == "complete" {
+				outcome = "partial"
+				reason = ""
+			}
+			if reason == "" && model.KnownCoverageReason(source.Reason) {
+				reason = source.Reason
 			}
 		}
 	}
-	return diagnostics.CaptureSource{Source: name, Outcome: outcome, DurationMS: measuredDuration(started)}
+	if !model.KnownCoverageReason(reason) {
+		reason = ""
+	}
+	return diagnostics.CaptureSource{Source: name, Outcome: outcome, DurationMS: measuredDuration(started), Reason: reason}
 }
 
 func instrumentCaptureProviders(providers inventory.Providers) (inventory.Providers, *[3]diagnostics.CaptureSource) {

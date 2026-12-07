@@ -211,26 +211,26 @@ func TestSnapshotIdentityAndFreshness(t *testing.T) {
 	if prepareSnapshot(g).id == s.id {
 		t.Fatal("snapshot ID did not change when graph content changed")
 	}
-	if m := s.metadata(s.captured.Add(30 * time.Second)); m.Freshness != "fresh" || m.AgeSeconds == nil || *m.AgeSeconds != 30 {
+	if m := s.metadata(s.captured.Add(30 * time.Second)); m.Freshness != "fresh" || m.CaptureFreshness != "fresh" || m.AgeSeconds == nil || *m.AgeSeconds != 30 {
 		t.Fatalf("fresh snapshot: %+v", m)
 	}
-	if m := s.metadata(s.captured.Add(staleAfter)); m.Freshness != "stale" || m.AgeSeconds == nil || *m.AgeSeconds != 900 {
+	if m := s.metadata(s.captured.Add(staleAfter)); m.Freshness != "stale" || m.CaptureFreshness != "stale" || m.AgeSeconds == nil || *m.AgeSeconds != 900 {
 		t.Fatalf("stale snapshot: %+v", m)
 	}
-	if m := s.metadata(s.captured.Add(-time.Second)); m.Freshness != "unknown" || m.AgeSeconds != nil {
+	if m := s.metadata(s.captured.Add(-time.Second)); m.Freshness != "unknown" || m.CaptureFreshness != "unknown" || m.AgeSeconds != nil {
 		t.Fatalf("future-dated snapshot: %+v", m)
 	}
 	g.Coverage[0].Stale = true
 	g.Coverage[0].ObservedAt = s.captured.Add(-time.Hour).Format(time.RFC3339)
-	if m := prepareSnapshot(g).metadata(s.captured); m.Freshness != "stale" || m.AgeSeconds == nil || *m.AgeSeconds != 0 {
+	if m := prepareSnapshot(g).metadata(s.captured); m.Freshness != "stale" || m.CaptureFreshness != "fresh" || m.AgeSeconds == nil || *m.AgeSeconds != 0 {
 		t.Fatalf("recent capture with retained stale source: %+v", m)
 	}
 	g.Coverage[0].ObservedAt = s.captured.Add(time.Hour).Format(time.RFC3339)
-	if m := prepareSnapshot(g).metadata(s.captured); m.Freshness != "unknown" || m.AgeSeconds == nil || *m.AgeSeconds != 0 {
+	if m := prepareSnapshot(g).metadata(s.captured); m.Freshness != "unknown" || m.CaptureFreshness != "fresh" || m.AgeSeconds == nil || *m.AgeSeconds != 0 {
 		t.Fatalf("recent capture with future-dated source: %+v", m)
 	}
 	g.Origin = "synthetic-demo"
-	if m := prepareSnapshot(g).metadata(s.captured.Add(time.Hour)); m.Freshness != "demo" {
+	if m := prepareSnapshot(g).metadata(s.captured.Add(time.Hour)); m.Freshness != "demo" || m.CaptureFreshness != "demo" {
 		t.Fatalf("demo snapshot: %+v", m)
 	}
 	g.Origin = "unraid"
@@ -239,7 +239,7 @@ func TestSnapshotIdentityAndFreshness(t *testing.T) {
 	g.Coverage[0].Status = "unavailable"
 	g.Coverage[0].ObservedAt = ""
 	g.Coverage[0].Stale = false
-	if m := prepareSnapshot(g).metadata(s.captured); m.Freshness != "unknown" || m.AgeSeconds != nil {
+	if m := prepareSnapshot(g).metadata(s.captured); m.Freshness != "unknown" || m.CaptureFreshness != "unknown" || m.AgeSeconds != nil {
 		t.Fatalf("uncaptured placeholder: %+v", m)
 	}
 }

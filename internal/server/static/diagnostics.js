@@ -1,5 +1,7 @@
 import {element} from './presentation.js';
-import {safeFindingRule} from './explorer.js';
+import {
+  captureStateLabel, coverageReasonLabel, coverageSourceLabel, coverageStateLabel, safeCoverageReason, safeFindingRule,
+} from './explorer.js';
 
 const maxOperations = 32;
 const environmentModes = ['demo', 'standalone', 'unraid'];
@@ -8,6 +10,7 @@ const ages = ['under_1m', '1m_to_15m', '15m_to_1h', '1h_to_1d', '1d_to_7d', 'ove
 const durations = ['under_100ms', '100ms_to_1s', '1s_to_5s', '5s_to_15s', '15s_to_30s', 'over_30s', 'unknown'];
 const sources = ['docker', 'libvirt', 'libvirt-dependencies', 'unraid', 'unraid-storage', 'unraid-shares', 'storage-path-resolution', 'other', 'unknown'];
 const coverageStates = ['complete', 'partial', 'unavailable', 'demo', 'unknown'];
+const completeness = ['complete', 'partial', 'unknown'];
 const operations = ['graph', 'status', 'impact', 'refresh', 'diagnostics'];
 const operationOutcomes = ['ok', 'warning', 'http_error', 'network_error', 'invalid_response', 'aborted', 'timed_out', 'snapshot_changed'];
 const scenarios = ['failure', 'remove', 'update', 'migration', 'path_change', 'network_change'];
@@ -59,6 +62,11 @@ function histogram(value, keys) {
   return Object.fromEntries(keys.filter(key => Object.hasOwn(value, key)).map(key => [key, count(value[key])]));
 }
 
+function reasonField(row, aggregated = false) {
+  const reason = aggregated && row.reason === 'multiple' ? row.reason : safeCoverageReason(row.reason);
+  return reason ? {reason} : {};
+}
+
 // No source object is serialized directly. Unknown fields are ignored even if
 // the gateway supplies them, and dynamic values must belong to known categories.
 export function projectDiagnosticSummary(value) {
@@ -81,6 +89,8 @@ export function projectDiagnosticSummary(value) {
     snapshot: {
       state: allowed(snapshot.state, ['available', 'absent', 'rejected', 'invalid', 'unknown']),
       freshness: allowed(snapshot.freshness, freshness),
+      ...(freshness.includes(snapshot.capture_freshness) ? {capture_freshness: snapshot.capture_freshness} : {}),
+      coverage_state: allowed(snapshot.coverage_state, completeness),
       age: allowed(snapshot.age, ages),
       size: allowed(snapshot.size, ['empty', 'under_64kib', '64kib_to_1mib', '1mib_to_5mib', '5mib_and_over', 'unknown']),
       warning_count: count(snapshot.warning_count),
@@ -91,6 +101,7 @@ export function projectDiagnosticSummary(value) {
       stale: row.stale === true,
       age: allowed(row.age, ages),
       count: count(row.count),
+      ...reasonField(row, true),
     })),
     inventory: {
       node_count: count(inventory.node_count),
@@ -110,6 +121,7 @@ export function projectDiagnosticSummary(value) {
           source: allowed(row.source, ['docker', 'libvirt', 'unraid-storage']),
           duration: allowed(row.duration, durations),
           outcome: allowed(row.outcome, ['complete', 'partial', 'unavailable', 'failed', 'timed_out', 'unknown']),
+          ...reasonField(row),
         })),
       })),
     },
@@ -139,6 +151,8 @@ function scenarioSummary(report) {
   return {
     scenario: allowed(report.scenario, scenarios),
     freshness: allowed(report.freshness, freshness),
+    ...(freshness.includes(report.capture_freshness) ? {capture_freshness: report.capture_freshness} : {}),
+    ...(completeness.includes(report.coverage_state) ? {coverage_state: report.coverage_state} : {}),
     risk: allowed(report.risk, ['low', 'moderate', 'high', 'critical', 'unknown']),
     observed_count: count(report.observed_count),
     inferred_count: count(report.inferred_count),
@@ -170,11 +184,6 @@ function browserEnvironment(native) {
   };
 }
 
-const sourceLabels = new Map([
-  ['docker', 'Docker'], ['libvirt', 'VM definitions'], ['libvirt-dependencies', 'VM dependencies'],
-  ['unraid', 'Unraid'], ['unraid-storage', 'Pools and disks'], ['unraid-shares', 'Shares'],
-  ['storage-path-resolution', 'Storage paths'], ['other', 'Other sources'], ['unknown', 'Unknown source'],
-]);
 const modeLabels = new Map([['demo', 'Synthetic demo'], ['standalone', 'Standalone'], ['unraid', 'Unraid WebGUI']]);
 const operationLabels = new Map([
   ['graph', 'Dependency snapshot'], ['status', 'Snapshot status'], ['impact', 'Impact analysis'],
@@ -284,7 +293,8 @@ export function createDiagnostics(root, loadSupport) {
         ['Environment', modeLabels.get(environment.mode) ?? 'Unknown'],
         ['ImpactGuard version', environment.plugin_version],
         ['Unraid version', environment.unraid_version],
-        ['Snapshot', `${readable(snapshot.state)} · ${readable(snapshot.freshness)}`],
+        ['Snapshot', [captureStateLabel(snapshot.capture_freshness ?? snapshot.freshness), coverageStateLabel(snapshot.coverage_state),
+          snapshot.state === 'available' ? '' : readable(snapshot.state)].filter(Boolean).join(' · ')],
         ['Inventory', `${inventory.node_count} components · ${inventory.edge_count} dependencies`],
         ['History', history.state === 'available' ? `${history.snapshots} snapshots` : readable(history.state)],
         ['Refresh history', discovery.attempts.length ? `${discovery.attempts.length} recorded attempts` : readable(discovery.journal_state)],
@@ -295,11 +305,19 @@ export function createDiagnostics(root, loadSupport) {
         summary.append(fact);
       }
       for (const row of server.coverage.slice(0, 16)) {
-        coverage.append(element('li', `${sourceLabels.get(row.source)} · ${row.status}${row.stale ? ' · retained stale data' : ''}`));
+        coverage.append(element('li', [coverageSourceLabel(row.source), row.status, row.stale ? 'retained stale data' : '',
+          coverageReasonLabel(row.reason)].filter(Boolean).join(' · ')));
       }
       if (server.coverage.length > 16) coverage.append(element('li', 'Additional coverage is available in the support file.'));
       for (const attempt of discovery.attempts.slice(0, 5)) {
-        captures.append(element('li', [attempt.outcome, attempt.age, attempt.duration].map(readable).join(' · ')));
+        const item = element('li', [attempt.outcome, attempt.age, attempt.duration].map(readable).join(' · '));
+        const reasons = attempt.sources.filter(row => row.reason);
+        if (reasons.length) {
+          const list = element('ul');
+          for (const row of reasons) list.append(element('li', `${coverageSourceLabel(row.source)} · ${coverageReasonLabel(row.reason)}`));
+          item.append(list);
+        }
+        captures.append(item);
       }
     }
     if (!coverage.children.length) coverage.append(element('li', 'Collector coverage is unavailable.'));

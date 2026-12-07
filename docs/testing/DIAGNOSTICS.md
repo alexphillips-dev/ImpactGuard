@@ -7,16 +7,18 @@ Open **Diagnostics** in ImpactGuard to review the current capture and build a su
 | Area | Support data |
 | --- | --- |
 | Environment | ImpactGuard and Unraid version markers when available, Go version, server operating system and architecture, and coarse browser and display settings |
-| Inventory | Resource and relationship counts, collector coverage and freshness, storage resolution and filesystem categories, Docker and VM states, network membership counts, and evidence quality |
-| Discovery | Up to 24 admitted refresh attempts from this boot, newest first, with outcome and elapsed-time bands, per-collector outcomes, and whether a history copy was saved |
+| Inventory | Separate capture freshness and collection coverage, per-source outcomes and fixed reason codes when available, resource and relationship counts, storage resolution and filesystem categories, Docker and VM states, network membership counts, and evidence quality |
+| Discovery | Up to 24 admitted refresh attempts from this boot, newest first, with outcome and elapsed-time bands, per-collector outcomes and fixed reason codes when available, and whether a history copy was saved |
 | History | Counts of eligible and unreadable snapshot files from their metadata, and storage availability. Per-file graph integrity is evaluated by the history workflow. |
-| Browser | Up to 32 recent ImpactGuard operations from the current page, with fixed outcomes, HTTP status when available, and elapsed-time bands. Recent analysis includes scenario and risk categories, impact counts, and known preflight rule and severity counts. |
+| Browser | Up to 32 recent ImpactGuard operations from the current page, with fixed outcomes, HTTP status when available, and elapsed-time bands. Recent analysis includes scenario, risk and scenario coverage categories, impact counts, and known preflight rule and severity counts. |
 
 Refreshes that reach the capture worker can leave an entry with no recorded completion. The browser-side operation list captures responses such as rejected or rate-limited actions when the page received them. **Reload diagnostics** only reads diagnostic state. Use **Refresh** in Impact Explorer when you want a new inventory capture.
 
+Use the `storage-path-resolution` reason to distinguish mount table access, read, size, parse and resolution outcomes. A direct path requires matching current Unraid inventory and kernel mount evidence. Virtual paths under `/mnt/user` and `/mnt/user0` carry share-level evidence only. The `libvirt` reason distinguishes an explicitly disabled VM Manager, connection or permission failures, timeouts, and successful enumeration with zero VMs. Some incomplete captures retain older observations. Their coverage rows mark the evidence as stale and can show a reason from the latest attempt.
+
 ## Privacy and format
 
-The diagnostics route and the download each construct their own allowlisted JSON. The bundle contains aggregate facts, known categories, and time and size bands. Resource records, dependency paths, arbitrary text, names, identifiers, IP and MAC addresses, credentials, private paths and URLs, full browser user agents, precise timestamps, and raw logs are outside the support format. Session credentials remain confined to the host's WebGUI authentication flow. The recovery and impact reports remain separate operator tools. Their redacted exports use timestamps only as age bands and exclude the snapshot digest.
+The diagnostics route and the download each construct their own allowlisted JSON. The bundle contains aggregate facts, known categories, and time and size bands. Resource records, dependency paths, arbitrary text, names, identifiers, IP and MAC addresses, credentials, private paths and URLs, full browser user agents, precise timestamps, and raw logs are outside the support format. Mount records, VM configuration values, and command output stay outside the bundle. Session credentials remain confined to the host's WebGUI authentication flow. The recovery and impact reports remain separate operator tools. Their redacted exports use timestamps only as age bands and exclude the snapshot digest.
 
 Host refresh history stays in the plugin's private boot-local runtime directory. Browser observations stay in memory for the current page. The bundle has no host identifier or persistent browser identifier. Inventory counts and version numbers describe the environment and are included to support troubleshooting.
 

@@ -34,6 +34,7 @@ type Capture struct {
 type CaptureSource struct {
 	Source, Outcome string
 	DurationMS      int64
+	Reason          string `json:",omitempty"`
 }
 
 type Bundle struct {
@@ -58,16 +59,19 @@ type Environment struct {
 }
 
 type Snapshot struct {
-	State        string `json:"state"`
-	Freshness    string `json:"freshness"`
-	Age          string `json:"age"`
-	Size         string `json:"size"`
-	WarningCount int    `json:"warning_count"`
+	State            string `json:"state"`
+	Freshness        string `json:"freshness"`
+	CaptureFreshness string `json:"capture_freshness"`
+	CoverageState    string `json:"coverage_state"`
+	Age              string `json:"age"`
+	Size             string `json:"size"`
+	WarningCount     int    `json:"warning_count"`
 }
 
 type Coverage struct {
 	Source string `json:"source"`
 	Status string `json:"status"`
+	Reason string `json:"reason,omitempty"`
 	Stale  bool   `json:"stale"`
 	Age    string `json:"age"`
 	Count  int    `json:"count"`
@@ -116,6 +120,7 @@ type SourceStep struct {
 	Source   string `json:"source"`
 	Duration string `json:"duration"`
 	Outcome  string `json:"outcome"`
+	Reason   string `json:"reason,omitempty"`
 }
 
 type History struct {
@@ -187,7 +192,7 @@ func Build(g model.Graph, native *Native, snapshotSize int, now time.Time) Bundl
 			history.Unavailable = min(max(native.HistoryUnavailable, 0), 256)
 		}
 	}
-	snapshot := Snapshot{State: snapshotState, Age: "unknown", Size: "unknown", Freshness: "unknown"}
+	snapshot := Snapshot{State: snapshotState, Age: "unknown", Size: "unknown", Freshness: "unknown", CaptureFreshness: "unknown", CoverageState: "unknown"}
 	summary := emptyInventory()
 	if snapshotState == "available" {
 		snapshot = describeSnapshot(g, env.Mode, snapshotSize, now)
@@ -205,11 +210,12 @@ func Build(g model.Graph, native *Native, snapshotSize int, now time.Time) Bundl
 
 func describeSnapshot(g model.Graph, mode string, size int, now time.Time) Snapshot {
 	snapshot := Snapshot{
-		State: "available", Freshness: "unknown", Age: timestampAge(g.CollectedAt, now),
-		Size: sizeBand(size), WarningCount: len(g.Warnings),
+		State: "available", Freshness: "unknown", CaptureFreshness: "unknown", Age: timestampAge(g.CollectedAt, now),
+		Size: sizeBand(size), WarningCount: len(g.Warnings), CoverageState: snapshotCoverageState(g.Coverage, mode),
 	}
 	if mode == "demo" {
 		snapshot.Freshness = "demo"
+		snapshot.CaptureFreshness = "demo"
 		return snapshot
 	}
 	available := len(g.Nodes) != 0
@@ -221,17 +227,39 @@ func describeSnapshot(g model.Graph, mode string, size int, now time.Time) Snaps
 	if !available || snapshot.Age == "future" || snapshot.Age == "unknown" {
 		return snapshot
 	}
+	snapshot.CaptureFreshness = "stale"
+	if snapshot.Age == "under_1m" || snapshot.Age == "1m_to_15m" {
+		snapshot.CaptureFreshness = "fresh"
+	}
 	for _, coverage := range g.Coverage {
 		if timestampAge(coverage.ObservedAt, now) == "future" {
 			return snapshot
 		}
 	}
-	if !stale && (snapshot.Age == "under_1m" || snapshot.Age == "1m_to_15m") {
-		snapshot.Freshness = "fresh"
-	} else {
+	snapshot.Freshness = snapshot.CaptureFreshness
+	if stale {
 		snapshot.Freshness = "stale"
 	}
 	return snapshot
+}
+
+func snapshotCoverageState(rows []model.Coverage, mode string) string {
+	if len(rows) == 0 {
+		return "unknown"
+	}
+	for _, row := range rows {
+		if row.Stale || (row.Status != "complete" && (row.Status != "demo" || mode != "demo")) {
+			return "partial"
+		}
+	}
+	return "complete"
+}
+
+func coverageReason(value string) string {
+	if !model.KnownCoverageReason(value) {
+		return ""
+	}
+	return value
 }
 
 func sourceGroup(value string) string {
@@ -243,7 +271,7 @@ func describeCoverage(records []model.Coverage, now time.Time) []Coverage {
 		source, status, age string
 		stale               bool
 	}
-	counts := map[groupKey]int{}
+	groups := map[groupKey]Coverage{}
 	for _, record := range records {
 		key := groupKey{
 			sourceGroup(record.Source),
@@ -251,11 +279,21 @@ func describeCoverage(records []model.Coverage, now time.Time) []Coverage {
 			timestampAge(record.ObservedAt, now),
 			record.Stale,
 		}
-		counts[key]++
+		row, exists := groups[key]
+		reason := coverageReason(record.Reason)
+		if !exists {
+			row = Coverage{Source: key.source, Status: key.status, Age: key.age, Stale: key.stale, Reason: reason}
+		} else if reason != "" && row.Reason == "" {
+			row.Reason = reason
+		} else if reason != "" && row.Reason != reason {
+			row.Reason = "multiple"
+		}
+		row.Count++
+		groups[key] = row
 	}
-	items := make([]Coverage, 0, len(counts))
-	for key, count := range counts {
-		items = append(items, Coverage{Source: key.source, Status: key.status, Age: key.age, Stale: key.stale, Count: count})
+	items := make([]Coverage, 0, len(groups))
+	for _, row := range groups {
+		items = append(items, row)
 	}
 	slices.SortFunc(items, func(a, b Coverage) int {
 		if n := cmp.Compare(a.Source, b.Source); n != 0 {
@@ -303,6 +341,7 @@ func recentAttempts(captures []Capture, now time.Time) []Attempt {
 			attempt.Sources = append(attempt.Sources, SourceStep{
 				Source: name, Duration: durationBand(step.DurationMS),
 				Outcome: category(step.Outcome, "unknown", "complete", "partial", "unavailable", "failed", "timed_out"),
+				Reason:  coverageReason(step.Reason),
 			})
 		}
 		attempts = append(attempts, attempt)

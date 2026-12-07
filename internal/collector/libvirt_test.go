@@ -5,6 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -56,7 +59,7 @@ func TestCollectLibvirtKeepsSourceEvidenceAndOmitsSecrets(t *testing.T) {
 			return nil, errors.New("unreachable")
 		}
 	}
-	g, err := collectLibvirt(context.Background(), run)
+	g, err := collectLibvirt(context.Background(), run, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -94,8 +97,9 @@ func TestCollectLibvirtKeepsSourceEvidenceAndOmitsSecrets(t *testing.T) {
 func TestCollectLibvirtUnavailableAndPartial(t *testing.T) {
 	g, err := collectLibvirt(context.Background(), func(context.Context, ...string) ([]byte, error) {
 		return nil, errors.New("sensitive libvirt error")
-	})
-	if err != nil || len(g.Nodes) != 0 || g.Coverage[0].Status != "unavailable" || strings.Contains(g.Coverage[0].Detail, "sensitive") {
+	}, false)
+	if err != nil || len(g.Nodes) != 0 || g.Coverage[0].Status != "unavailable" ||
+		g.Coverage[0].Reason != "vm_discovery_failed" || strings.Contains(g.Coverage[0].Detail, "sensitive") {
 		t.Fatalf("unexpected unavailable result: %+v, %v", g, err)
 	}
 	g, err = collectLibvirt(context.Background(), func(_ context.Context, args ...string) ([]byte, error) {
@@ -108,14 +112,126 @@ func TestCollectLibvirtUnavailableAndPartial(t *testing.T) {
 			}
 			return []byte("<domain><name>kept</name><uuid>" + testVM1 + "</uuid></domain>"), nil
 		case "dominfo":
-			return nil, errors.New("disappeared")
+			return nil, context.DeadlineExceeded
 		default:
 			t.Fatalf("unexpected command: %v", args)
 			return nil, errors.New("unreachable")
 		}
-	})
-	if err != nil || len(g.Nodes) != 1 || g.Nodes[0].Name != "kept" || g.Coverage[0].Status != "partial" {
+	}, false)
+	if err != nil || len(g.Nodes) != 1 || g.Nodes[0].Name != "kept" ||
+		g.Coverage[0].Status != "partial" || g.Coverage[0].Reason != "vm_discovery_timeout" {
 		t.Fatalf("unexpected partial result: %+v, %v", g, err)
+	}
+}
+
+func TestLibvirtManagerDisabledRequiresExplicitUnraidSetting(t *testing.T) {
+	tests := []struct {
+		name     string
+		config   string
+		disabled bool
+	}{
+		{name: "Unraid setting", config: "IMAGE_FILE=\"/mnt/user/system/libvirt/libvirt.img\"\nSERVICE=\"disable\"\n", disabled: true},
+		{name: "CRLF", config: "# VM settings\r\nSERVICE=\"disable\"\r\n", disabled: true},
+		{name: "enabled", config: "SERVICE=\"enable\"\n"},
+		{name: "missing key", config: "DISABLE=\"yes\"\n"},
+		{name: "comment", config: ";SERVICE=\"disable\"\n"},
+		{name: "unknown value", config: "SERVICE=\"off\"\n"},
+		{name: "duplicate key", config: "SERVICE=\"disable\"\nSERVICE=\"disable\"\n"},
+		{name: "different value", config: "SERVICE=\"disable\"\nSERVICE = \"enable\"\n"},
+		{name: "malformed config", config: "SERVICE=\"disable\"\nIMAGE_FILE=\"unfinished"},
+		{name: "multiline false match", config: "IMAGE_FILE=\"\nSERVICE=\"disable\"\n\""},
+		{name: "oversized config", config: "SERVICE=\"disable\"\n#" + strings.Repeat("x", libvirtMaxConfig)},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			file := filepath.Join(t.TempDir(), "domain.cfg")
+			if err := os.WriteFile(file, []byte(test.config), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if disabled := libvirtManagerDisabled(context.Background(), file); disabled != test.disabled {
+				t.Errorf("disabled = %v, want %v", disabled, test.disabled)
+			}
+		})
+	}
+	if libvirtManagerDisabled(context.Background(), filepath.Join(t.TempDir(), "domain.cfg")) {
+		t.Error("missing config was reported as disabled")
+	}
+}
+
+func TestClassifyVirshFailureUsesSpecificBoundedErrors(t *testing.T) {
+	exitError := &exec.ExitError{}
+	missingSocket := "error: failed to connect to the hypervisor\n" +
+		"error: Failed to connect socket to '/var/run/libvirt/libvirt-sock-ro': No such file or directory\n"
+	tests := []struct {
+		name       string
+		err        error
+		contextErr error
+		tooLarge   bool
+		stderr     string
+		reason     vmDiscoveryFailure
+	}{
+		{name: "socket missing", err: exitError, stderr: missingSocket, reason: vmServiceUnreachable},
+		{name: "connection refused", err: exitError, stderr: "error: Failed to connect socket to '/run/libvirt/virtqemud-sock-ro': Connection refused\n", reason: vmServiceUnreachable},
+		{name: "socket access denied", err: exitError, stderr: "error: Failed to connect socket to '/var/run/libvirt/libvirt-sock-ro': Permission denied\n", reason: vmAccessDenied},
+		{name: "client access denied", err: os.ErrPermission, reason: vmAccessDenied},
+		{name: "client missing", err: os.ErrNotExist, reason: vmClientUnavailable},
+		{name: "blanket connection message", err: exitError, stderr: "error: failed to connect to the hypervisor", reason: vmDiscoveryFailed},
+		{name: "unrelated permission error", err: exitError, stderr: "error: failed to load a private file: Permission denied", reason: vmDiscoveryFailed},
+		{name: "oversized stderr", err: exitError, stderr: missingSocket + strings.Repeat("x", libvirtMaxStderr), reason: vmDiscoveryFailed},
+		{name: "command timeout", err: exitError, contextErr: context.DeadlineExceeded, reason: vmDiscoveryTimeout},
+		{name: "command wait interrupted", err: exec.ErrWaitDelay, reason: vmDiscoveryTimeout},
+		{name: "oversized stdout", err: exitError, tooLarge: true, reason: vmInventoryTooLarge},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			if got := classifyVirshFailure(test.err, test.contextErr, test.tooLarge, []byte(test.stderr)); got != test.reason {
+				t.Errorf("reason = %v, want %v", got, test.reason)
+			}
+		})
+	}
+	var stderr virshStderr
+	if _, err := io.WriteString(&stderr, strings.Repeat("x", libvirtMaxStderr*2)); err != nil || len(stderr.sample) != libvirtMaxStderr+1 {
+		t.Errorf("stderr sample length = %d, error = %v", len(stderr.sample), err)
+	}
+}
+
+func TestCollectLibvirtDiscoveryCoverage(t *testing.T) {
+	tests := []struct {
+		name     string
+		disabled bool
+		raw      string
+		runErr   error
+		status   string
+		reason   string
+	}{
+		{name: "disabled", disabled: true, status: "unavailable", reason: "vm_manager_disabled"},
+		{name: "empty", raw: "\n", status: "complete", reason: "vm_no_domains"},
+		{name: "service unreachable", runErr: vmServiceUnreachable, status: "unavailable", reason: "vm_service_unreachable"},
+		{name: "client missing", runErr: vmClientUnavailable, status: "unavailable", reason: "vm_client_unavailable"},
+		{name: "access denied", runErr: vmAccessDenied, status: "unavailable", reason: "vm_access_denied"},
+		{name: "timeout", runErr: context.DeadlineExceeded, status: "unavailable", reason: "vm_discovery_timeout"},
+		{name: "oversized", raw: strings.Repeat("x", libvirtMaxResult+1), status: "unavailable", reason: "vm_inventory_too_large"},
+		{name: "invalid domains", raw: "not-a-uuid", status: "partial"},
+		{name: "domain count limit", raw: strings.Repeat("invalid\n", libvirtMaxVMs+1), status: "partial", reason: "vm_inventory_too_large"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			var called bool
+			g, err := collectLibvirt(context.Background(), func(_ context.Context, args ...string) ([]byte, error) {
+				called = true
+				if !reflect.DeepEqual(args, []string{"list", "--all", "--uuid"}) {
+					t.Fatalf("unexpected VM command: %v", args)
+				}
+				return []byte(test.raw), test.runErr
+			}, test.disabled)
+			if called == test.disabled {
+				t.Errorf("discovery ran = %v with VM Manager disabled = %v", called, test.disabled)
+			}
+			if err != nil || len(g.Nodes) != 0 || len(g.Coverage) != 1 ||
+				g.Coverage[0].Status != test.status || g.Coverage[0].Reason != test.reason {
+				t.Errorf("unexpected VM inventory: %+v, %v", g, err)
+			}
+		})
 	}
 }
 
@@ -131,7 +247,8 @@ func TestVMRejectsMalformedXMLAndLimitsOutput(t *testing.T) {
 	}
 	r := strings.NewReader(strings.Repeat("x", libvirtMaxResult+1))
 	var output boundedVMOutput
-	if _, err := io.Copy(&output, struct{ io.Reader }{r}); err == nil || output.Len() > libvirtMaxResult+1 {
+	if _, err := io.Copy(&output, struct{ io.Reader }{r}); !errors.Is(err, vmInventoryTooLarge) || !output.tooLarge ||
+		output.Len() > libvirtMaxResult+1 {
 		t.Fatal("VM command output was not bounded")
 	}
 }

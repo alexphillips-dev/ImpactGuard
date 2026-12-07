@@ -45,6 +45,8 @@ type Report struct {
 	Impacts         []Impacted       `json:"impacts"`
 	DetailsLimited  bool             `json:"details_limited,omitempty"`
 	Coverage        []model.Coverage `json:"coverage"`
+	CoverageState   string           `json:"coverage_state"`
+	CoverageLimits  []model.Coverage `json:"coverage_limits"`
 	Warnings        []string         `json:"warnings,omitempty"`
 	Disclaimer      string           `json:"disclaimer"`
 }
@@ -150,8 +152,8 @@ func Analyze(g model.Graph, selectedID, scenario string) (Report, error) {
 
 	report := Report{
 		Selected: selected, Scenario: scenario, Assessment: definition.Assessment,
-		Coverage: append([]model.Coverage{}, g.Coverage...), Warnings: append([]string{}, g.Warnings...),
-		ByKind: make(map[string]int), Impacts: make([]Impacted, 0, min(len(ordered), maxDetailedImpacts)),
+		Coverage: append([]model.Coverage{}, g.Coverage...),
+		ByKind:   make(map[string]int), Impacts: make([]Impacted, 0, min(len(ordered), maxDetailedImpacts)),
 		DetailsLimited: len(ordered) > maxDetailedImpacts,
 		Disclaimer:     "Evidence-backed configuration dependencies do not guarantee an outage. Impact is a scenario estimate, not a command to change the system.",
 	}
@@ -170,25 +172,32 @@ func Analyze(g model.Graph, selectedID, scenario string) (Report, error) {
 		}
 	}
 
-	findings, incomplete := preflight(g, nodes, selected, scenario, found, unclassified)
-	report.Findings = findings
+	checks := preflight(g, nodes, selected, scenario, found, unclassified)
+	report.Findings, report.CoverageState, report.CoverageLimits = checks.findings, checks.coverageState, checks.coverageLimits
+	for _, warning := range g.Warnings {
+		if warning != model.VirtualShareBackingWarning || checks.virtualShare {
+			report.Warnings = append(report.Warnings, warning)
+		}
+	}
 	if report.DetailsLimited {
 		report.Warnings = append(report.Warnings, "Some impact details are abbreviated to keep this report usable. Counts include every discovered impact.")
 	}
 	if unclassified {
 		report.Warnings = append(report.Warnings, "Some relationship types have no defined scenario semantics. They were excluded from the impact count.")
 	}
-	for _, source := range g.Coverage {
-		if source.Status == "partial" || source.Status == "unavailable" {
-			report.Warnings = append(report.Warnings, "Coverage incomplete: "+source.Source+" ("+source.Status+")")
+	for _, source := range report.CoverageLimits {
+		status := source.Status
+		if source.Stale {
+			status += ", stale"
 		}
+		report.Warnings = append(report.Warnings, "Coverage incomplete: "+source.Source+" ("+status+")")
 	}
 	if len(ordered) == 0 {
 		report.Warnings = append(report.Warnings, "No downstream dependencies discovered; absence of evidence is not proof of safety.")
 	}
 	sort.Strings(report.Warnings)
 	report.Warnings = slices.Compact(report.Warnings)
-	scoreRisk(&report, ordered, nodes, definition, incomplete)
+	scoreRisk(&report, ordered, nodes, definition, report.CoverageState != "complete")
 	return report, nil
 }
 
@@ -356,7 +365,7 @@ func scoreRisk(report *Report, paths []*pathState, nodes map[string]model.Node, 
 	report.RiskScore, report.Risk = score, "low"
 	report.RiskExplanation = "Qualitative estimate based on the scenario, dependency counts, criticality, and observed blockers."
 	if incomplete {
-		report.RiskExplanation += " Source coverage limits the scope of the assessment."
+		report.RiskExplanation += " Incomplete coverage or evidence limits the scope of the assessment."
 	}
 	switch {
 	case score >= 80:

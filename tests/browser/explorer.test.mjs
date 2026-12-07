@@ -102,18 +102,23 @@ const first = {id: 'pool:cache_apps', kind: 'pool', name: 'Cache apps'};
 const second = {id: 'container:db', kind: 'container', name: hostileName};
 const edge = {from: second.id, to: first.id, relation: 'mounts', confidence: 'observed',
   evidence: [{source: 'test collector', detail: '<svg>literal evidence</svg>', observed_at: capture}]};
-const coverage = [{source: 'Docker', status: 'partial', detail: 'One source is incomplete.'}];
+const storageLimit = {source: 'storage-path-resolution', status: 'partial', reason: 'mountinfo_line_too_long'};
+const coverage = [{source: 'Docker', status: 'complete'}, storageLimit,
+  {source: 'libvirt', status: 'unavailable', reason: 'vm_manager_disabled'},
+  {source: 'libvirt-dependencies', status: 'partial', stale: true}];
 const initialGraph = {schema_version: '1.0', origin: 'fixture', collected_at: capture, nodes: [first, second], edges: [edge], coverage};
 const diagnosticsSecret = 'PRIVATE_DIAGNOSTIC_SENTINEL';
 const diagnosticSummary = {
   schema_version: '1.0', kind: 'impactguard-diagnostics', sanitized: true, unexpected: diagnosticsSecret,
   environment: {mode: 'unraid', plugin_version: '2026.12.07.01', unraid_version: '7.4.1', go_version: 'go1.26.8',
     os: 'linux', architecture: 'amd64', hostname: diagnosticsSecret},
-  snapshot: {state: 'available', freshness: 'stale', age: '1h_to_1d', size: 'under_64kib', warning_count: 2,
+  snapshot: {state: 'available', freshness: 'stale', capture_freshness: 'fresh', coverage_state: 'partial', age: 'under_1m', size: 'under_64kib', warning_count: 2,
     snapshot_id: 'c'.repeat(64), collected_at: capture},
   coverage: [
-    {source: 'docker', status: 'partial', stale: true, age: '1h_to_1d', count: 1, detail: diagnosticsSecret},
-    {source: diagnosticsSecret, status: diagnosticsSecret, age: capture, count: 1},
+    {source: 'docker', status: 'partial', stale: true, age: '1h_to_1d', count: 1, reason: 'multiple', detail: diagnosticsSecret},
+    {source: diagnosticsSecret, status: diagnosticsSecret, age: capture, count: 1, reason: diagnosticsSecret},
+    {source: 'libvirt', status: 'unavailable', age: '1h_to_1d', count: 1, reason: 'vm_manager_disabled'},
+    {source: 'storage-path-resolution', status: 'partial', age: '1h_to_1d', count: 1, reason: 'mountinfo_line_too_long'},
   ],
   inventory: {
     node_count: 2, edge_count: 1, resource_kinds: {container: 1, pool: 1, [diagnosticsSecret]: 2},
@@ -124,7 +129,11 @@ const diagnosticSummary = {
   },
   discovery: {runtime_state: 'ready', journal_state: 'available', attempts: [
     {age: '1h_to_1d', duration: '100ms_to_1s', outcome: 'partial', history_outcome: 'saved', error: diagnosticsSecret,
-      sources: [{source: 'docker', duration: 'under_100ms', outcome: 'partial', stderr: diagnosticsSecret}]},
+      sources: [{source: 'docker', duration: 'under_100ms', outcome: 'partial', reason: {text: diagnosticsSecret}, stderr: diagnosticsSecret},
+        {source: 'libvirt', duration: '5s_to_15s', outcome: 'timed_out', reason: 'vm_discovery_timeout'},
+        {source: 'unraid-storage', duration: 'under_100ms', outcome: 'partial', reason: 'multiple'}]},
+    {age: '1h_to_1d', duration: 'under_100ms', outcome: 'succeeded', history_outcome: 'saved',
+      sources: [{source: 'libvirt', duration: 'under_100ms', outcome: 'complete', reason: 'vm_no_domains'}]},
   ]},
   history: {state: 'available', snapshots: 3, unavailable: 0, path: '/private/snapshots'},
 };
@@ -147,6 +156,7 @@ test('impact explorer works with Chromium and the native gateway contract', {tim
   let diagnosticMode = 'available';
   let diagnosticReads = 0;
   let failGraph = false;
+  let scopedCoverageMode = 'legacy';
   const server = createServer(async (request, response) => {
     const url = new URL(request.url, 'http://localhost');
     const route = url.searchParams.get('route');
@@ -157,7 +167,7 @@ test('impact explorer works with Chromium and the native gateway contract', {tim
           return json(response, initialGraph, 200, {'X-ImpactGuard-Snapshot-ID': snapshotID});
         }
         if (route === 'status') {
-          return json(response, {snapshot_id: snapshotID, freshness: refreshCount ? 'fresh' : 'stale', collected_at: capture, coverage});
+          return json(response, {snapshot_id: snapshotID, freshness: 'stale', capture_freshness: refreshCount ? 'fresh' : 'stale', collected_at: capture, coverage});
         }
         if (route === 'impact') {
           const selected = url.searchParams.get('node') === first.id ? first : second;
@@ -165,7 +175,7 @@ test('impact explorer works with Chromium and the native gateway contract', {tim
           const report = {
             snapshot_id: useChangedImpactID ? 'external-update' : snapshotID, selected, impacts, risk: 'low', risk_score: 0,
             scenario: url.searchParams.get('scenario'), collected_at: capture,
-            freshness: refreshCount ? 'fresh' : 'stale', coverage,
+            freshness: 'stale', capture_freshness: refreshCount ? 'fresh' : 'stale', coverage,
             observed_count: impacts?.length ?? 0, inferred_count: 0, warnings: [privateEvidence],
             assessment: {mechanism: 'availability_loss', assumption: 'A prerequisite becomes unavailable.', manual_checks: ['Review direct consumers.']},
             findings: [{rule_id: 'IG-STORAGE-002', kind: 'unverified_storage_path', severity: 'warning', check_status: 'unknown',
@@ -175,6 +185,30 @@ test('impact explorer works with Chromium and the native gateway contract', {tim
               restore_order: [first.id], unresolved_order: [second.id],
               external_prerequisites: [], checks: ['Verify restoration before maintenance.']},
           };
+          if (scopedCoverageMode === 'scoped') {
+            report.coverage_state = selected === first ? 'partial' : 'complete';
+            report.coverage_limits = selected === first ? [storageLimit] : [];
+            report.warnings.push('Coverage incomplete: libvirt (unavailable)', 'Coverage incomplete: storage-path-resolution (partial)');
+            if (selected === first) {
+              report.warnings.push(report.warnings.at(-1));
+              report.findings.push({...report.findings[0], component_ids: [first.id],
+                evidence: [{source: 'Storage test', detail: 'Second path verification evidence', observed_at: capture}]});
+            } else {
+              report.findings = [];
+            }
+          } else if (scopedCoverageMode === 'blocker') {
+            report.coverage_state = 'partial';
+            report.coverage_limits = [storageLimit];
+            report.risk = 'high';
+            report.risk_score = 70;
+            report.findings = [{...report.findings[0], rule_id: 'IG-STORAGE-001', severity: 'blocker', check_status: 'observed'}];
+          } else if (scopedCoverageMode === 'malformed') {
+            report.coverage_state = diagnosticsSecret;
+          } else if (scopedCoverageMode === 'malformed-limits') {
+            report.coverage_state = 'unknown';
+            report.coverage_limits = [null, {source: {text: diagnosticsSecret}}];
+            report.risk = 'unknown';
+          }
           if (holdImpact && selected === first) {
             staleResponse = () => json(response, report);
             return;
@@ -234,6 +268,7 @@ test('impact explorer works with Chromium and the native gateway contract', {tim
   await waitFor("document.querySelector('#selected-badge')?.textContent === 'Cache apps'", 'Initial analysis did not load');
   assert.match(await state("document.querySelector('#coverage-status').textContent"), /stale/i);
   assert.match(await state("document.querySelector('#coverage-list').textContent"), /partial/);
+  assert.match(await state("document.querySelector('#coverage-list').textContent"), /VM Manager disabled/);
   assert.match(await state("document.querySelector('#snapshot-freshness').textContent"), /Captured/);
   assert.equal(await state("document.querySelectorAll('#impactguard-app img, #results-content svg').length"), 0);
   assert.match(await state("document.querySelector('.impact-row').textContent"), /<img src=x>/);
@@ -266,6 +301,8 @@ test('impact explorer works with Chromium and the native gateway contract', {tim
   assert.match(exported.impacts[0].evidence[0].age, /^(under_1m|1m_to_15m|15m_to_1h|1h_to_1d|1d_to_7d|over_7d|future)$/);
   assert.ok(!exportedJSON.includes(capture));
   assert.equal(exported.coverage[0].source, 'Source 1');
+  assert.equal(exported.coverage[1].reason, 'mountinfo_line_too_long');
+  assert.equal(exported.capture_freshness, 'stale');
   assert.equal(exported.recovery.readiness, 'unknown');
   assert.doesNotMatch(exportedJSON, /host\.internal|\/mnt\/user|Private source|private-scope|container:db|pool:cache_apps|<img|<svg/);
   await evaluate(`
@@ -292,8 +329,11 @@ test('impact explorer works with Chromium and the native gateway contract', {tim
   assert.equal(await state("document.querySelector('#explorer-panel').hidden"), true);
   assert.equal(await state("document.querySelector('#explorer-tab').tabIndex"), -1);
   assert.match(await state("document.querySelector('#diagnostic-summary').textContent"), /7\.4\.1/);
+  assert.match(await state("document.querySelector('#diagnostic-summary').textContent"), /Fresh capture · Partial coverage/);
   assert.match(await state("document.querySelector('#diagnostic-coverage').textContent"), /Docker.*partial.*stale/);
+  assert.match(await state("document.querySelector('#diagnostic-coverage').textContent"), /VM Manager disabled/);
   assert.match(await state("document.querySelector('#diagnostic-captures').textContent"), /partial.*100ms to 1s/);
+  assert.match(await state("document.querySelector('#diagnostic-captures').textContent"), /VM discovery timed out.*No VM domains were configured/);
   await cdp('Emulation.setDeviceMetricsOverride', {width: 320, height: 900, deviceScaleFactor: 1, mobile: false});
   assert.equal(await state("document.querySelector('#diagnostics-tab').getBoundingClientRect().width > 0"), true);
   assert.equal(await state("document.documentElement.scrollWidth"), await state("document.documentElement.clientWidth"));
@@ -312,11 +352,20 @@ test('impact explorer works with Chromium and the native gateway contract', {tim
   assert.equal(support.server_status, 'available');
   assert.equal(support.server.inventory.evidence_sources.storage_virtual_share, 1);
   assert.equal(support.server.inventory.quality.duplicate_name_groups, 1);
+  assert.equal(support.server.snapshot.coverage_state, 'partial');
+  assert.equal(support.server.snapshot.capture_freshness, 'fresh');
+  assert.equal(support.server.coverage[0].reason, 'multiple');
   assert.equal(support.server.coverage[1].source, 'unknown');
+  assert.equal(Object.hasOwn(support.server.coverage[1], 'reason'), false);
+  assert.equal(support.server.coverage[2].reason, 'vm_manager_disabled');
+  assert.equal(Object.hasOwn(support.server.discovery.attempts[0].sources[0], 'reason'), false);
+  assert.equal(support.server.discovery.attempts[0].sources[1].reason, 'vm_discovery_timeout');
+  assert.equal(Object.hasOwn(support.server.discovery.attempts[0].sources[2], 'reason'), false);
   assert.equal(support.browser.environment.viewport, 'compact');
   assert.match(support.browser.environment.browser_family, /^(chromium|edge)$/);
   assert.deepEqual(support.browser.scenario.findings_by_rule, {'IG-STORAGE-002': 1});
   assert.deepEqual(support.browser.scenario.findings_by_severity, {warning: 1});
+  assert.ok(['fresh', 'stale'].includes(support.browser.scenario.capture_freshness));
   assert.ok(support.browser.operations.some(event => event.operation === 'graph' && event.outcome === 'ok'));
   assert.doesNotMatch(supportText, new RegExp(diagnosticsSecret));
   assert.doesNotMatch(supportText, /host\.internal|\/mnt\/user|\/private\/snapshots|fixture-csrf-token|container:db|pool:cache_apps|<img|<svg|[a-c]{64}|[0-9]{4}-[0-9]{2}-[0-9]{2}T/);
@@ -403,6 +452,53 @@ test('impact explorer works with Chromium and the native gateway contract', {tim
   await waitFor("document.querySelector('#selected-badge').textContent.includes('Literal service')", 'Refresh did not reload and analyze the snapshot');
   assert.match(await state("document.querySelector('#coverage-status').textContent"), /incomplete/i);
   assert.match(await state("document.querySelector('#coverage-status').textContent"), /History could not be saved/);
+  assert.match(await state("document.querySelector('#snapshot-freshness').textContent"), /^Fresh capture · Partial coverage/);
+
+  scopedCoverageMode = 'scoped';
+  await evaluate("document.querySelector('#run').click()");
+  await waitFor("document.querySelector('.scope-coverage')?.textContent.includes('Complete coverage')", 'Scoped completeness did not render with unavailable VM inventory');
+  assert.equal(await state("document.querySelector('#risk').textContent"), 'low · 0/100 heuristic');
+  assert.match(await state("document.querySelector('#results-content').textContent"), /No dependent components were found for this scenario/);
+  assert.match(await state("document.querySelector('#coverage-list').textContent"), /VM Manager disabled/);
+
+  scopedCoverageMode = 'blocker';
+  await evaluate("document.querySelector('#run').click()");
+  await waitFor("document.querySelector('#risk').textContent === 'high · 70/100 heuristic'", 'A verified blocker risk was hidden when there were no dependent components');
+
+  scopedCoverageMode = 'malformed';
+  await evaluate("document.querySelector('#run').click()");
+  await waitFor("document.querySelector('#risk').textContent === 'Risk undetermined'", 'Malformed scoped state did not fall back safely');
+  assert.equal(await state("document.querySelector('.scope-coverage')"), null);
+
+  scopedCoverageMode = 'malformed-limits';
+  await evaluate("document.querySelector('#run').click()");
+  await waitFor("document.querySelector('.scope-coverage')?.textContent.includes('Coverage unknown')", 'Malformed source rows hid the scoped result');
+  assert.match(await state("document.querySelector('.scope-coverage').textContent"), /Review the preflight checks/);
+  assert.doesNotMatch(await state("document.querySelector('.scope-coverage').textContent"), new RegExp(diagnosticsSecret));
+
+  scopedCoverageMode = 'scoped';
+  await evaluate(`
+    document.querySelector('#component').value = 'pool:cache_apps';
+    document.querySelector('#component').dispatchEvent(new Event('change'));
+    document.querySelector('#run').click();
+  `);
+  await waitFor("document.querySelector('.scope-coverage')?.textContent.includes('Partial coverage')", 'Scoped storage limit did not render');
+  assert.match(await state("document.querySelector('.scope-coverage').textContent"), /entry exceeded the capture size limit/);
+  assert.doesNotMatch(await state("document.querySelector('.scope-coverage').textContent"), /libvirt|VM Manager/);
+  assert.match(await state("document.querySelector('#results-content').textContent"), /Source coverage warnings \(2\).*\(2 occurrences\)/);
+  await cdp('Emulation.setDeviceMetricsOverride', {width: 320, height: 900, deviceScaleFactor: 1, mobile: false});
+  await evaluate(`
+    const summaries = [...document.querySelectorAll('#results-content summary')];
+    summaries.find(item => item.textContent.startsWith('Preflight checks')).parentElement.open = true;
+    summaries.find(item => item.textContent === 'Storage path verification warnings (2)').focus();
+  `);
+  assert.equal(await state('document.activeElement.textContent'), 'Storage path verification warnings (2)');
+  await cdp('Input.dispatchKeyEvent', {type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, text: '\r', unmodifiedText: '\r'});
+  await cdp('Input.dispatchKeyEvent', {type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13});
+  assert.equal(await state('document.activeElement.parentElement.open'), true);
+  assert.match(await state('document.activeElement.parentElement.textContent'), /Second path verification evidence/);
+  assert.equal(await state("document.activeElement.parentElement.querySelectorAll('details').length"), 2);
+  assert.equal(await state("document.documentElement.scrollWidth"), await state("document.documentElement.clientWidth"));
   await evaluate(`
     document.querySelector('#kind-filter').value = 'pool';
     document.querySelector('#kind-filter').dispatchEvent(new Event('change'));

@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026.12.07.03 — Storage and VM discovery coverage
+
+See the [release notes](docs/releases/2026.12.07.03.md) for typed discovery reasons and scenario coverage.
+
 ## 2026.12.07.02 — Sanitized support diagnostics
 
 See the [release notes](docs/releases/2026.12.07.02.md) for the Diagnostics tab and support bundle.

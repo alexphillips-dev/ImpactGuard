@@ -212,6 +212,9 @@ body.ig-standalone { margin: 0; background: #0b101b; }
 #impactguard-app .risk-moderate { background: #544022; color: #ffcf95; }
 #impactguard-app :is(.risk-high, .risk-critical) { background: #512a33; color: #ffb3bf; }
 #impactguard-app .assessment { display: grid; grid-template-columns: minmax(0, 175px) minmax(0, 1fr); gap: 14px; padding: 12px 0; }
+#impactguard-app .scope-coverage { margin-top: 12px; font-size: 12px; overflow-wrap: anywhere; }
+#impactguard-app .scope-coverage :is(p, ul) { margin: 4px 0 0; }
+#impactguard-app .scope-coverage ul { padding-inline-start: 1.25em; }
 #impactguard-app .impact-number { font-size: 32px; font-weight: 800; }
 #impactguard-app :is(.impact-caption, .impact-split, .impact-note, .disclaimer, .evidence, .results details) { color: var(--ig-muted); font-size: 12px; }
 #impactguard-app .impact-split { margin: 8px 0; }

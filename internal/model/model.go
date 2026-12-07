@@ -51,8 +51,27 @@ type Coverage struct {
 	Source     string `json:"source"`
 	Status     string `json:"status"` // complete | partial | unavailable | demo
 	Detail     string `json:"detail,omitempty"`
+	Reason     string `json:"reason,omitempty"`
 	ObservedAt string `json:"observed_at,omitempty"`
 	Stale      bool   `json:"stale,omitempty"`
+}
+
+// KnownCoverageReason identifies fixed diagnostic categories that are safe to
+// carry outside the collector. An empty reason represents older captures.
+func KnownCoverageReason(reason string) bool {
+	switch reason {
+	case "",
+		"mountinfo_open_failed", "mountinfo_access_denied", "mountinfo_read_failed",
+		"mountinfo_too_large", "mountinfo_empty", "mountinfo_line_too_long",
+		"mountinfo_parse_failed", "mountinfo_partial", "storage_inventory_unavailable",
+		"storage_path_limit", "storage_backing_unresolved",
+		"vm_manager_disabled", "vm_service_unreachable", "vm_discovery_timeout",
+		"vm_discovery_failed", "vm_inventory_too_large", "vm_no_domains",
+		"vm_client_unavailable", "vm_access_denied":
+		return true
+	default:
+		return false
+	}
 }
 
 type Graph struct {
@@ -64,6 +83,8 @@ type Graph struct {
 	Coverage      []Coverage `json:"coverage,omitempty"`
 	Warnings      []string   `json:"warnings,omitempty"`
 }
+
+const VirtualShareBackingWarning = "Virtual user-share views do not identify where a file is physically stored."
 
 func (g Graph) Validate() error {
 	if g.SchemaVersion != "1.0" {
@@ -83,6 +104,9 @@ func (g Graph) Validate() error {
 		case "complete", "partial", "unavailable", "demo":
 		default:
 			return fmt.Errorf("coverage[%d] has an invalid status", i)
+		}
+		if !KnownCoverageReason(c.Reason) {
+			return fmt.Errorf("coverage[%d] has an invalid reason", i)
 		}
 		if c.ObservedAt != "" {
 			if _, err := time.Parse(time.RFC3339, c.ObservedAt); err != nil {
@@ -215,6 +239,9 @@ func (g *Graph) Normalize() {
 		}
 		if a.Stale != b.Stale {
 			return !a.Stale
+		}
+		if a.Reason != b.Reason {
+			return a.Reason < b.Reason
 		}
 		return a.Detail < b.Detail
 	})

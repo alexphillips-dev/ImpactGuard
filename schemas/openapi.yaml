@@ -162,12 +162,13 @@ components:
         request_id: {$ref: '#/components/schemas/RequestID'}
     SnapshotMetadata:
       type: object
-      required: [snapshot_id, collected_at, age_seconds, freshness]
+      required: [snapshot_id, collected_at, age_seconds, freshness, capture_freshness]
       properties:
         snapshot_id: {$ref: '#/components/schemas/SnapshotID'}
         collected_at: {type: string, format: date-time}
         age_seconds: {type: [integer, 'null'], minimum: 0}
         freshness: {type: string, enum: [fresh, stale, demo, unknown]}
+        capture_freshness: {type: string, enum: [fresh, stale, demo, unknown]}
     Warnings:
       type: array
       items: {type: string}
@@ -251,7 +252,7 @@ components:
       allOf:
         - $ref: '#/components/schemas/SnapshotMetadata'
         - type: object
-          required: [selected, scenario, risk, risk_score, risk_explanation, observed_count, inferred_count, by_kind, impacts, coverage, assessment, findings, recovery, disclaimer]
+          required: [selected, scenario, risk, risk_score, risk_explanation, observed_count, inferred_count, by_kind, impacts, coverage, coverage_state, coverage_limits, assessment, findings, recovery, disclaimer]
           properties:
             selected: {$ref: './graph.schema.json#/$defs/node'}
             scenario: {type: string, enum: [failure, remove, update, migration, path_change, network_change]}
@@ -263,6 +264,8 @@ components:
             by_kind: {type: object, additionalProperties: {type: integer, minimum: 1}}
             impacts: {type: array, items: {$ref: '#/components/schemas/Impacted'}}
             coverage: {$ref: '#/components/schemas/Coverage'}
+            coverage_state: {type: string, enum: [complete, partial, unknown]}
+            coverage_limits: {$ref: '#/components/schemas/Coverage'}
             warnings: {$ref: '#/components/schemas/Warnings'}
             assessment: {$ref: '#/components/schemas/Assessment'}
             findings: {type: array, items: {$ref: '#/components/schemas/Finding'}}

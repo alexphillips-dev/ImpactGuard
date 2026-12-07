@@ -25,8 +25,10 @@ const (
 )
 
 var (
-	unraidStorageName = regexp.MustCompile("^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
-	unraidDataDisk    = regexp.MustCompile("^disk[1-9][0-9]*$")
+	unraidStorageName  = regexp.MustCompile("^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
+	unraidDataDisk     = regexp.MustCompile("^disk[1-9][0-9]*$")
+	errStorageOpen     = errors.New("storage state open failed")
+	errStorageTooLarge = errors.New("storage state exceeds size limit")
 )
 
 type storageRead func(context.Context, string) ([]byte, error)
@@ -45,14 +47,17 @@ func readStorageState(ctx context.Context, name string) ([]byte, error) {
 	}
 	f, err := os.Open(name)
 	if err != nil {
-		return nil, err
+		return nil, errors.Join(errStorageOpen, err)
 	}
 	defer f.Close()
 	data, err := io.ReadAll(io.LimitReader(f, maxStorageState+1))
-	if err == nil && len(data) > maxStorageState {
-		err = errors.New("storage state exceeds size limit")
+	if err != nil {
+		return nil, err
 	}
-	return data, err
+	if len(data) > maxStorageState {
+		return nil, errStorageTooLarge
+	}
+	return data, nil
 }
 
 type storageVolume struct {
@@ -83,7 +88,11 @@ func collectStorage(ctx context.Context, paths []model.Node, read storageRead, p
 			nodes[volume.node.ID] = volume.node
 		}
 	}
-	g.Coverage = append(g.Coverage, stateCoverage("unraid-storage", "Unraid disk and pool inventory", disksWarning))
+	diskCoverage := stateCoverage("unraid-storage", "Unraid disk and pool inventory", disksWarning)
+	if disksWarning == "unavailable" {
+		diskCoverage.Reason = "storage_inventory_unavailable"
+	}
+	g.Coverage = append(g.Coverage, diskCoverage)
 
 	shareState, sharesWarning := readStorageINI(ctx, read, unraidSharesFile, shareStateFields)
 	shares := map[string]model.Node{}
@@ -106,17 +115,18 @@ func collectStorage(ctx context.Context, paths []model.Node, read storageRead, p
 	}
 	g.Coverage = append(g.Coverage, stateCoverage("unraid-shares", "Unraid share inventory and configured storage policy", sharesWarning))
 
-	mountData, mountErr := read(ctx, unraidMountInfo)
-	var mounts []storageMount
-	if mountErr == nil {
-		mounts, mountErr = parseMountTable(mountData)
-	}
+	mounts, mountReason := readMountTable(ctx, read)
 	coverage := model.Coverage{Source: "storage-path-resolution", Status: "complete", Detail: "Direct paths checked against Unraid storage state and kernel mounts."}
 	switch {
 	case disksWarning == "unavailable":
-		coverage.Status, coverage.Detail = "unavailable", "Unraid disk and pool state was unavailable."
-	case mountErr != nil:
-		coverage.Status, coverage.Detail = "unavailable", "The kernel mount table was unavailable or malformed."
+		coverage.Status, coverage.Reason = "unavailable", "storage_inventory_unavailable"
+		coverage.Detail = "Unraid disk and pool state was unavailable."
+	case mountReason != "":
+		coverage.Status, coverage.Reason = "unavailable", mountReason
+		if len(mounts) > 0 {
+			coverage.Status = "partial"
+		}
+		coverage.Detail = mountCoverageDetail(mountReason)
 	}
 	var virtual, unresolved int
 	for i, p := range paths {
@@ -124,7 +134,10 @@ func collectStorage(ctx context.Context, paths []model.Node, read storageRead, p
 			return model.Graph{}, err
 		}
 		if i >= maxStoragePaths {
-			coverage.Status, coverage.Detail = "partial", "The storage path inspection limit was reached."
+			if coverage.Status == "complete" {
+				coverage.Status, coverage.Reason = "partial", "storage_path_limit"
+				coverage.Detail = "The storage path inspection limit was reached."
+			}
 			break
 		}
 		if p.Kind != "storage_path" || p.ID == "" || strings.TrimSpace(p.Name) == "" {
@@ -149,10 +162,11 @@ func collectStorage(ctx context.Context, paths []model.Node, read storageRead, p
 		})
 	}
 	if coverage.Status == "complete" && (virtual > 0 || unresolved > 0 || disksWarning != "") {
-		coverage.Status, coverage.Detail = "partial", "Some configured paths have virtual backing or unresolved physical ownership."
+		coverage.Status, coverage.Reason = "partial", "storage_backing_unresolved"
+		coverage.Detail = "Some configured paths have virtual backing or unresolved physical ownership."
 	}
 	if virtual > 0 {
-		g.Warnings = append(g.Warnings, "Virtual user-share views do not identify where a file is physically stored.")
+		g.Warnings = append(g.Warnings, model.VirtualShareBackingWarning)
 	}
 	g.Coverage = append(g.Coverage, coverage)
 	for _, n := range nodes {
@@ -160,6 +174,27 @@ func collectStorage(ctx context.Context, paths []model.Node, read storageRead, p
 	}
 	g.Normalize()
 	return g, g.Validate()
+}
+
+func mountCoverageDetail(reason string) string {
+	switch reason {
+	case "mountinfo_open_failed":
+		return "The kernel mount table could not be opened."
+	case "mountinfo_access_denied":
+		return "Access to the kernel mount table was denied."
+	case "mountinfo_read_failed":
+		return "The kernel mount table could not be read."
+	case "mountinfo_too_large":
+		return "The kernel mount table exceeded the total size limit."
+	case "mountinfo_empty":
+		return "The kernel mount table was empty."
+	case "mountinfo_line_too_long":
+		return "A kernel mount table record exceeded the size limit."
+	case "mountinfo_partial":
+		return "Some kernel mount table records were malformed. Only unaffected paths could be checked."
+	default:
+		return "The kernel mount table was malformed and could not establish physical ownership."
+	}
 }
 
 func stateCoverage(source, subject, warning string) model.Coverage {

@@ -64,16 +64,17 @@ export function snapshotFacts(graph, status, now = Date.now()) {
   const associated = sameCapture ? status : null;
   const snapshot = associated?.snapshot ?? graph.snapshot;
   const capturedAt = graph.collected_at ?? snapshot?.collected_at ?? associated?.collected_at;
-  const coverage = Array.isArray(associated?.coverage) ? associated.coverage : graph.coverage ?? [];
+  const coverage = coverageRows(Array.isArray(associated?.coverage) ? associated.coverage : graph.coverage);
   const age = now - Date.parse(capturedAt);
   const freshness = associated?.freshness ?? snapshot?.freshness;
+  const captureFreshness = associated?.capture_freshness ?? snapshot?.capture_freshness;
   const isDemo = graph.origin === 'synthetic-demo' || associated?.mode === 'demo' || freshness === 'demo';
   // Prefer the server's policy for snapshots it identifies. The fallback applies to older local graphs.
-  const fallbackStale = Number.isFinite(age) && age > staleAfterMilliseconds;
-  const stale = !isDemo && (freshness ? freshness === 'stale' : fallbackStale);
-  const unknown = !isDemo && (freshness === 'unknown' || !Number.isFinite(age) || !coverage.length
-    || coverage.some(source => source.status !== 'complete'));
-  return {capturedAt, coverage, stale, isDemo, unknown};
+  const fallbackFreshness = Number.isFinite(age) ? age > staleAfterMilliseconds ? 'stale' : 'fresh' : 'unknown';
+  const captureState = isDemo ? 'demo' : [captureFreshness, freshness].find(value => freshnessLevels.has(value)) ?? fallbackFreshness;
+  const allComplete = coverage.every(source => source.stale !== true && (source.status === 'complete' || (isDemo && source.status === 'demo')));
+  const coverageState = coverage.length ? allComplete ? 'complete' : 'partial' : 'unknown';
+  return {capturedAt, coverage, captureState, coverageState, isDemo};
 }
 
 export function routeURL(pageURL, gateway, route, parameters = {}) {
@@ -90,6 +91,38 @@ const classifications = new Set(['observed', 'inferred', 'unknown']);
 const riskLevels = new Set(['low', 'moderate', 'high', 'critical', 'unknown']);
 const freshnessLevels = new Set(['fresh', 'stale', 'unknown', 'demo']);
 const sourceStates = new Set(['complete', 'partial', 'unavailable', 'demo']);
+const coverageSourceLabels = new Map([
+  ['docker', 'Docker'], ['libvirt', 'VM definitions'], ['libvirt-dependencies', 'VM dependencies'],
+  ['unraid', 'Unraid'], ['unraid-storage', 'Pools and disks'], ['unraid-shares', 'Shares'],
+  ['storage-path-resolution', 'Storage paths'], ['other', 'Other sources'], ['unknown', 'Unknown source'],
+]);
+const reasonLabels = new Map([
+  ['mountinfo_open_failed', 'Kernel mount table could not be opened'],
+  ['mountinfo_access_denied', 'Access to the kernel mount table was denied'],
+  ['mountinfo_read_failed', 'Kernel mount table could not be read'],
+  ['mountinfo_too_large', 'Kernel mount table exceeded the capture size limit'],
+  ['mountinfo_empty', 'Kernel mount table was empty'],
+  ['mountinfo_line_too_long', 'A kernel mount table entry exceeded the capture size limit'],
+  ['mountinfo_parse_failed', 'Kernel mount table entries could not be read as mount records'],
+  ['mountinfo_partial', 'Some kernel mount table entries could not be used'],
+  ['storage_inventory_unavailable', 'Storage inventory unavailable for path verification'],
+  ['storage_path_limit', 'Storage path count exceeded the capture limit'],
+  ['storage_backing_unresolved', 'Some physical backing could not be verified'],
+  ['vm_manager_disabled', 'VM Manager disabled'],
+  ['vm_service_unreachable', 'VM service could not be reached'],
+  ['vm_discovery_timeout', 'VM discovery timed out'],
+  ['vm_discovery_failed', 'VM discovery failed'],
+  ['vm_inventory_too_large', 'VM inventory exceeded the capture limit'],
+  ['vm_no_domains', 'No VM domains were configured'],
+  ['vm_client_unavailable', 'VM discovery client unavailable'],
+  ['vm_access_denied', 'Access to the VM service was denied'],
+]);
+const coverageStateLabels = new Map([
+  ['complete', 'Complete coverage'], ['partial', 'Partial coverage'], ['unknown', 'Coverage unknown'],
+]);
+const captureStateLabels = new Map([
+  ['demo', 'Synthetic capture'], ['fresh', 'Fresh capture'], ['stale', 'Stale capture'], ['unknown', 'Capture freshness unknown'],
+]);
 const findingSeverities = new Set(['info', 'warning', 'blocker']);
 const recoveryStates = new Set(['unknown', 'backup_present_unverified', 'verified_restore']);
 const reportMechanisms = new Set([
@@ -109,6 +142,34 @@ function safeValue(set, candidate) {
 
 export function safeFindingRule(value) {
   return safeValue(ruleIDs, value);
+}
+
+export function safeCoverageReason(value) {
+  return reasonLabels.has(value) ? value : undefined;
+}
+
+export function coverageReasonLabel(value) {
+  return value === 'multiple' ? 'Multiple recorded reasons' : reasonLabels.get(value);
+}
+
+export function coverageSourceLabel(value) {
+  return coverageSourceLabels.get(value) ?? value;
+}
+
+export function coverageStateLabel(value) {
+  return coverageStateLabels.get(value) ?? coverageStateLabels.get('unknown');
+}
+
+export function captureStateLabel(value) {
+  return captureStateLabels.get(value) ?? captureStateLabels.get('unknown');
+}
+
+export function coverageRows(value) {
+  return Array.isArray(value) ? value.filter(row => row && typeof row.source === 'string' && row.source.trim()) : [];
+}
+
+export function scopeCoverageState(report) {
+  return coverageStateLabels.has(report.coverage_state) ? report.coverage_state : undefined;
 }
 
 function exportAge(value, now) {
@@ -140,10 +201,12 @@ export function buildReportExport(report, includeDetails = false) {
     return identities.get(id);
   };
   const evidenceAges = evidence => (evidence ?? []).map(item => ({age: exportAge(item.observed_at, now)}));
+  const scopeState = scopeCoverageState(report);
   const exportReport = {
     redacted: true,
     capture_age: exportAge(report.collected_at, now),
     freshness: safeValue(freshnessLevels, report.freshness),
+    ...(freshnessLevels.has(report.capture_freshness) ? {capture_freshness: report.capture_freshness} : {}),
     selected: {name: anonymousComponent(report.selected.id), kind: safeValue(resourceKinds, report.selected.kind)},
     scenario: safeValue(exportScenarios, report.scenario),
     assessment: {mechanism: safeValue(reportMechanisms, report.assessment?.mechanism)},
@@ -152,9 +215,11 @@ export function buildReportExport(report, includeDetails = false) {
     observed_count: normalizedCount(report.observed_count),
     inferred_count: normalizedCount(report.inferred_count),
     details_limited: Boolean(report.details_limited),
-    coverage: (report.coverage ?? []).map((source, index) => ({
+    ...(scopeState ? {coverage_state: scopeState} : {}),
+    coverage: coverageRows(report.coverage).map((source, index) => ({
       source: `Source ${index + 1}`, status: safeValue(sourceStates, source.status),
       stale: Boolean(source.stale), age: exportAge(source.observed_at, now),
+      ...(safeCoverageReason(source.reason) ? {reason: source.reason} : {}),
     })),
     impacts: (report.impacts ?? []).map(item => ({
       name: anonymousComponent(item.id), kind: safeValue(resourceKinds, item.kind),
@@ -191,22 +256,24 @@ function markdownValue(value) {
 
 export function reportMarkdown(report) {
   const row = (label, value) => `- ${label} · ${markdownValue(value)}`;
+  const scopeState = scopeCoverageState(report);
   const sections = [
     '# ImpactGuard change impact',
     '',
     report.redacted ? 'Anonymized export' : 'Detailed export containing local topology',
     '',
     ...(report.redacted ? [row('Capture age', report.capture_age)] : [row('Snapshot ID', report.snapshot_id), row('Collected', report.collected_at)]),
-    row('Freshness', report.freshness),
+    row('Capture freshness', report.capture_freshness ?? report.freshness),
     row('Component', report.selected?.name),
     row('Scenario', report.scenario),
     row('Mechanism', report.assessment?.mechanism),
     row('Risk assessment', report.risk),
     row('Observed / inferred', `${report.observed_count} / ${report.inferred_count}`),
+    ...(scopeState ? [row('Scenario coverage', coverageStateLabel(scopeState))] : []),
     '',
     '## Source coverage',
-    ...(report.coverage ?? []).map(source => row(source.stale ? 'Stale source' : 'Source',
-      [source.source, source.status, source.age ?? source.observed_at].filter(Boolean).join(' · '))),
+    ...coverageRows(report.coverage).map(source => row(source.stale ? 'Stale source' : 'Source',
+      [source.source, source.status, source.age ?? source.observed_at, coverageReasonLabel(source.reason)].filter(Boolean).join(' · '))),
     '',
     '## Potential impact',
   ];

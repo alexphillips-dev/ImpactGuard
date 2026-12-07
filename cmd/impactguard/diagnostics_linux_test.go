@@ -113,7 +113,16 @@ func TestCaptureDiagnosticsRecordsPartialAndRateLimitedRefreshes(t *testing.T) {
 			return source("docker"), nil
 		},
 		Libvirt: func(context.Context) (model.Graph, error) { return source("libvirt"), nil },
-		Storage: func(context.Context, []model.Node) (model.Graph, error) { return source("unraid-storage"), nil },
+		Storage: func(context.Context, []model.Node) (model.Graph, error) {
+			g := source("unraid-storage")
+			if partial {
+				g.Coverage = append(g.Coverage,
+					model.Coverage{Source: "unraid-shares", Status: "unavailable"},
+					model.Coverage{Source: "storage-path-resolution", Status: "unavailable", Reason: "mountinfo_read_failed"},
+				)
+			}
+			return g, nil
+		},
 	}
 	if status, _ := refreshInventory(dir, providers); status != 200 {
 		t.Fatalf("first refresh returned %d", status)
@@ -142,7 +151,8 @@ func TestCaptureDiagnosticsRecordsPartialAndRateLimitedRefreshes(t *testing.T) {
 	}
 	last := meta.Captures[1]
 	if last.Outcome != "partial" || len(last.Sources) != 3 || last.Sources[0].Source != "docker" ||
-		last.Sources[0].Outcome != "failed" || last.Sources[1].Outcome != "complete" || last.HistoryOutcome != "saved" {
+		last.Sources[0].Outcome != "failed" || last.Sources[1].Outcome != "complete" || last.HistoryOutcome != "saved" ||
+		last.Sources[2].Outcome != "partial" || last.Sources[2].Reason != "mountinfo_read_failed" {
 		t.Fatalf("partial refresh lost source outcomes: %#v", last)
 	}
 	raw, err := os.ReadFile(filepath.Join(dir, captureJournalName))
@@ -167,6 +177,12 @@ func TestCaptureJournalRetentionAndMalformedInput(t *testing.T) {
 	}
 	if entries, state := readCaptureJournal(dir); state != "invalid" || len(entries) != 0 {
 		t.Fatal("malformed journal was accepted")
+	}
+	if err := os.WriteFile(filepath.Join(dir, captureJournalName), []byte(`{"version":1,"captures":[{"At":"2026-12-07T00:00:00Z","DurationMS":15,"Outcome":"partial","HistoryOutcome":"saved","Sources":[{"Source":"libvirt","Outcome":"unavailable","DurationMS":3,"Reason":"arbitrary private text"}]}]}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if entries, state := readCaptureJournal(dir); state != "invalid" || len(entries) != 0 {
+		t.Fatal("journal allowed an arbitrary collector reason")
 	}
 }
 
