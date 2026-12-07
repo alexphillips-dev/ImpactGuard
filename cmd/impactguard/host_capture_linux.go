@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/alexphillips-dev/ImpactGuard/internal/collector"
+	"github.com/alexphillips-dev/ImpactGuard/internal/diagnostics"
 	"github.com/alexphillips-dev/ImpactGuard/internal/graph"
 	"github.com/alexphillips-dev/ImpactGuard/internal/history"
 	"github.com/alexphillips-dev/ImpactGuard/internal/inventory"
@@ -114,14 +115,34 @@ func refreshInventory(dir string, providers inventory.Providers) (int, string) {
 		return 503, unavailable
 	}
 
+	entries := beginCaptureJournal(dir, now)
+	outcome, historyOutcome := "failed", "skipped"
+	if len(entries) != 0 {
+		var measurements *[3]diagnostics.CaptureSource
+		providers, measurements = instrumentCaptureProviders(providers)
+		defer func() {
+			record := &entries[len(entries)-1]
+			record.Outcome = outcome
+			record.HistoryOutcome = historyOutcome
+			record.DurationMS = measuredDuration(now)
+			record.Sources = measurements[:]
+			saveCaptureJournal(dir, entries)
+		}()
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 28*time.Second)
 	defer cancel()
 	snapshot, err := inventory.Capture(ctx, dir, providers, now)
 	if err != nil {
+		if errors.Is(err, context.DeadlineExceeded) {
+			outcome = "timed_out"
+		}
 		return 503, unavailable
 	}
+	outcome = snapshotOutcome(snapshot)
 	if _, err := history.NewStore(filepath.Join(dir, "history")).Save(snapshot); err != nil {
+		historyOutcome = "failed"
 		return 200, `{"status":"ok","warning":"Inventory refreshed. The history copy could not be saved."}`
 	}
+	historyOutcome = "saved"
 	return 200, `{"status":"ok"}`
 }

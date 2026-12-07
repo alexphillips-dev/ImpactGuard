@@ -8,6 +8,7 @@ ImpactGuard shows which Unraid containers, VMs, paths, shares, networks, and ser
 2. Paste `https://raw.githubusercontent.com/alexphillips-dev/ImpactGuard/dev/impactguard.plg`, then select **Install**.
 3. Open **Settings → Utilities → ImpactGuard** and select **Refresh**.
 4. Select a component and scenario, then review collection coverage, impact paths, and preflight findings.
+5. Open **Diagnostics** to preview or download a sanitized support bundle. [Diagnostics guide](docs/testing/DIAGNOSTICS.md)
 
 The dev installer targets x86-64 Unraid 7.2.9+, 7.3.x, and 7.4.x within those release families. The initial preview is qualified against versioned source and an isolated Unraid 7.4.1 userland. Validate collection and removal on the intended host before relying on it during maintenance. Unraid 8 integration is deferred. See [the dev package notes](docs/integrations/UNRAID_DEV_PACKAGE.md) for the exact test boundary.
 

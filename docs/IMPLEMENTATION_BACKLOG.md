@@ -129,3 +129,8 @@
 - [ ] Once SDK manifests and permissions are publicly documented, create version adapter without rewriting analysis core.
 - [ ] Support native Compose resources if the official API exposes them.
 - **Accept:** authenticated plugin install, declared permissions, green Unraid 8 beta suite; never infer SDK behavior from announcements.
+
+### IG-022 — Sanitized support diagnostics
+- [x] Dedicated Diagnostics tab with preview, local JSON download, and a browser-only fallback.
+- [x] Allowlisted runtime and inventory summaries, bounded refresh evidence, and recent browser operation outcomes.
+- [x] Validate hostile inputs, empty and partial inventories, authentication boundaries, and real download redaction.

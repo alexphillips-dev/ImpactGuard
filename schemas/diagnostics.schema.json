@@ -1,0 +1,251 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ImpactGuard sanitized diagnostic response",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "kind", "sanitized", "environment", "snapshot", "coverage", "inventory", "discovery", "history"],
+  "properties": {
+    "schema_version": {"const": "1.0"},
+    "kind": {"const": "impactguard-diagnostics"},
+    "sanitized": {"const": true},
+    "environment": {"$ref": "#/$defs/environment"},
+    "snapshot": {"$ref": "#/$defs/snapshot"},
+    "coverage": {
+      "type": "array",
+      "items": {"$ref": "#/$defs/coverageRow"},
+      "maxItems": 720
+    },
+    "inventory": {"$ref": "#/$defs/inventory"},
+    "discovery": {"$ref": "#/$defs/discovery"},
+    "history": {"$ref": "#/$defs/history"}
+  },
+  "$defs": {
+    "environment": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["mode", "plugin_version", "unraid_version", "go_version", "os", "architecture"],
+      "properties": {
+        "mode": {
+          "enum": ["demo", "standalone", "unraid"]
+        },
+        "plugin_version": {"type": "string", "pattern": "^(?:unknown|[0-9]{4}\\.[0-9]{2}\\.[0-9]{2}\\.[0-9]{2})$"},
+        "unraid_version": {
+          "type": "string",
+          "pattern": "^(?:unknown|[0-9]{1,2}\\.[0-9]{1,2}\\.[0-9]{1,2}(?:-(?:rc|beta)\\.[0-9]{1,2})?)$"
+        },
+        "go_version": {"type": "string", "pattern": "^(?:unknown|go[0-9]{1,2}\\.[0-9]{1,2}(?:\\.[0-9]{1,3})?)$"},
+        "os": {
+          "enum": ["linux", "windows", "darwin", "freebsd", "other", "unknown"]
+        },
+        "architecture": {
+          "enum": ["amd64", "arm64", "386", "arm", "other", "unknown"]
+        }
+      }
+    },
+    "snapshot": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["state", "freshness", "age", "size", "warning_count"],
+      "properties": {
+        "state": {
+          "enum": ["available", "absent", "rejected", "invalid", "unknown"]
+        },
+        "freshness": {
+          "enum": ["demo", "fresh", "stale", "unknown"]
+        },
+        "age": {
+          "enum": ["under_1m", "1m_to_15m", "15m_to_1h", "1h_to_1d", "1d_to_7d", "over_7d", "future", "unknown"]
+        },
+        "size": {
+          "enum": ["empty", "under_64kib", "64kib_to_1mib", "1mib_to_5mib", "5mib_and_over", "unknown"]
+        },
+        "warning_count": {"type": "integer", "minimum": 0, "maximum": 1000000}
+      }
+    },
+    "coverageRow": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["source", "status", "stale", "age", "count"],
+      "properties": {
+        "source": {
+          "enum": ["docker", "libvirt", "libvirt-dependencies", "unraid", "unraid-storage", "unraid-shares", "storage-path-resolution", "other", "unknown"]
+        },
+        "status": {
+          "enum": ["complete", "partial", "unavailable", "demo", "unknown"]
+        },
+        "stale": {"type": "boolean"},
+        "age": {
+          "enum": ["under_1m", "1m_to_15m", "15m_to_1h", "1h_to_1d", "1d_to_7d", "over_7d", "future", "unknown"]
+        },
+        "count": {"type": "integer", "minimum": 0, "maximum": 1000000}
+      }
+    },
+    "inventory": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["node_count", "edge_count", "resource_kinds", "relations", "confidence", "evidence_sources", "evidence_age", "docker_state", "mount_type", "vm_state", "storage_resolution", "filesystems", "network_attachments", "quality"],
+      "properties": {
+        "node_count": {"type": "integer", "minimum": 0, "maximum": 1000000},
+        "edge_count": {"type": "integer", "minimum": 0, "maximum": 1000000},
+        "resource_kinds": {
+          "type": "object",
+          "propertyNames": {
+            "enum": ["pool", "disk", "share", "storage_path", "container", "vm", "network", "service", "backup", "device", "other", "unknown"]
+          },
+          "additionalProperties": {"type": "integer", "minimum": 0, "maximum": 1000000}
+        },
+        "relations": {
+          "type": "object",
+          "propertyNames": {
+            "enum": ["mounts", "disk_on", "hosted_on", "within_share", "attached_to", "configured_for", "shares_network_namespace", "requires", "routes_to", "protected_by", "reads_from", "other", "unknown"]
+          },
+          "additionalProperties": {"type": "integer", "minimum": 0, "maximum": 1000000}
+        },
+        "confidence": {
+          "type": "object",
+          "propertyNames": {
+            "enum": ["observed", "inferred", "unknown"]
+          },
+          "additionalProperties": {"type": "integer", "minimum": 0, "maximum": 1000000}
+        },
+        "evidence_sources": {
+          "type": "object",
+          "propertyNames": {
+            "enum": ["docker", "libvirt", "storage_inventory", "storage_virtual_share", "synthetic", "other", "unknown"]
+          },
+          "additionalProperties": {"type": "integer", "minimum": 0, "maximum": 1000000}
+        },
+        "evidence_age": {
+          "type": "object",
+          "propertyNames": {
+            "enum": ["under_1m", "1m_to_15m", "15m_to_1h", "1h_to_1d", "1d_to_7d", "over_7d", "future", "unknown"]
+          },
+          "additionalProperties": {"type": "integer", "minimum": 0, "maximum": 1000000}
+        },
+        "docker_state": {
+          "type": "object",
+          "propertyNames": {
+            "enum": ["created", "running", "paused", "restarting", "removing", "exited", "dead", "other", "unknown"]
+          },
+          "additionalProperties": {"type": "integer", "minimum": 0, "maximum": 1000000}
+        },
+        "mount_type": {
+          "type": "object",
+          "propertyNames": {
+            "enum": ["bind", "volume", "block", "file", "other", "unknown"]
+          },
+          "additionalProperties": {"type": "integer", "minimum": 0, "maximum": 1000000}
+        },
+        "vm_state": {
+          "type": "object",
+          "propertyNames": {
+            "enum": ["running", "paused", "shut_off", "blocked", "in_shutdown", "crashed", "pmsuspended", "idle", "other", "unknown"]
+          },
+          "additionalProperties": {"type": "integer", "minimum": 0, "maximum": 1000000}
+        },
+        "storage_resolution": {
+          "type": "object",
+          "propertyNames": {
+            "enum": ["verified", "missing", "virtual_share", "unresolved", "other", "unknown"]
+          },
+          "additionalProperties": {"type": "integer", "minimum": 0, "maximum": 1000000}
+        },
+        "filesystems": {
+          "type": "object",
+          "propertyNames": {
+            "enum": ["xfs", "btrfs", "zfs", "ext4", "reiserfs", "other", "unknown"]
+          },
+          "additionalProperties": {"type": "integer", "minimum": 0, "maximum": 1000000}
+        },
+        "network_attachments": {
+          "type": "object",
+          "propertyNames": {
+            "enum": ["none", "one", "multiple"]
+          },
+          "additionalProperties": {"type": "integer", "minimum": 0, "maximum": 1000000}
+        },
+        "quality": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["isolated_nodes", "duplicate_name_groups", "edges_with_mixed_confidence", "unknown_relations", "missing_evidence_times"],
+          "properties": {
+            "isolated_nodes": {"type": "integer", "minimum": 0, "maximum": 1000000},
+            "duplicate_name_groups": {"type": "integer", "minimum": 0, "maximum": 1000000},
+            "edges_with_mixed_confidence": {"type": "integer", "minimum": 0, "maximum": 1000000},
+            "unknown_relations": {"type": "integer", "minimum": 0, "maximum": 1000000},
+            "missing_evidence_times": {"type": "integer", "minimum": 0, "maximum": 1000000}
+          }
+        }
+      }
+    },
+    "discovery": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["runtime_state", "journal_state", "attempts"],
+      "properties": {
+        "runtime_state": {
+          "enum": ["ready", "absent", "rejected", "unknown"]
+        },
+        "journal_state": {
+          "enum": ["available", "absent", "rejected", "invalid", "unknown"]
+        },
+        "attempts": {
+          "type": "array",
+          "items": {"$ref": "#/$defs/attempt"},
+          "maxItems": 24
+        }
+      }
+    },
+    "attempt": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["age", "duration", "outcome", "history_outcome", "sources"],
+      "properties": {
+        "age": {
+          "enum": ["under_1m", "1m_to_15m", "15m_to_1h", "1h_to_1d", "1d_to_7d", "over_7d", "future", "unknown"]
+        },
+        "duration": {"$ref": "#/$defs/duration"},
+        "outcome": {
+          "enum": ["succeeded", "partial", "unavailable", "failed", "timed_out", "in_progress", "unknown"]
+        },
+        "history_outcome": {
+          "enum": ["saved", "failed", "skipped", "unknown"]
+        },
+        "sources": {
+          "type": "array",
+          "items": {"$ref": "#/$defs/sourceStep"},
+          "maxItems": 3
+        }
+      }
+    },
+    "sourceStep": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["source", "duration", "outcome"],
+      "properties": {
+        "source": {
+          "enum": ["docker", "libvirt", "unraid-storage", "unknown"]
+        },
+        "duration": {"$ref": "#/$defs/duration"},
+        "outcome": {
+          "enum": ["complete", "partial", "unavailable", "failed", "timed_out", "unknown"]
+        }
+      }
+    },
+    "history": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["state", "snapshots", "unavailable"],
+      "properties": {
+        "state": {
+          "enum": ["available", "absent", "busy", "rejected", "unavailable", "unknown"]
+        },
+        "snapshots": {"type": "integer", "minimum": 0, "maximum": 1000000},
+        "unavailable": {"type": "integer", "minimum": 0, "maximum": 1000000}
+      }
+    },
+    "duration": {
+      "enum": ["under_100ms", "100ms_to_1s", "1s_to_5s", "5s_to_15s", "15s_to_30s", "over_30s", "unknown"]
+    }
+  }
+}

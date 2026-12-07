@@ -1,0 +1,130 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ImpactGuard downloadable support bundle",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "kind", "sanitized", "server_status", "server", "browser"],
+  "properties": {
+    "schema_version": {"const": "1.0"},
+    "kind": {"const": "impactguard-support-bundle"},
+    "sanitized": {"const": true},
+    "server_status": {
+      "enum": ["available", "unavailable"]
+    },
+    "server": {
+      "anyOf": [
+        {"$ref": "./diagnostics.schema.json"},
+        {"type": "null"}
+      ]
+    },
+    "browser": {"$ref": "#/$defs/browser"}
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "server_status": {"const": "unavailable"}
+        }
+      },
+      "then": {
+        "properties": {
+          "server": {"type": "null"}
+        }
+      },
+      "else": {
+        "properties": {
+          "server": {"type": "object"}
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "browser": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["environment", "operations"],
+      "properties": {
+        "environment": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["mode", "browser_family", "viewport", "theme", "pointer", "reduced_motion"],
+          "properties": {
+            "mode": {
+              "enum": ["standalone", "unraid"]
+            },
+            "browser_family": {
+              "enum": ["edge", "firefox", "chromium", "safari", "other"]
+            },
+            "viewport": {
+              "enum": ["compact", "medium", "wide"]
+            },
+            "theme": {
+              "enum": ["dark", "light"]
+            },
+            "pointer": {
+              "enum": ["coarse", "fine", "none"]
+            },
+            "reduced_motion": {"type": "boolean"}
+          }
+        },
+        "operations": {
+          "type": "array",
+          "items": {"$ref": "#/$defs/operation"},
+          "maxItems": 32
+        },
+        "scenario": {"$ref": "#/$defs/scenario"}
+      }
+    },
+    "operation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["operation", "outcome", "duration"],
+      "properties": {
+        "operation": {
+          "enum": ["graph", "status", "impact", "refresh", "diagnostics"]
+        },
+        "outcome": {
+          "enum": ["ok", "warning", "http_error", "network_error", "invalid_response", "aborted", "timed_out", "snapshot_changed"]
+        },
+        "duration": {
+          "enum": ["under_100ms", "100ms_to_1s", "1s_to_5s", "5s_to_15s", "15s_to_30s", "over_30s", "unknown"]
+        },
+        "http_status": {"type": "integer", "minimum": 100, "maximum": 599}
+      }
+    },
+    "scenario": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["scenario", "freshness", "risk", "observed_count", "inferred_count", "finding_count", "findings_by_rule", "findings_by_severity", "details_limited"],
+      "properties": {
+        "scenario": {
+          "enum": ["failure", "remove", "update", "migration", "path_change", "network_change", "unknown"]
+        },
+        "freshness": {
+          "enum": ["demo", "fresh", "stale", "unknown"]
+        },
+        "risk": {
+          "enum": ["low", "moderate", "high", "critical", "unknown"]
+        },
+        "observed_count": {"type": "integer", "minimum": 0, "maximum": 1000000},
+        "inferred_count": {"type": "integer", "minimum": 0, "maximum": 1000000},
+        "finding_count": {"type": "integer", "minimum": 0, "maximum": 1000000},
+        "findings_by_rule": {
+          "type": "object",
+          "propertyNames": {
+            "enum": ["IG-COVERAGE-001", "IG-COVERAGE-002", "IG-STORAGE-001", "IG-STORAGE-002", "IG-NETWORK-001", "IG-NETWORK-002", "IG-RECOVERY-001", "unknown"]
+          },
+          "additionalProperties": {"type": "integer", "minimum": 0, "maximum": 1000000}
+        },
+        "findings_by_severity": {
+          "type": "object",
+          "propertyNames": {
+            "enum": ["info", "warning", "blocker", "unknown"]
+          },
+          "additionalProperties": {"type": "integer", "minimum": 0, "maximum": 1000000}
+        },
+        "details_limited": {"type": "boolean"}
+      }
+    }
+  }
+}

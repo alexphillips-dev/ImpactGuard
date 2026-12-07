@@ -31,7 +31,7 @@ if ($route === 'refresh' && $method === 'POST') {
         ig_api_error(400, 'Invalid inventory refresh request.');
     }
     $response = ig_run(['capture-unraid'], 32);
-} elseif ($method === 'GET' && in_array($route, ['health', 'status', 'graph', 'components', 'impact'], true)) {
+} elseif ($method === 'GET' && in_array($route, ['health', 'status', 'graph', 'components', 'impact', 'diagnostics'], true)) {
     $query = http_build_query($params, '', '&', PHP_QUERY_RFC3986);
     $response = ig_run(['web-api', $route, $query], 10);
 } else {
@@ -42,7 +42,7 @@ if ($response === null) {
 }
 [$status, $snapshot, $body] = $response;
 http_response_code($status);
-if ($snapshot !== '') {
+if ($snapshot !== '' && $route !== 'diagnostics') {
     header('X-ImpactGuard-Snapshot-ID: ' . $snapshot);
 }
 echo $body;

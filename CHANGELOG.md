@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026.12.07.02 — Sanitized support diagnostics
+
+See the [release notes](docs/releases/2026.12.07.02.md) for the Diagnostics tab and support bundle.
+
 ## 2026.12.07.01 — Native dev preview
 
 See the [preview release notes](docs/releases/2026.12.07.01.md) for supported behavior and limits.

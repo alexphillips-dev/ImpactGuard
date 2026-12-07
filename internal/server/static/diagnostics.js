@@ -1,0 +1,371 @@
+import {element} from './presentation.js';
+import {safeFindingRule} from './explorer.js';
+
+const maxOperations = 32;
+const environmentModes = ['demo', 'standalone', 'unraid'];
+const freshness = ['demo', 'fresh', 'stale', 'unknown'];
+const ages = ['under_1m', '1m_to_15m', '15m_to_1h', '1h_to_1d', '1d_to_7d', 'over_7d', 'future', 'unknown'];
+const durations = ['under_100ms', '100ms_to_1s', '1s_to_5s', '5s_to_15s', '15s_to_30s', 'over_30s', 'unknown'];
+const sources = ['docker', 'libvirt', 'libvirt-dependencies', 'unraid', 'unraid-storage', 'unraid-shares', 'storage-path-resolution', 'other', 'unknown'];
+const coverageStates = ['complete', 'partial', 'unavailable', 'demo', 'unknown'];
+const operations = ['graph', 'status', 'impact', 'refresh', 'diagnostics'];
+const operationOutcomes = ['ok', 'warning', 'http_error', 'network_error', 'invalid_response', 'aborted', 'timed_out', 'snapshot_changed'];
+const scenarios = ['failure', 'remove', 'update', 'migration', 'path_change', 'network_change'];
+
+const inventoryFields = {
+  resource_kinds: ['pool', 'disk', 'share', 'storage_path', 'container', 'vm', 'network', 'service', 'backup', 'device', 'other', 'unknown'],
+  relations: ['mounts', 'disk_on', 'hosted_on', 'within_share', 'attached_to', 'configured_for', 'shares_network_namespace',
+    'requires', 'routes_to', 'protected_by', 'reads_from', 'other', 'unknown'],
+  confidence: ['observed', 'inferred', 'unknown'],
+  evidence_sources: ['docker', 'libvirt', 'storage_inventory', 'storage_virtual_share', 'synthetic', 'other', 'unknown'],
+  evidence_age: ages,
+  docker_state: ['created', 'restarting', 'running', 'removing', 'paused', 'exited', 'dead', 'other', 'unknown'],
+  mount_type: ['bind', 'volume', 'block', 'file', 'other', 'unknown'],
+  vm_state: ['running', 'idle', 'paused', 'in_shutdown', 'shut_off', 'crashed', 'pmsuspended', 'blocked', 'other', 'unknown'],
+  storage_resolution: ['verified', 'virtual_share', 'missing', 'unresolved', 'other', 'unknown'],
+  filesystems: ['xfs', 'btrfs', 'zfs', 'ext4', 'reiserfs', 'other', 'unknown'],
+  network_attachments: ['none', 'one', 'multiple'],
+};
+const qualityFields = ['isolated_nodes', 'duplicate_name_groups', 'edges_with_mixed_confidence', 'unknown_relations', 'missing_evidence_times'];
+
+const versionPatterns = {
+  plugin_version: /^\d{4}\.\d{2}\.\d{2}\.\d{2}$/,
+  unraid_version: /^\d{1,2}\.\d{1,2}\.\d{1,2}(?:-(?:beta|rc)\.\d{1,2})?$/,
+  go_version: /^go\d{1,2}\.\d{1,2}(?:\.\d{1,3})?$/,
+};
+
+function allowed(value, options) {
+  return options.includes(value) ? value : 'unknown';
+}
+
+function asRecord(value) {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function asList(value, limit) {
+  return Array.isArray(value) ? value.slice(0, limit).filter(asRecord) : [];
+}
+
+function count(value) {
+  return Number.isSafeInteger(value) && value >= 0 ? Math.min(value, 1_000_000) : 0;
+}
+
+function version(value, field) {
+  return typeof value === 'string' && versionPatterns[field].exec(value)?.[0] === value ? value : 'unknown';
+}
+
+function histogram(value, keys) {
+  if (!asRecord(value)) return {};
+  return Object.fromEntries(keys.filter(key => Object.hasOwn(value, key)).map(key => [key, count(value[key])]));
+}
+
+// No source object is serialized directly. Unknown fields are ignored even if
+// the gateway supplies them, and dynamic values must belong to known categories.
+export function projectDiagnosticSummary(value) {
+  if (!asRecord(value) || value.schema_version !== '1.0' || value.kind !== 'impactguard-diagnostics' || value.sanitized !== true) return null;
+  const {environment, snapshot, inventory, discovery, history} = value;
+  if (![environment, snapshot, inventory, discovery, history].every(asRecord) || !Array.isArray(value.coverage)) return null;
+  if (!environmentModes.includes(environment.mode)) return null;
+  return {
+    schema_version: '1.0',
+    kind: 'impactguard-diagnostics',
+    sanitized: true,
+    environment: {
+      mode: environment.mode,
+      plugin_version: version(environment.plugin_version, 'plugin_version'),
+      unraid_version: version(environment.unraid_version, 'unraid_version'),
+      go_version: version(environment.go_version, 'go_version'),
+      os: allowed(environment.os, ['linux', 'windows', 'darwin', 'freebsd', 'other']),
+      architecture: allowed(environment.architecture, ['amd64', 'arm64', '386', 'arm', 'other']),
+    },
+    snapshot: {
+      state: allowed(snapshot.state, ['available', 'absent', 'rejected', 'invalid', 'unknown']),
+      freshness: allowed(snapshot.freshness, freshness),
+      age: allowed(snapshot.age, ages),
+      size: allowed(snapshot.size, ['empty', 'under_64kib', '64kib_to_1mib', '1mib_to_5mib', '5mib_and_over', 'unknown']),
+      warning_count: count(snapshot.warning_count),
+    },
+    coverage: asList(value.coverage, sources.length * coverageStates.length * ages.length * 2).map(row => ({
+      source: allowed(row.source, sources),
+      status: allowed(row.status, coverageStates),
+      stale: row.stale === true,
+      age: allowed(row.age, ages),
+      count: count(row.count),
+    })),
+    inventory: {
+      node_count: count(inventory.node_count),
+      edge_count: count(inventory.edge_count),
+      ...Object.fromEntries(Object.entries(inventoryFields).map(([field, keys]) => [field, histogram(inventory[field], keys)])),
+      quality: Object.fromEntries(qualityFields.map(field => [field, count(inventory.quality?.[field])])),
+    },
+    discovery: {
+      runtime_state: allowed(discovery.runtime_state, ['ready', 'absent', 'rejected', 'unknown']),
+      journal_state: allowed(discovery.journal_state, ['available', 'absent', 'rejected', 'invalid', 'unknown']),
+      attempts: asList(discovery.attempts, 24).map(attempt => ({
+        age: allowed(attempt.age, ages),
+        duration: allowed(attempt.duration, durations),
+        outcome: allowed(attempt.outcome, ['succeeded', 'partial', 'unavailable', 'failed', 'timed_out', 'in_progress', 'unknown']),
+        history_outcome: allowed(attempt.history_outcome, ['saved', 'failed', 'skipped', 'unknown']),
+        sources: asList(attempt.sources, 3).map(row => ({
+          source: allowed(row.source, ['docker', 'libvirt', 'unraid-storage']),
+          duration: allowed(row.duration, durations),
+          outcome: allowed(row.outcome, ['complete', 'partial', 'unavailable', 'failed', 'timed_out', 'unknown']),
+        })),
+      })),
+    },
+    history: {
+      state: allowed(history.state, ['available', 'absent', 'busy', 'rejected', 'unavailable', 'unknown']),
+      snapshots: count(history.snapshots),
+      unavailable: count(history.unavailable),
+    },
+  };
+}
+
+function durationBand(milliseconds) {
+  if (!Number.isFinite(milliseconds) || milliseconds < 0) return 'unknown';
+  return durations[[100, 1_000, 5_000, 15_000, 30_000, Infinity].findIndex(bound => milliseconds < bound)];
+}
+
+function scenarioSummary(report) {
+  if (!asRecord(report)) return null;
+  const findingsByRule = {};
+  const findingsBySeverity = {};
+  for (const row of asList(report.findings, 1_000)) {
+    const rule = safeFindingRule(row.rule_id);
+    const severity = allowed(row.severity, ['info', 'warning', 'blocker']);
+    findingsByRule[rule] = (findingsByRule[rule] ?? 0) + 1;
+    findingsBySeverity[severity] = (findingsBySeverity[severity] ?? 0) + 1;
+  }
+  return {
+    scenario: allowed(report.scenario, scenarios),
+    freshness: allowed(report.freshness, freshness),
+    risk: allowed(report.risk, ['low', 'moderate', 'high', 'critical', 'unknown']),
+    observed_count: count(report.observed_count),
+    inferred_count: count(report.inferred_count),
+    finding_count: Array.isArray(report.findings) ? count(report.findings.length) : 0,
+    findings_by_rule: findingsByRule,
+    findings_by_severity: findingsBySeverity,
+    details_limited: report.details_limited === true,
+  };
+}
+
+function browserFamily() {
+  const agent = navigator.userAgent;
+  if (/\b(?:Edg|EdgA|EdgiOS)\//.test(agent)) return 'edge';
+  if (/\b(?:Firefox|FxiOS)\//.test(agent)) return 'firefox';
+  if (/\b(?:Chrome|HeadlessChrome|Chromium|CriOS)\//.test(agent)) return 'chromium';
+  if (/\bVersion\/[^\s]+.*\bSafari\//.test(agent)) return 'safari';
+  return 'other';
+}
+
+function browserEnvironment(native) {
+  const matches = query => window.matchMedia(query).matches;
+  return {
+    mode: native ? 'unraid' : 'standalone',
+    browser_family: browserFamily(),
+    viewport: matches('(max-width: 480px)') ? 'compact' : matches('(max-width: 1100px)') ? 'medium' : 'wide',
+    theme: matches('(prefers-color-scheme: dark)') ? 'dark' : 'light',
+    pointer: matches('(pointer: coarse)') ? 'coarse' : matches('(pointer: fine)') ? 'fine' : 'none',
+    reduced_motion: matches('(prefers-reduced-motion: reduce)'),
+  };
+}
+
+const sourceLabels = new Map([
+  ['docker', 'Docker'], ['libvirt', 'VM definitions'], ['libvirt-dependencies', 'VM dependencies'],
+  ['unraid', 'Unraid'], ['unraid-storage', 'Pools and disks'], ['unraid-shares', 'Shares'],
+  ['storage-path-resolution', 'Storage paths'], ['other', 'Other sources'], ['unknown', 'Unknown source'],
+]);
+const modeLabels = new Map([['demo', 'Synthetic demo'], ['standalone', 'Standalone'], ['unraid', 'Unraid WebGUI']]);
+const operationLabels = new Map([
+  ['graph', 'Dependency snapshot'], ['status', 'Snapshot status'], ['impact', 'Impact analysis'],
+  ['refresh', 'Inventory refresh'], ['diagnostics', 'Server diagnostics'],
+]);
+const readable = value => String(value ?? 'unknown').replaceAll('_', ' ');
+
+function downloadBundle(root, content) {
+  const url = URL.createObjectURL(new Blob([content], {type: 'application/json'}));
+  const link = element('a');
+  link.href = url;
+  link.download = 'impactguard-diagnostics.json';
+  root.append(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+export function bindWorkspaceTabs(root, opened) {
+  const tabs = [...root.querySelectorAll('.workspace-tabs [role=tab]')];
+  const breadcrumb = root.querySelector('#workspace-view');
+  const activate = tab => {
+    const changed = tab.getAttribute('aria-selected') !== 'true';
+    for (const button of tabs) {
+      const active = button === tab;
+      button.setAttribute('aria-selected', String(active));
+      button.tabIndex = active ? 0 : -1;
+      root.querySelector('#' + button.getAttribute('aria-controls')).hidden = !active;
+    }
+    breadcrumb.textContent = tab.textContent;
+    if (changed && tab.id === 'diagnostics-tab') opened();
+  };
+  for (const [index, tab] of tabs.entries()) {
+    tab.disabled = false;
+    tab.addEventListener('click', () => activate(tab));
+    tab.addEventListener('keydown', event => {
+      const targets = {
+        ArrowRight: (index + 1) % tabs.length,
+        ArrowDown: (index + 1) % tabs.length,
+        ArrowLeft: (index + tabs.length - 1) % tabs.length,
+        ArrowUp: (index + tabs.length - 1) % tabs.length,
+        Home: 0,
+        End: tabs.length - 1,
+      };
+      if (!Object.hasOwn(targets, event.key)) return;
+      event.preventDefault();
+      const next = tabs[targets[event.key]];
+      activate(next);
+      next.focus();
+    });
+  }
+}
+
+export function createDiagnostics(root, loadSupport) {
+  const lookup = id => root.querySelector('#' + id);
+  const status = lookup('diagnostic-status');
+  const reload = lookup('diagnostic-reload');
+  const download = lookup('diagnostic-download');
+  const preview = lookup('diagnostic-preview');
+  const summary = lookup('diagnostic-summary');
+  const coverage = lookup('diagnostic-coverage');
+  const captures = lookup('diagnostic-captures');
+  const requestList = lookup('diagnostic-operations');
+  const recentOperations = [];
+  let server = null;
+  let activeScenario = null;
+  let loaded = false;
+  let loading = false;
+  let reloadRequested = false;
+
+  function serializedBundle() {
+    return JSON.stringify({
+      schema_version: '1.0',
+      kind: 'impactguard-support-bundle',
+      sanitized: true,
+      server_status: server ? 'available' : 'unavailable',
+      server,
+      browser: {
+        environment: browserEnvironment(Boolean(root.dataset.apiGateway)),
+        operations: recentOperations,
+        ...(activeScenario ? {scenario: activeScenario} : {}),
+      },
+    }, null, 2) + '\n';
+  }
+
+  function updatePreview() {
+    if (loaded && !lookup('diagnostics-panel').hidden) preview.textContent = serializedBundle();
+  }
+
+  function renderOperations() {
+    requestList.replaceChildren();
+    for (const event of recentOperations.slice(-5).reverse()) {
+      const details = [operationLabels.get(event.operation), readable(event.outcome), readable(event.duration)];
+      if (event.http_status) details.push(`HTTP ${event.http_status}`);
+      requestList.append(element('li', details.join(' · ')));
+    }
+    if (!requestList.children.length) requestList.append(element('li', 'No requests recorded yet.'));
+  }
+
+  function render() {
+    summary.replaceChildren();
+    coverage.replaceChildren();
+    captures.replaceChildren();
+    if (server) {
+      const {environment, snapshot, inventory, history, discovery} = server;
+      const facts = [
+        ['Environment', modeLabels.get(environment.mode) ?? 'Unknown'],
+        ['ImpactGuard version', environment.plugin_version],
+        ['Unraid version', environment.unraid_version],
+        ['Snapshot', `${readable(snapshot.state)} · ${readable(snapshot.freshness)}`],
+        ['Inventory', `${inventory.node_count} components · ${inventory.edge_count} dependencies`],
+        ['History', history.state === 'available' ? `${history.snapshots} snapshots` : readable(history.state)],
+        ['Refresh history', discovery.attempts.length ? `${discovery.attempts.length} recorded attempts` : readable(discovery.journal_state)],
+      ];
+      for (const [label, value] of facts) {
+        const fact = element('div');
+        fact.append(element('dt', label), element('dd', value));
+        summary.append(fact);
+      }
+      for (const row of server.coverage.slice(0, 16)) {
+        coverage.append(element('li', `${sourceLabels.get(row.source)} · ${row.status}${row.stale ? ' · retained stale data' : ''}`));
+      }
+      if (server.coverage.length > 16) coverage.append(element('li', 'Additional coverage is available in the support file.'));
+      for (const attempt of discovery.attempts.slice(0, 5)) {
+        captures.append(element('li', [attempt.outcome, attempt.age, attempt.duration].map(readable).join(' · ')));
+      }
+    }
+    if (!coverage.children.length) coverage.append(element('li', 'Collector coverage is unavailable.'));
+    if (!captures.children.length) captures.append(element('li', 'No refresh attempts are available.'));
+    renderOperations();
+    updatePreview();
+  }
+
+  function record(operation, outcome, milliseconds, httpStatus) {
+    if (!operations.includes(operation) || !operationOutcomes.includes(outcome)) return;
+    const event = {operation, outcome, duration: durationBand(milliseconds)};
+    if (Number.isSafeInteger(httpStatus) && httpStatus >= 100 && httpStatus <= 599) event.http_status = httpStatus;
+    if (recentOperations.length >= maxOperations) recentOperations.shift();
+    recentOperations.push(event);
+    if (!lookup('diagnostics-panel').hidden) renderOperations();
+    updatePreview();
+  }
+
+  async function load() {
+    if (loading) return;
+    loading = true;
+    reload.disabled = true;
+    download.disabled = true;
+    status.textContent = 'Loading diagnostics…';
+    const started = performance.now();
+    try {
+      server = projectDiagnosticSummary(await loadSupport(AbortSignal.timeout(10_000)));
+      if (!server) record('diagnostics', 'invalid_response', performance.now() - started);
+    } catch {
+      server = null;
+    } finally {
+      loading = false;
+      loaded = true;
+      reload.disabled = false;
+      download.disabled = false;
+      status.textContent = server
+        ? 'The support file is ready to preview or download.'
+        : 'Server diagnostics are unavailable. You can still download the browser diagnostics.';
+      render();
+      if (reloadRequested) {
+        reloadRequested = false;
+        void load();
+      }
+    }
+  }
+
+  reload.addEventListener('click', load);
+  download.addEventListener('click', () => {
+    const content = serializedBundle();
+    preview.textContent = content;
+    downloadBundle(root, content);
+  });
+  return {
+    open() {
+      if (!loaded) void load();
+      else render();
+    },
+    refreshIfOpen() {
+      if (lookup('diagnostics-panel').hidden) return;
+      if (loading) reloadRequested = true;
+      else void load();
+    },
+    record,
+    setScenario(report) {
+      activeScenario = scenarioSummary(report);
+      updatePreview();
+    },
+  };
+}

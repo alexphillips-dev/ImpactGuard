@@ -7,6 +7,7 @@ The standalone listener binds to loopback and serves read-only requests against 
 | `GET /api/v1/health` | `status`, `mode`, `read_only`, and `origin` |
 | `GET /api/v1/status` | Snapshot identity, capture time and age, freshness, origin, schema version, source coverage, node and edge counts, and warnings when present |
 | `GET /api/v1/graph` | The full [normalized graph](../../schemas/graph.schema.json) |
+| `GET /api/v1/diagnostics` | Allowlisted [diagnostic summary](../../schemas/diagnostics.schema.json) with aggregate inventory, capture health, and recent operational outcomes |
 | `GET /api/v1/components?kind=container&offset=0&limit=50` | `snapshot_id`, `items`, `offset`, `limit`, and matching `total` |
 | `GET /api/v1/impact?node=pool%3Acache_apps&scenario=failure` | Snapshot metadata, scenario mechanics, paths and evidence, typed preflight findings, coverage, and a manual recovery checklist |
 
@@ -17,6 +18,8 @@ Status and impact include the UTC `collected_at` and nonnegative `age_seconds`. 
 Components are ordered by ID and filtered by exact, case-sensitive `kind` when supplied. Omit `kind` or pass an empty value to list all kinds. `offset` defaults to 0 and accepts integers through 2,147,483,647. `limit` defaults to 50 and accepts 1 through 200. An unknown kind or an offset past the last result returns an empty `items` array. The reported `total` is the count after filtering, before paging.
 
 Impact requires an existing `node` ID. An omitted or empty `scenario` uses `failure`. A successful response includes `impacts: []` when the graph has zero matching dependencies and retains its coverage and warnings. This can occur when dependency coverage is incomplete.
+
+Diagnostics takes no query parameters and returns a safe summary when the snapshot is unavailable or rejected. The native read is `GET /plugins/impactguard/api.php?route=diagnostics` and requires the standard WebGUI session. The diagnostic response excludes the stable snapshot identity. The downloadable [support bundle](../testing/DIAGNOSTICS.md) includes separate browser observations composed locally.
 
 ## Error responses
 

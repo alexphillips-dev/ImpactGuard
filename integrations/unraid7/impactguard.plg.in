@@ -183,7 +183,7 @@ if [[ $clean_runtime == true ]]; then
         done
         rmdir -- "$history" 2>/dev/null || true
     fi
-    for file in "$runtime"/{snapshot.json,last-attempt,docker.json,libvirt.json,storage.json,capture.lock} "$runtime"/.capture-*; do
+    for file in "$runtime"/{snapshot.json,last-attempt,docker.json,libvirt.json,storage.json,capture.lock,capture-diagnostics.json} "$runtime"/.capture-*; do
         if [[ -f $file && ! -L $file ]]; then rm -f -- "$file"; fi
     done
     rmdir -- "$runtime" 2>/dev/null || true

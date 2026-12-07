@@ -13,17 +13,22 @@
     <aside class="sidebar" aria-label="About ImpactGuard">
       <div class="brand"><span class="mark" aria-hidden="true">◆</span><strong>ImpactGuard</strong></div>
       <div class="workspace"><span class="status-dot" aria-hidden="true"></span><strong id="workspace-name">Read-only workspace</strong></div>
-      <nav aria-label="ImpactGuard"><span class="nav-active" aria-current="page">Impact Explorer</span></nav>
+      <nav aria-label="ImpactGuard">
+        <div class="workspace-tabs" role="tablist" aria-label="Workspace views">
+          <button id="explorer-tab" type="button" role="tab" aria-selected="true" aria-controls="explorer-panel">Impact Explorer</button>
+          <button id="diagnostics-tab" type="button" role="tab" aria-selected="false" aria-controls="diagnostics-panel" tabindex="-1" disabled>Diagnostics</button>
+        </div>
+      </nav>
     </aside>
     <main class="main">
       <header class="topbar">
-        <span class="breadcrumbs">Impact Explorer</span>
+        <span id="workspace-view" class="breadcrumbs">Impact Explorer</span>
         <div class="header-right">
           <span id="mode" class="mode">Loading snapshot</span>
           <button id="refresh" type="button" class="secondary" hidden>Refresh</button>
         </div>
       </header>
-      <div class="content">
+      <div id="explorer-panel" class="content" role="tabpanel" aria-labelledby="explorer-tab" tabindex="0">
         <div class="title-row">
           <h1>Explore change impact</h1>
           <p class="intro">See which components could be affected by maintenance and inspect their dependency evidence.</p>
@@ -105,6 +110,44 @@
           <div id="results-content"></div>
         </section>
         <footer>ImpactGuard · Read-only development preview</footer>
+      </div>
+      <div id="diagnostics-panel" class="content" role="tabpanel" aria-labelledby="diagnostics-tab" tabindex="0" hidden>
+        <div class="title-row">
+          <h1>Diagnostics</h1>
+          <p class="intro">Check collection, snapshot, and browser health. Review the sanitized support file before sharing it.</p>
+        </div>
+        <section class="panel diagnostic-card" aria-labelledby="diagnostic-summary-heading">
+          <div class="panel-header">
+            <h2 id="diagnostic-summary-heading">System summary</h2>
+            <button id="diagnostic-reload" type="button" class="secondary">Reload diagnostics</button>
+          </div>
+          <p id="diagnostic-status" class="state-notice" role="status">Open Diagnostics to load the summary.</p>
+          <dl id="diagnostic-summary" class="diagnostic-facts"></dl>
+          <h3>Collector coverage</h3>
+          <ul id="diagnostic-coverage" class="diagnostic-list"></ul>
+        </section>
+        <section class="panel diagnostic-card" aria-labelledby="diagnostic-activity-heading">
+          <h2 id="diagnostic-activity-heading">Recent activity</h2>
+          <div class="diagnostic-activity">
+            <div>
+              <h3>Inventory refreshes</h3>
+              <ul id="diagnostic-captures" class="diagnostic-list"></ul>
+            </div>
+            <div>
+              <h3>Browser requests</h3>
+              <ul id="diagnostic-operations" class="diagnostic-list"></ul>
+            </div>
+          </div>
+        </section>
+        <section class="panel diagnostic-card" aria-labelledby="diagnostic-support-heading">
+          <h2 id="diagnostic-support-heading">Support file</h2>
+          <p>This JSON file includes diagnostic counts, status codes, and timing ranges. Downloading it keeps it on this device.</p>
+          <button id="diagnostic-download" type="button" class="secondary" disabled>Download sanitized JSON</button>
+          <details class="diagnostic-preview">
+            <summary>Preview support file</summary>
+            <pre id="diagnostic-preview" tabindex="0"></pre>
+          </details>
+        </section>
       </div>
     </main>
   </div>

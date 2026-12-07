@@ -19,6 +19,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/alexphillips-dev/ImpactGuard/internal/analysis"
+	"github.com/alexphillips-dev/ImpactGuard/internal/diagnostics"
 	"github.com/alexphillips-dev/ImpactGuard/internal/history"
 	"github.com/alexphillips-dev/ImpactGuard/internal/model"
 	"github.com/alexphillips-dev/ImpactGuard/internal/recovery"
@@ -27,7 +28,10 @@ import (
 //go:embed static/*
 var assets embed.FS
 
-type Server struct{ Graph model.Graph }
+type Server struct {
+	Graph             model.Graph
+	NativeDiagnostics *diagnostics.Native
+}
 
 const (
 	snapshotHeader = "X-ImpactGuard-Snapshot-ID"
@@ -235,6 +239,15 @@ func (s Server) Handler() http.Handler {
 		"/api/v1/status":     {serve: snap.status},
 		"/api/v1/components": {params: map[string]int{"kind": 64, "offset": 10, "limit": 3}, serve: snap.components},
 		"/api/v1/impact":     {params: map[string]int{"node": 256, "scenario": 64}, serve: snap.impact},
+		"/api/v1/diagnostics": {serve: func(w http.ResponseWriter, _ url.Values, _ string) {
+			var g model.Graph
+			size := -1
+			if snap != nil {
+				g = snap.graph
+				size = len(snap.encoded) - 1
+			}
+			writeJSON(w, http.StatusOK, diagnostics.Build(g, s.NativeDiagnostics, size, time.Now()))
+		}},
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
@@ -265,11 +278,11 @@ func (s Server) Handler() http.Handler {
 			writeAPIError(w, http.StatusBadRequest, id, "invalid_query", "Check the request parameters and their lengths.")
 			return
 		}
-		if snap == nil {
+		if snap == nil && r.URL.Path != "/api/v1/diagnostics" {
 			writeAPIError(w, http.StatusServiceUnavailable, id, "snapshot_unavailable", "No valid snapshot is available.")
 			return
 		}
-		if r.URL.Path != "/api/v1/health" {
+		if r.URL.Path != "/api/v1/health" && r.URL.Path != "/api/v1/diagnostics" {
 			w.Header().Set(snapshotHeader, snap.id)
 		}
 		route.serve(w, query, id)

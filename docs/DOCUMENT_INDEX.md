@@ -17,6 +17,7 @@ Documentation for using, developing, and validating ImpactGuard.
 | `security/THREAT_MODEL.md` | Root/socket risks, auth, privacy and release blockers | Security/tech lead |
 | `security/PRIVACY_CHECKLIST.md` | Data collection/export review | Security |
 | `testing/TEST_PLAN.md` | Fixture matrix, E2E acceptance, performance | QA |
+| `testing/DIAGNOSTICS.md` | Support bundle workflow and privacy boundary | Operators and support |
 | `integrations/UNRAID_COMPATIBILITY.md` | Verified public sources, version-specific unknowns | Unraid integration |
 | `integrations/UNRAID_DEV_PACKAGE.md` | Build workflow, installation and validation | Unraid integration |
 | `examples/SCENARIOS.md` | Worked examples and commands | Everyone |

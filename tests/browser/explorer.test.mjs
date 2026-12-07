@@ -104,6 +104,30 @@ const edge = {from: second.id, to: first.id, relation: 'mounts', confidence: 'ob
   evidence: [{source: 'test collector', detail: '<svg>literal evidence</svg>', observed_at: capture}]};
 const coverage = [{source: 'Docker', status: 'partial', detail: 'One source is incomplete.'}];
 const initialGraph = {schema_version: '1.0', origin: 'fixture', collected_at: capture, nodes: [first, second], edges: [edge], coverage};
+const diagnosticsSecret = 'PRIVATE_DIAGNOSTIC_SENTINEL';
+const diagnosticSummary = {
+  schema_version: '1.0', kind: 'impactguard-diagnostics', sanitized: true, unexpected: diagnosticsSecret,
+  environment: {mode: 'unraid', plugin_version: '2026.12.07.01', unraid_version: '7.4.1', go_version: 'go1.26.8',
+    os: 'linux', architecture: 'amd64', hostname: diagnosticsSecret},
+  snapshot: {state: 'available', freshness: 'stale', age: '1h_to_1d', size: 'under_64kib', warning_count: 2,
+    snapshot_id: 'c'.repeat(64), collected_at: capture},
+  coverage: [
+    {source: 'docker', status: 'partial', stale: true, age: '1h_to_1d', count: 1, detail: diagnosticsSecret},
+    {source: diagnosticsSecret, status: diagnosticsSecret, age: capture, count: 1},
+  ],
+  inventory: {
+    node_count: 2, edge_count: 1, resource_kinds: {container: 1, pool: 1, [diagnosticsSecret]: 2},
+    relations: {mounts: 1}, confidence: {observed: 1}, evidence_sources: {storage_virtual_share: 1},
+    evidence_age: {unknown: 1}, quality: {duplicate_name_groups: 1, [diagnosticsSecret]: 1},
+    docker_state: {running: 1}, filesystems: {zfs: 1}, mount_type: {bind: 1}, storage_resolution: {verified: 1},
+    network_attachments: {none: 1}, vm_state: {},
+  },
+  discovery: {runtime_state: 'ready', journal_state: 'available', attempts: [
+    {age: '1h_to_1d', duration: '100ms_to_1s', outcome: 'partial', history_outcome: 'saved', error: diagnosticsSecret,
+      sources: [{source: 'docker', duration: 'under_100ms', outcome: 'partial', stderr: diagnosticsSecret}]},
+  ]},
+  history: {state: 'available', snapshots: 3, unavailable: 0, path: '/private/snapshots'},
+};
 
 function json(response, data, status = 200, headers = {}) {
   response.writeHead(status, {'Content-Type': 'application/json', ...headers});
@@ -120,12 +144,18 @@ test('impact explorer works with Chromium and the native gateway contract', {tim
   let refreshCount = 0;
   let snapshotID = 'a'.repeat(64);
   let useChangedImpactID = false;
+  let diagnosticMode = 'available';
+  let diagnosticReads = 0;
+  let failGraph = false;
   const server = createServer(async (request, response) => {
     const url = new URL(request.url, 'http://localhost');
     const route = url.searchParams.get('route');
     try {
       if (url.pathname === '/gateway') {
-        if (route === 'graph') return json(response, initialGraph, 200, {'X-ImpactGuard-Snapshot-ID': snapshotID});
+        if (route === 'graph') {
+          if (failGraph) return json(response, {error: diagnosticsSecret}, 503);
+          return json(response, initialGraph, 200, {'X-ImpactGuard-Snapshot-ID': snapshotID});
+        }
         if (route === 'status') {
           return json(response, {snapshot_id: snapshotID, freshness: refreshCount ? 'fresh' : 'stale', collected_at: capture, coverage});
         }
@@ -161,12 +191,22 @@ test('impact explorer works with Chromium and the native gateway contract', {tim
           snapshotID = 'b'.repeat(64);
           return json(response, {status: 'ok', warning: 'History could not be saved.'});
         }
+        if (route === 'diagnostics') {
+          if (request.method !== 'GET' || [...url.searchParams.keys()].join() !== 'route') return json(response, {error: 'Unexpected diagnostics request'}, 400);
+          diagnosticReads += 1;
+          if (diagnosticMode === 'failure') return json(response, {error: diagnosticsSecret}, 503);
+          if (diagnosticMode === 'invalid') return json(response, {...diagnosticSummary, sanitized: false});
+          return json(response, diagnosticSummary);
+        }
       }
       if (url.pathname === '/api/v1/graph') {
         return json(response, {...initialGraph, nodes: [], edges: []}, 200, {'X-ImpactGuard-Snapshot-ID': 'empty'});
       }
       if (url.pathname === '/api/v1/status') return json(response, {snapshot_id: 'empty', freshness: 'unknown', coverage: []});
-      if (['/app.js', '/explorer.js', '/presentation.js', '/styles.css'].includes(url.pathname)) {
+      if (url.pathname === '/api/v1/diagnostics') {
+        return json(response, {...diagnosticSummary, environment: {...diagnosticSummary.environment, mode: 'standalone'}});
+      }
+      if (['/app.js', '/explorer.js', '/presentation.js', '/diagnostics.js', '/styles.css'].includes(url.pathname)) {
         const contentType = url.pathname.endsWith('.css') ? 'text/css' : 'text/javascript';
         response.writeHead(200, {'Content-Type': contentType});
         return response.end(await readFile(new URL(url.pathname.slice(1), assets)));
@@ -208,7 +248,11 @@ test('impact explorer works with Chromium and the native gateway contract', {tim
     URL.createObjectURL = blob => { window.downloadedReport = blob; return create(blob); };
     const click = HTMLAnchorElement.prototype.click;
     HTMLAnchorElement.prototype.click = function () {
-      if (!this.download.startsWith('impactguard-report.')) click.call(this);
+      if (this.download.startsWith('impactguard-report.') || this.download === 'impactguard-diagnostics.json') {
+        window.downloadedName = this.download;
+        return;
+      }
+      click.call(this);
     };
     const download = Array.from(document.querySelectorAll('#results-content details')).find(detail => detail.firstChild.textContent === 'Download impact report');
     download.open = true;
@@ -217,8 +261,10 @@ test('impact explorer works with Chromium and the native gateway contract', {tim
   const exportedJSON = await evaluate('window.downloadedReport.text()');
   const exported = JSON.parse(exportedJSON);
   assert.equal(exported.redacted, true);
-  assert.equal(exported.snapshot_id, 'a'.repeat(64));
-  assert.equal(exported.impacts[0].evidence[0].observed_at, capture);
+  assert.equal(Object.hasOwn(exported, 'snapshot_id'), false);
+  assert.equal(Object.hasOwn(exported, 'collected_at'), false);
+  assert.match(exported.impacts[0].evidence[0].age, /^(under_1m|1m_to_15m|15m_to_1h|1h_to_1d|1d_to_7d|over_7d|future)$/);
+  assert.ok(!exportedJSON.includes(capture));
   assert.equal(exported.coverage[0].source, 'Source 1');
   assert.equal(exported.recovery.readiness, 'unknown');
   assert.doesNotMatch(exportedJSON, /host\.internal|\/mnt\/user|Private source|private-scope|container:db|pool:cache_apps|<img|<svg/);
@@ -234,6 +280,83 @@ test('impact explorer works with Chromium and the native gateway contract', {tim
     document.querySelector('#results-content .secondary').click();
   `);
   assert.match(await evaluate('window.downloadedReport.text()'), /host\.internal\.example/);
+
+  assert.equal(diagnosticReads, 0);
+  await evaluate(`
+    const explorer = document.querySelector('#explorer-tab');
+    explorer.focus();
+    explorer.dispatchEvent(new KeyboardEvent('keydown', {key: 'ArrowRight', bubbles: true, cancelable: true}));
+  `);
+  await waitFor("document.querySelector('#diagnostic-status').textContent.includes('ready')", 'Diagnostics did not load');
+  assert.equal(await state("document.activeElement.id"), 'diagnostics-tab');
+  assert.equal(await state("document.querySelector('#explorer-panel').hidden"), true);
+  assert.equal(await state("document.querySelector('#explorer-tab').tabIndex"), -1);
+  assert.match(await state("document.querySelector('#diagnostic-summary').textContent"), /7\.4\.1/);
+  assert.match(await state("document.querySelector('#diagnostic-coverage').textContent"), /Docker.*partial.*stale/);
+  assert.match(await state("document.querySelector('#diagnostic-captures').textContent"), /partial.*100ms to 1s/);
+  await cdp('Emulation.setDeviceMetricsOverride', {width: 320, height: 900, deviceScaleFactor: 1, mobile: false});
+  assert.equal(await state("document.querySelector('#diagnostics-tab').getBoundingClientRect().width > 0"), true);
+  assert.equal(await state("document.documentElement.scrollWidth"), await state("document.documentElement.clientWidth"));
+  await evaluate("document.querySelector('.diagnostic-preview').open = true");
+  const readsBeforeDownload = diagnosticReads;
+  const fetchCountBeforeDownload = await state("performance.getEntriesByType('resource').filter(entry => entry.initiatorType === 'fetch').length");
+  await evaluate("document.querySelector('#diagnostic-download').click()");
+  const supportText = await evaluate('window.downloadedReport.text()');
+  assert.equal(supportText, await state("document.querySelector('#diagnostic-preview').textContent"));
+  assert.equal(await state('window.downloadedName'), 'impactguard-diagnostics.json');
+  assert.equal(diagnosticReads, readsBeforeDownload);
+  assert.equal(await state("performance.getEntriesByType('resource').filter(entry => entry.initiatorType === 'fetch').length"), fetchCountBeforeDownload);
+  const support = JSON.parse(supportText);
+  assert.equal(support.kind, 'impactguard-support-bundle');
+  assert.equal(support.sanitized, true);
+  assert.equal(support.server_status, 'available');
+  assert.equal(support.server.inventory.evidence_sources.storage_virtual_share, 1);
+  assert.equal(support.server.inventory.quality.duplicate_name_groups, 1);
+  assert.equal(support.server.coverage[1].source, 'unknown');
+  assert.equal(support.browser.environment.viewport, 'compact');
+  assert.match(support.browser.environment.browser_family, /^(chromium|edge)$/);
+  assert.deepEqual(support.browser.scenario.findings_by_rule, {'IG-STORAGE-002': 1});
+  assert.deepEqual(support.browser.scenario.findings_by_severity, {warning: 1});
+  assert.ok(support.browser.operations.some(event => event.operation === 'graph' && event.outcome === 'ok'));
+  assert.doesNotMatch(supportText, new RegExp(diagnosticsSecret));
+  assert.doesNotMatch(supportText, /host\.internal|\/mnt\/user|\/private\/snapshots|fixture-csrf-token|container:db|pool:cache_apps|<img|<svg|[a-c]{64}|[0-9]{4}-[0-9]{2}-[0-9]{2}T/);
+
+  diagnosticMode = 'failure';
+  await evaluate("document.querySelector('#diagnostic-reload').click()");
+  await waitFor("document.querySelector('#diagnostic-status').textContent.includes('Server diagnostics are unavailable')", 'Diagnostics failure fallback did not render');
+  await evaluate("document.querySelector('#diagnostic-download').click()");
+  const fallback = JSON.parse(await evaluate('window.downloadedReport.text()'));
+  assert.equal(fallback.server_status, 'unavailable');
+  assert.equal(fallback.server, null);
+  assert.ok(fallback.browser.operations.some(event => event.operation === 'diagnostics' && event.outcome === 'http_error' && event.http_status === 503));
+  assert.doesNotMatch(JSON.stringify(fallback), new RegExp(diagnosticsSecret));
+  assert.match(await state("document.querySelector('#diagnostic-operations').textContent"), /Server diagnostics.*HTTP 503/);
+
+  diagnosticMode = 'invalid';
+  await evaluate("document.querySelector('#diagnostic-reload').click()");
+  await waitFor("document.querySelector('#diagnostic-preview').textContent.includes('invalid_response')", 'Unsafe response was not rejected');
+  diagnosticMode = 'available';
+  await evaluate("document.querySelector('#diagnostic-reload').click()");
+  await waitFor("document.querySelector('#diagnostic-status').textContent.includes('ready')", 'Diagnostics could not recover after reload');
+  await evaluate(`
+    (async () => {
+      const reload = document.querySelector('#diagnostic-reload');
+      for (let i = 0; i < 34; i += 1) {
+        reload.click();
+        while (reload.disabled) await new Promise(resolve => setTimeout(resolve, 5));
+      }
+    })()
+  `);
+  const boundedSupport = JSON.parse(await state("document.querySelector('#diagnostic-preview').textContent"));
+  assert.equal(boundedSupport.browser.operations.length, 32);
+  assert.ok(boundedSupport.browser.operations.every(event => event.operation === 'diagnostics'));
+  await evaluate(`
+    const diagnostics = document.querySelector('#diagnostics-tab');
+    diagnostics.dispatchEvent(new KeyboardEvent('keydown', {key: 'Home', bubbles: true, cancelable: true}));
+  `);
+  assert.equal(await state("document.activeElement.id"), 'explorer-tab');
+  assert.equal(await state("document.querySelector('#diagnostics-panel').hidden"), true);
+  assert.equal(await state("document.querySelector('#component').value"), first.id);
 
   for (const width of [320, 768, 1440]) {
     await cdp('Emulation.setDeviceMetricsOverride', {width, height: 900, deviceScaleFactor: 1, mobile: false});
@@ -291,10 +414,24 @@ test('impact explorer works with Chromium and the native gateway contract', {tim
   assert.equal(await state("document.querySelector('#network-svg').hasAttribute('hidden')"), true);
   assert.equal(await state("document.querySelector('#graph-empty').hidden"), false);
 
+  failGraph = true;
+  await cdp('Page.navigate', {url: `${address}/native`});
+  await waitFor("document.querySelector('#mode')?.textContent === 'Snapshot unavailable'", 'Failed explorer capture did not render');
+  await evaluate("document.querySelector('#diagnostics-tab').click()");
+  await waitFor("document.querySelector('#diagnostic-status').textContent.includes('ready')", 'Diagnostics depended on a successful Explorer capture');
+  const independent = JSON.parse(await state("document.querySelector('#diagnostic-preview').textContent"));
+  assert.equal(Object.hasOwn(independent.browser, 'scenario'), false);
+  assert.ok(independent.browser.operations.some(event => event.operation === 'graph' && event.http_status === 503));
+
   await cdp('Page.navigate', {url: `${address}/`});
   await waitFor("document.querySelector('#node-count')?.textContent === '0'", 'Empty graph did not load');
   assert.equal(await state("document.querySelector('#run').disabled"), true);
   assert.equal(await state("document.querySelector('#refresh').hidden"), true);
+  await evaluate("document.querySelector('#diagnostics-tab').click()");
+  await waitFor("document.querySelector('#diagnostic-status').textContent.includes('ready')", 'Standalone diagnostics did not load');
+  const standalone = JSON.parse(await state("document.querySelector('#diagnostic-preview').textContent"));
+  assert.equal(standalone.server.environment.mode, 'standalone');
+  assert.equal(standalone.browser.environment.mode, 'standalone');
   await cdp('Emulation.setScriptExecutionDisabled', {value: true});
   await cdp('Page.navigate', {url: `${address}/no-script`});
   await until(async () => {

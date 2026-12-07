@@ -107,9 +107,21 @@ function safeValue(set, candidate) {
   return set.has(candidate) ? candidate : 'unknown';
 }
 
-function exportTimestamp(value) {
-  if (typeof value !== 'string' || !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,9})?(?:Z|[+-]\d\d:\d\d)$/.test(value)) return undefined;
-  return Number.isFinite(Date.parse(value)) ? value : undefined;
+export function safeFindingRule(value) {
+  return safeValue(ruleIDs, value);
+}
+
+function exportAge(value, now) {
+  if (typeof value !== 'string') return 'unknown';
+  const elapsed = now - Date.parse(value);
+  if (!Number.isFinite(elapsed)) return 'unknown';
+  if (elapsed < 0) return 'future';
+  if (elapsed < 60_000) return 'under_1m';
+  if (elapsed < 900_000) return '1m_to_15m';
+  if (elapsed < 3_600_000) return '15m_to_1h';
+  if (elapsed < 86_400_000) return '1h_to_1d';
+  if (elapsed < 604_800_000) return '1d_to_7d';
+  return 'over_7d';
 }
 
 function normalizedCount(value) {
@@ -121,16 +133,16 @@ function normalizedCount(value) {
 export function buildReportExport(report, includeDetails = false) {
   if (includeDetails) return {...report, redacted: false};
 
+  const now = Date.now();
   const identities = new Map();
   const anonymousComponent = id => {
     if (!identities.has(id)) identities.set(id, `Resource ${identities.size + 1}`);
     return identities.get(id);
   };
-  const evidenceTimes = evidence => (evidence ?? []).map(item => ({observed_at: exportTimestamp(item.observed_at)}));
+  const evidenceAges = evidence => (evidence ?? []).map(item => ({age: exportAge(item.observed_at, now)}));
   const exportReport = {
     redacted: true,
-    snapshot_id: typeof report.snapshot_id === 'string' && /^[a-f0-9]{64}$/.test(report.snapshot_id) ? report.snapshot_id : undefined,
-    collected_at: exportTimestamp(report.collected_at),
+    capture_age: exportAge(report.collected_at, now),
     freshness: safeValue(freshnessLevels, report.freshness),
     selected: {name: anonymousComponent(report.selected.id), kind: safeValue(resourceKinds, report.selected.kind)},
     scenario: safeValue(exportScenarios, report.scenario),
@@ -142,7 +154,7 @@ export function buildReportExport(report, includeDetails = false) {
     details_limited: Boolean(report.details_limited),
     coverage: (report.coverage ?? []).map((source, index) => ({
       source: `Source ${index + 1}`, status: safeValue(sourceStates, source.status),
-      stale: Boolean(source.stale), observed_at: exportTimestamp(source.observed_at),
+      stale: Boolean(source.stale), age: exportAge(source.observed_at, now),
     })),
     impacts: (report.impacts ?? []).map(item => ({
       name: anonymousComponent(item.id), kind: safeValue(resourceKinds, item.kind),
@@ -150,12 +162,12 @@ export function buildReportExport(report, includeDetails = false) {
       mechanism: safeValue(reportMechanisms, item.mechanism),
       path: (item.path ?? []).map(anonymousComponent), depth: normalizedCount(item.depth),
       path_truncated: Boolean(item.path_truncated), evidence_truncated: Boolean(item.evidence_truncated),
-      evidence: evidenceTimes(item.evidence),
+      evidence: evidenceAges(item.evidence),
     })),
     findings: (report.findings ?? []).map(finding => ({
-      rule_id: safeValue(ruleIDs, finding.rule_id), severity: safeValue(findingSeverities, finding.severity),
+      rule_id: safeFindingRule(finding.rule_id), severity: safeValue(findingSeverities, finding.severity),
       check_status: safeValue(classifications, finding.check_status),
-      component_ids: (finding.component_ids ?? []).map(anonymousComponent), evidence: evidenceTimes(finding.evidence),
+      component_ids: (finding.component_ids ?? []).map(anonymousComponent), evidence: evidenceAges(finding.evidence),
       auto_fix_available: false,
     })),
   };
@@ -184,8 +196,7 @@ export function reportMarkdown(report) {
     '',
     report.redacted ? 'Anonymized export' : 'Detailed export containing local topology',
     '',
-    row('Snapshot ID', report.snapshot_id),
-    row('Collected', report.collected_at),
+    ...(report.redacted ? [row('Capture age', report.capture_age)] : [row('Snapshot ID', report.snapshot_id), row('Collected', report.collected_at)]),
     row('Freshness', report.freshness),
     row('Component', report.selected?.name),
     row('Scenario', report.scenario),
@@ -195,7 +206,7 @@ export function reportMarkdown(report) {
     '',
     '## Source coverage',
     ...(report.coverage ?? []).map(source => row(source.stale ? 'Stale source' : 'Source',
-      [source.source, source.status, source.observed_at].filter(Boolean).join(' · '))),
+      [source.source, source.status, source.age ?? source.observed_at].filter(Boolean).join(' · '))),
     '',
     '## Potential impact',
   ];
@@ -205,7 +216,7 @@ export function reportMarkdown(report) {
     if (item.path_truncated) path.splice(-1, 0, '…');
     if (path.length) sections.push(`  ${row('Path', path.join(' → '))}`);
     for (const evidence of item.evidence ?? []) {
-      const detail = [evidence.source, evidence.detail, evidence.observed_at].filter(Boolean).join(' · ');
+      const detail = [evidence.source, evidence.detail, evidence.age ?? evidence.observed_at].filter(Boolean).join(' · ');
       if (detail) sections.push(`  ${row('Evidence', detail)}`);
     }
   }
@@ -215,7 +226,7 @@ export function reportMarkdown(report) {
   for (const finding of report.findings ?? []) {
     sections.push(row('Finding', [finding.rule_id, finding.severity, finding.check_status, finding.manual_action].filter(Boolean).join(' · ')));
     for (const item of finding.evidence ?? []) {
-      const detail = [item.source, item.detail, item.observed_at].filter(Boolean).join(' · ');
+      const detail = [item.source, item.detail, item.age ?? item.observed_at].filter(Boolean).join(' · ');
       if (detail) sections.push(`  ${row('Evidence', detail)}`);
     }
   }

@@ -47,7 +47,7 @@ body.ig-standalone { margin: 0; background: #0b101b; }
   color: #f5ffff;
   font-size: 19px;
 }
-#impactguard-app .workspace, #impactguard-app .nav-active {
+#impactguard-app .workspace, #impactguard-app .workspace-tabs button {
   display: flex;
   align-items: center;
   gap: 10px;
@@ -59,7 +59,9 @@ body.ig-standalone { margin: 0; background: #0b101b; }
   font-size: 12px;
 }
 #impactguard-app .status-dot { width: 8px; height: 8px; flex: 0 0 8px; border-radius: 50%; background: #48d0aa; }
-#impactguard-app .nav-active { background: #17363f; border-color: #255760; color: #7ce2d6; font-weight: 700; }
+#impactguard-app .workspace-tabs button { width: 100%; color: var(--ig-text); cursor: pointer; text-align: start; }
+#impactguard-app .workspace-tabs button[aria-selected="true"] { background: #17363f; border-color: #255760; color: #7ce2d6; font-weight: 700; }
+#impactguard-app .workspace-tabs button:disabled { opacity: 0.6; cursor: default; }
 #impactguard-app .main {
   min-width: 0;
   background: radial-gradient(ellipse 700px 390px at 72% -12%, #152b3b 0, transparent 70%), #0e1521;
@@ -232,6 +234,32 @@ body.ig-standalone { margin: 0; background: #0b101b; }
 #impactguard-app .disclaimer { border-top: 1px solid var(--ig-border); padding-top: 8px; margin: 0 0 8px; }
 #impactguard-app .evidence { margin: 4px 0; }
 #impactguard-app footer { margin: 15px 0 0; color: var(--ig-muted); font-size: 12px; }
+#impactguard-app .diagnostic-card { padding: 16px 18px; margin: 0 0 14px; }
+#impactguard-app .diagnostic-card h3 { margin: 14px 0 5px; font-size: 14px; }
+#impactguard-app .diagnostic-card p { color: var(--ig-muted); }
+#impactguard-app .diagnostic-activity { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr)); gap: 8px 16px; }
+#impactguard-app .diagnostic-facts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 170px), 1fr));
+  gap: 8px 16px;
+  margin: 12px 0;
+}
+#impactguard-app .diagnostic-facts dt { color: var(--ig-muted); font-size: 12px; }
+#impactguard-app .diagnostic-facts dd { margin: 0; font-weight: 650; overflow-wrap: anywhere; }
+#impactguard-app .diagnostic-list { display: grid; gap: 4px; margin: 0; padding-inline-start: 20px; }
+#impactguard-app .diagnostic-preview { margin: 12px 0 0; }
+#impactguard-app .diagnostic-preview summary { color: #b7d2e2; cursor: pointer; }
+#impactguard-app .diagnostic-preview pre {
+  border: 1px solid var(--ig-border);
+  border-radius: 7px;
+  background: #101724;
+  font-size: 12px;
+  max-block-size: 26rem;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  padding: 8px 10px;
+  white-space: pre-wrap;
+}
 
 @media (max-width: 1100px) {
   #impactguard-app { grid-template-columns: 162px minmax(0, 1fr); }
@@ -241,7 +269,9 @@ body.ig-standalone { margin: 0; background: #0b101b; }
   #impactguard-app { display: block; }
   #impactguard-app .sidebar { padding: 10px 12px; border-right: 0; }
   #impactguard-app .brand { padding: 0; border-bottom: 0; }
-  #impactguard-app .sidebar :is(.workspace, nav) { display: none; }
+  #impactguard-app .sidebar .workspace { display: none; }
+  #impactguard-app .workspace-tabs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  #impactguard-app .workspace-tabs button { justify-content: center; margin-top: 8px; white-space: normal; }
   #impactguard-app :is(.topbar, .content) { padding-left: 12px; padding-right: 12px; }
   #impactguard-app .title-row h1 { font-size: 25px; }
   #impactguard-app .overview { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px; }

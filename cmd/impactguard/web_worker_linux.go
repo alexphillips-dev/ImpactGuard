@@ -1,8 +1,12 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"encoding/binary"
+	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"os/exec"
 	"syscall"
@@ -16,22 +20,40 @@ func webWorker(args []string) error {
 	if os.Geteuid() != 0 {
 		return errors.New("WebGUI bridge requires the Unraid WebGUI worker")
 	}
-	binary, err := os.Executable()
+	executable, err := os.Executable()
 	if err != nil {
 		return errors.New("unable to locate analysis worker")
 	}
-	snapshot, err := openSnapshot()
-	if err != nil {
-		return errors.New("unable to open inventory snapshot")
-	}
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, binary, append([]string{"web-query"}, args...)...)
+	cmd := exec.CommandContext(ctx, executable, append([]string{"web-query"}, args...)...)
 	cmd.Dir = "/"
 	cmd.Env = []string{"LANG=C", "TZ=UTC", "GOMEMLIMIT=192MiB"}
-	if snapshot != nil {
-		defer snapshot.Close()
-		cmd.Stdin = snapshot
+	if args[0] == "diagnostics" {
+		native, snapshot := diagnosticsInput(hostStateDir)
+		if snapshot != nil {
+			defer snapshot.Close()
+		}
+		data, err := json.Marshal(native)
+		if err != nil || len(data) > nativeDiagnosticsMax {
+			return errors.New("unable to prepare native diagnostics")
+		}
+		prefix := binary.BigEndian.AppendUint32(nil, uint32(len(data)))
+		readers := []io.Reader{bytes.NewReader(prefix), bytes.NewReader(data)}
+		if snapshot != nil {
+			readers = append(readers, snapshot)
+		}
+		cmd.Args = append(cmd.Args, nativeDiagnosticsFlag)
+		cmd.Stdin = io.MultiReader(readers...)
+	} else {
+		snapshot, err := openSnapshot()
+		if err != nil {
+			return errors.New("unable to open inventory snapshot")
+		}
+		if snapshot != nil {
+			defer snapshot.Close()
+			cmd.Stdin = snapshot
+		}
 	}
 	cmd.Stdout = os.Stdout
 	// Keep the authenticated worker's privileged host access out of analysis.

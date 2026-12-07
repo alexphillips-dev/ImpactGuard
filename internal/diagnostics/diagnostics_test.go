@@ -1,0 +1,240 @@
+package diagnostics
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/alexphillips-dev/ImpactGuard/internal/model"
+)
+
+const privacyDigest = "a871ee17d108691520ba426aecf58d12c8d0de54042988e42d0f711ccc7156bc"
+
+func diagnosticFixture(tenant string, now time.Time) (model.Graph, Native) {
+	collected := now.Add(-4 * time.Minute).Format(time.RFC3339Nano)
+	observed := now.Add(-27 * time.Minute).Format(time.RFC3339Nano)
+	name := "ig-export-secret-" + tenant
+	address := "192.0.2.237"
+	path := "/mnt/ig-export-secret-" + tenant + "/private data"
+	secretURL := "https://user:password@" + name + ".example/" + address + "?token=fixture-only"
+	hostID := "9d61e108-3ca1-4577-aa0c-5f2dc1718159"
+	hostMAC := "02:11:22:33:44:55"
+	g := model.Graph{
+		SchemaVersion: "1.0",
+		Origin:        name,
+		CollectedAt:   collected,
+		Nodes: []model.Node{
+			{ID: privacyDigest, Name: name + "<img src=" + secretURL + ">", Kind: "container", Criticality: "high", Attributes: map[string]string{
+				"state": "running", "image": "registry." + name + ".example/" + name, "image_id": privacyDigest,
+				"network_mode": secretURL, "address": address, "mac": hostMAC, "unknown_attribute_" + name: hostID,
+				"ports_live": "{\"8080/tcp\":[{\"HostIP\":\"" + address + "\",\"HostPort\":\"47341\"}]}",
+			}},
+			{ID: hostID, Name: path, Kind: "storage_path", Attributes: map[string]string{
+				"mount_type": "bind", "storage_resolution": "virtual_share", "mount_point": path,
+			}},
+			{ID: "pool:" + name, Name: secretURL, Kind: "pool", Attributes: map[string]string{
+				"filesystem": "zfs", "mount_state": "mounted", "mount_point": path, "serial": hostID,
+			}},
+			{ID: "resource:" + name, Name: hostMAC, Kind: name, Attributes: map[string]string{
+				"filesystem": name, "mount_type": path, "storage_resolution": secretURL,
+			}},
+		},
+		Edges: []model.Edge{
+			{From: privacyDigest, To: hostID, Relation: "mounts", Confidence: "observed", Evidence: []model.Evidence{
+				{Source: "docker inspect", Detail: path + secretURL, ObservedAt: observed},
+				{Source: name, Detail: privacyDigest},
+			}},
+			{From: "resource:" + name, To: "pool:" + name, Relation: name, Confidence: "inferred", Evidence: []model.Evidence{
+				{Source: name, Detail: hostID + hostMAC, ObservedAt: observed},
+			}},
+		},
+		Coverage: []model.Coverage{
+			{Source: "docker", Status: "partial", Detail: path + secretURL, ObservedAt: observed, Stale: true},
+			{Source: name, Status: "unavailable", Detail: hostID},
+		},
+		Warnings: []string{"failure for " + name + " (/boot/config/plugins/private/secret.key)", secretURL},
+	}
+	n := Native{
+		RuntimeState: name, SnapshotState: "available", PluginVersion: secretURL, UnraidVersion: name,
+		CaptureJournalState: "available", HistoryState: "available", HistorySnapshots: 3, HistoryUnavailable: 1,
+		Captures: []Capture{{
+			At: now.Add(-10 * time.Minute), DurationMS: 1234, Outcome: name, HistoryOutcome: secretURL,
+			Sources: []CaptureSource{{Source: "docker", Outcome: name, DurationMS: 234}, {Source: path, Outcome: name, DurationMS: 321}},
+		}},
+	}
+	return g, n
+}
+
+func diagnosticJSON(t *testing.T, value any) []byte {
+	t.Helper()
+	raw, err := json.Marshal(value)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return raw
+}
+
+func diagnosticObject(t *testing.T, raw json.RawMessage) map[string]json.RawMessage {
+	t.Helper()
+	var object map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &object); err != nil || object == nil {
+		t.Fatalf("diagnostic section is not a JSON object: %s (%v)", raw, err)
+	}
+	return object
+}
+
+func TestSupportBundleUsesNamedSectionsAndAllowlistedFacts(t *testing.T) {
+	now := time.Date(2026, 11, 10, 9, 41, 23, 654321000, time.UTC)
+	g, n := diagnosticFixture("first", now)
+	graphBefore := diagnosticJSON(t, g)
+	nativeBefore := diagnosticJSON(t, n)
+	raw := diagnosticJSON(t, Build(g, &n, len(graphBefore), now))
+	bundle := diagnosticObject(t, raw)
+	if string(bundle["kind"]) != "\"impactguard-diagnostics\"" ||
+		string(bundle["schema_version"]) != "\"1.0\"" || string(bundle["sanitized"]) != "true" {
+		t.Fatalf("unexpected diagnostic format: %s", raw)
+	}
+	for _, key := range []string{"environment", "snapshot", "coverage", "inventory", "discovery", "history"} {
+		if len(bundle[key]) == 0 || string(bundle[key]) == "null" {
+			t.Errorf("required diagnostic section %q is missing or null", key)
+		}
+	}
+	for _, match := range []string{
+		"ig-export-secret", "user:password", "192.0.2.237", "02:11:22:33:44:55", "47341",
+		"/mnt/", ".example/", "/boot/config", "fixture-only", "9d61e108-3ca1-4577-aa0c-5f2dc1718159",
+		privacyDigest, "snapshot_id", "request_id", g.CollectedAt, g.Coverage[0].ObservedAt, n.Captures[0].At.Format(time.RFC3339Nano),
+	} {
+		if bytes.Contains(raw, []byte(match)) {
+			t.Errorf("sanitized support bundle retained forbidden value or field %q", match)
+		}
+	}
+	for _, sc := range []struct {
+		name    string
+		snippet []string
+	}{
+		{"coverage", []string{"\"docker\"", "\"partial\"", "\"stale\":true"}},
+		{"inventory", []string{"\"container\"", "\"storage_path\"", "\"zfs\"", "\"virtual_share\"", "\"observed\"", "\"inferred\""}},
+	} {
+		for _, snippet := range sc.snippet {
+			if !bytes.Contains(bundle[sc.name], []byte(snippet)) {
+				t.Errorf("%s omitted the allowlisted diagnostic fact %s: %s", sc.name, snippet, bundle[sc.name])
+			}
+		}
+	}
+	if !bytes.Equal(graphBefore, diagnosticJSON(t, g)) || !bytes.Equal(nativeBefore, diagnosticJSON(t, n)) {
+		t.Fatal("diagnostics mutated the source graph or native capture")
+	}
+}
+
+func TestSupportBundleCannotIdentifyEquivalentPrivateSourcesOrExactClocks(t *testing.T) {
+	firstTime := time.Date(2026, 11, 10, 9, 41, 23, 654321000, time.UTC)
+	secondTime := firstTime.Add(5*time.Hour + 17*time.Second)
+	first, firstNative := diagnosticFixture("first", firstTime)
+	second, secondNative := diagnosticFixture("other", secondTime)
+	// Hold the supplied wire size constant so only the private values and exact clocks differ.
+	firstJSON := diagnosticJSON(t, Build(first, &firstNative, 4096, firstTime))
+	secondJSON := diagnosticJSON(t, Build(second, &secondNative, 4096, secondTime))
+	if !bytes.Equal(firstJSON, secondJSON) {
+		t.Fatalf("equivalent diagnostic facts gained a private-source or clock identifier:\n%s\n%s", firstJSON, secondJSON)
+	}
+}
+
+func TestSupportBundleBucketsEvidenceFreshnessAndCaptureTimings(t *testing.T) {
+	now := time.Date(2026, 11, 10, 9, 41, 23, 654321000, time.UTC)
+	g, n := diagnosticFixture("timing", now)
+	n.PluginVersion = "2026.12.07.01"
+	n.UnraidVersion = "7.4.1"
+	n.RuntimeState = "ready"
+	n.Captures[0].Outcome = "partial"
+	n.Captures[0].HistoryOutcome = "saved"
+	n.Captures[0].Sources[0].Outcome = "unavailable"
+	bundle := Build(g, &n, 4096, now)
+	if bundle.Environment.PluginVersion != n.PluginVersion || bundle.Environment.UnraidVersion != n.UnraidVersion ||
+		bundle.Environment.Mode != "unraid" || bundle.Snapshot.State != "available" || bundle.Snapshot.Age != "1m_to_15m" ||
+		bundle.Snapshot.Size != "under_64kib" || bundle.Snapshot.Freshness != "stale" || bundle.Snapshot.WarningCount != 2 {
+		t.Fatalf("environment or snapshot diagnostics lost useful aggregate facts: %+v %+v", bundle.Environment, bundle.Snapshot)
+	}
+	if len(bundle.Coverage) != 2 || bundle.Coverage[0] != (Coverage{Source: "docker", Status: "partial", Stale: true, Age: "15m_to_1h", Count: 1}) {
+		t.Fatalf("retained Docker coverage was not reported accurately: %+v", bundle.Coverage)
+	}
+	if i := bundle.Inventory; i.NodeCount != 4 || i.EdgeCount != 2 || i.ResourceKinds["other"] != 1 ||
+		i.Relations["other"] != 1 || i.EvidenceSources["docker"] != 1 || i.EvidenceSources["other"] != 2 ||
+		i.EvidenceAge["15m_to_1h"] != 2 || i.Quality.MissingEvidenceTimes != 1 || i.Quality.UnknownRelations != 1 ||
+		i.MountType["bind"] != 1 || i.StorageResolution["virtual_share"] != 1 {
+		t.Fatalf("inventory diagnostics lost useful aggregate facts: %+v", i)
+	}
+	if bundle.History.State != "available" || bundle.History.Snapshots != 3 || bundle.History.Unavailable != 1 ||
+		bundle.Discovery.RuntimeState != "ready" || len(bundle.Discovery.Attempts) != 1 {
+		t.Fatalf("history or discovery diagnostics lost useful aggregate facts: %+v %+v", bundle.History, bundle.Discovery)
+	}
+	attempt := bundle.Discovery.Attempts[0]
+	if attempt.Age != "1m_to_15m" || attempt.Duration != "1s_to_5s" || attempt.Outcome != "partial" ||
+		attempt.HistoryOutcome != "saved" || len(attempt.Sources) != 1 ||
+		attempt.Sources[0] != (SourceStep{Source: "docker", Duration: "100ms_to_1s", Outcome: "unavailable"}) {
+		t.Fatalf("attempt lost a troubleshooting outcome or retained unsafe source: %+v", attempt)
+	}
+
+	n.SnapshotState = "ig-export-secret-unrecognized-snapshot"
+	n.CaptureJournalState = "ig-export-secret-unrecognized-journal"
+	n.HistoryState = "ig-export-secret-unrecognized-history"
+	rejected := Build(g, &n, 4096, now)
+	if rejected.Snapshot.State != "unknown" || rejected.Snapshot.Freshness != "unknown" || rejected.Inventory.NodeCount != 0 ||
+		len(rejected.Coverage) != 0 || len(rejected.Discovery.Attempts) != 0 ||
+		rejected.History.State != "unknown" || rejected.History.Snapshots != 0 {
+		t.Fatalf("untrusted native metadata unexpectedly authorized diagnostic projection: %+v", rejected)
+	}
+}
+
+func TestSupportBundleCapsAttemptsAndRejectsPrivateStepNames(t *testing.T) {
+	const captures = 80
+	now := time.Date(2026, 11, 10, 9, 41, 23, 654321000, time.UTC)
+	n := Native{SnapshotState: "absent", CaptureJournalState: "available"}
+	for i := range captures {
+		n.Captures = append(n.Captures, Capture{
+			At: now.Add(-time.Duration(captures-i-1) * 2 * time.Minute), Outcome: "succeeded", DurationMS: 50,
+			Sources: []CaptureSource{
+				{Source: "docker", Outcome: "complete", DurationMS: 50},
+				{Source: "docker", Outcome: "failed", DurationMS: 50},
+				{Source: "ig-export-secret-custom-step", Outcome: "failed", DurationMS: 50},
+				{Source: "libvirt", Outcome: "ig-export-secret-custom-outcome", DurationMS: -1},
+			},
+		})
+	}
+	bundle := Build(model.Graph{}, &n, 0, now)
+	if len(bundle.Discovery.Attempts) != MaxCaptures || MaxCaptures >= captures {
+		t.Fatalf("attempt history was not capped: %d", len(bundle.Discovery.Attempts))
+	}
+	if bundle.Discovery.Attempts[0].Age != "under_1m" ||
+		bundle.Discovery.Attempts[len(bundle.Discovery.Attempts)-1].Age != "15m_to_1h" {
+		t.Fatal("attempt history unexpectedly kept older entries")
+	}
+	for _, attempt := range bundle.Discovery.Attempts {
+		if len(attempt.Sources) != 2 || attempt.Sources[0].Outcome != "complete" ||
+			attempt.Sources[1].Outcome != "unknown" || attempt.Sources[1].Duration != "unknown" {
+			t.Fatalf("attempt retained a duplicate or untrusted step: %+v", attempt)
+		}
+	}
+}
+
+func TestSupportBundleBoundsUnknownInputCategories(t *testing.T) {
+	const customCount = 1500
+	now := time.Date(2026, 11, 10, 9, 41, 23, 654321000, time.UTC)
+	g := model.Graph{SchemaVersion: "1.0", Origin: "unraid", CollectedAt: now.Format(time.RFC3339)}
+	g.Nodes = append(g.Nodes, model.Node{ID: "anchor", Kind: "pool", Name: "anchor"})
+	for i := 0; i < customCount; i++ {
+		id := fmt.Sprintf("very-private-custom-category-%04d", i)
+		g.Nodes = append(g.Nodes, model.Node{ID: id, Kind: id, Name: id})
+		g.Edges = append(g.Edges, model.Edge{
+			From: id, To: "anchor", Relation: id, Confidence: "observed",
+			Evidence: []model.Evidence{{Source: id, Detail: strings.Repeat(id, 10)}},
+		})
+		g.Coverage = append(g.Coverage, model.Coverage{Source: id, Status: "partial", Detail: id})
+	}
+	raw := diagnosticJSON(t, Build(g, nil, 1<<20, now))
+	if bytes.Contains(raw, []byte("very-private-custom-category")) || len(raw) > 32<<10 {
+		t.Fatalf("arbitrary categories resulted in unbounded or unsafe output (%d bytes)", len(raw))
+	}
+}

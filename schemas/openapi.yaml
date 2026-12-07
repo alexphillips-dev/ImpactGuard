@@ -55,6 +55,23 @@ paths:
               schema: {$ref: './graph.schema.json'}
         '400': {$ref: '#/components/responses/APIError'}
         '503': {$ref: '#/components/responses/APIError'}
+  /api/v1/diagnostics:
+    get:
+      operationId: getDiagnostics
+      summary: Read a sanitized troubleshooting summary
+      description: >-
+        Aggregates safe environment, snapshot, coverage, inventory, discovery, and history facts.
+        Returns usable diagnostic state for absent or invalid inventory.
+        The native WebGUI gateway requires an authenticated session for this route.
+      responses:
+        '200':
+          description: Sanitized diagnostic summary with no snapshot identity header
+          headers:
+            X-Request-ID: {$ref: '#/components/headers/RequestID'}
+          content:
+            application/json:
+              schema: {$ref: './diagnostics.schema.json'}
+        '400': {$ref: '#/components/responses/APIError'}
   /api/v1/components:
     get:
       operationId: getComponents

@@ -3,7 +3,8 @@
 - [ ] No plaintext API keys/tokens/passwords in graph, logs, fixtures or support bundle.
 - [ ] Docker `Config.Env`, registry auth, VPN credentials and secrets excluded by default.
 - [ ] Network hostnames/IPs and filesystem paths treated as sensitive host topology.
-- [ ] Safe redacted exports default; explicit informed choice for full local diagnostics.
+- [x] Diagnostics support exports always use a closed sanitized projection and keep recent browser operations in the page.
+- [x] Redacted impact reports omit exact timestamps and the snapshot digest. Full operator reports require a separate explicit choice.
 - [ ] Local-only, no telemetry/external request initiated by UI.
 - [ ] Stored snapshots owned by service account, mode 0600, directory 0700.
 - [ ] Rotation, retention, deletion and integrity checks documented.

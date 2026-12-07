@@ -1,5 +1,6 @@
 import {filterNodes, indexGraph, neighborhood, routeURL, scenarioAllowed, snapshotFacts} from './explorer.js';
 import {element, kindLabel, renderCoverage, renderNeighborhood, renderReport} from './presentation.js';
+import {bindWorkspaceTabs, createDiagnostics} from './diagnostics.js';
 
 const root = document.getElementById('impactguard-app');
 const elements = Object.fromEntries(Object.entries({
@@ -15,19 +16,40 @@ const elements = Object.fromEntries(Object.entries({
 const state = {
   graph: null, index: null, selected: '', snapshotID: '', incomplete: true, snapshotRequest: null, analysisRequest: null,
 };
+const diagnostics = createDiagnostics(root, async signal => {
+  const {value} = await fetchJSON(apiURL('diagnostics'), {signal}, 'diagnostics');
+  return value;
+});
+bindWorkspaceTabs(root, diagnostics.open);
 
 function apiURL(route, parameters) {
   return routeURL(location.href, root.dataset.apiGateway, route, parameters);
 }
 
-async function fetchJSON(url, options = {}) {
-  const response = await fetch(url, {
-    credentials: 'same-origin', cache: 'no-store', headers: {Accept: 'application/json'}, ...options,
-  });
-  if (response.status === 401 || response.status === 403) throw new Error('Your session may have expired. Sign in to Unraid and reload the page.');
-  if (!response.ok) throw new Error('The request failed. Try again or reload the snapshot.');
-  const body = await response.json();
-  return {value: body?.data ?? body, snapshotID: response.headers.get('X-ImpactGuard-Snapshot-ID')};
+async function fetchJSON(url, options, operation) {
+  const started = performance.now();
+  let outcome = 'network_error';
+  let httpStatus;
+  try {
+    const response = await fetch(url, {
+      credentials: 'same-origin', cache: 'no-store', headers: {Accept: 'application/json'}, ...options,
+    });
+    httpStatus = response.status;
+    outcome = 'http_error';
+    if (response.status === 401 || response.status === 403) throw new Error('Your session may have expired. Sign in to Unraid and reload the page.');
+    if (!response.ok) throw new Error('The request failed. Try again or reload the snapshot.');
+    outcome = 'invalid_response';
+    const body = await response.json();
+    const value = body?.data ?? body;
+    outcome = operation === 'refresh' && typeof value?.warning === 'string' && value.warning.trim() ? 'warning' : 'ok';
+    return {value, snapshotID: response.headers.get('X-ImpactGuard-Snapshot-ID')};
+  } catch (error) {
+    if (error.name === 'TimeoutError') outcome = 'timed_out';
+    else if (error.name === 'AbortError') outcome = 'aborted';
+    throw error;
+  } finally {
+    diagnostics.record(operation, outcome, performance.now() - started, httpStatus);
+  }
 }
 
 function reportStatus(text, visuallyHidden = false) {
@@ -39,6 +61,7 @@ function reportStatus(text, visuallyHidden = false) {
 function resetReport(text) {
   state.analysisRequest?.abort();
   state.analysisRequest = null;
+  diagnostics.setScenario(null);
   elements.results.removeAttribute('aria-busy');
   elements.selectedBadge.hidden = true;
   elements.selectedBadge.textContent = '';
@@ -91,6 +114,7 @@ function summarize(graph) {
 
 function installGraph(graph, status, snapshotID) {
   if (!graph || (graph.nodes !== null && !Array.isArray(graph.nodes)) || (graph.edges !== null && !Array.isArray(graph.edges))) {
+    diagnostics.record('graph', 'invalid_response');
     throw new Error('Unexpected graph response.');
   }
   graph = {...graph, nodes: graph.nodes ?? [], edges: graph.edges ?? [], snapshot_id: snapshotID ?? graph.snapshot_id};
@@ -122,14 +146,16 @@ async function analyze() {
   state.analysisRequest?.abort();
   const request = new AbortController();
   state.analysisRequest = request;
+  diagnostics.setScenario(null);
   elements.run.disabled = true;
   elements.results.setAttribute('aria-busy', 'true');
   reportStatus('Analyzing dependencies…');
-  const timer = setTimeout(() => request.abort(), 15_000);
+  const timer = setTimeout(() => request.abort(new DOMException('Analysis timed out', 'TimeoutError')), 15_000);
   try {
-    const {value: report} = await fetchJSON(apiURL('impact', {node: id, scenario: elements.scenario.value}), {signal: request.signal});
+    const {value: report} = await fetchJSON(apiURL('impact', {node: id, scenario: elements.scenario.value}), {signal: request.signal}, 'impact');
     if (state.analysisRequest !== request) return;
     if (state.snapshotID && report.snapshot_id && report.snapshot_id !== state.snapshotID) {
+      diagnostics.record('impact', 'snapshot_changed');
       resetReport('The snapshot changed during analysis. Reload the page or refresh the snapshot to review updated results.');
       return;
     }
@@ -138,13 +164,14 @@ async function analyze() {
       renderCoverage(elements, snapshotFacts(state.graph, {freshness: report.freshness, coverage: report.coverage}));
     }
     renderReport(elements, report, state.index.nodes, state.incomplete);
+    diagnostics.setScenario(report);
     const count = Number.isInteger(report.observed_count) && Number.isInteger(report.inferred_count)
       ? report.observed_count + report.inferred_count
       : report.impacts?.length ?? 0;
     reportStatus(`Analysis complete. ${count} potentially affected ${count === 1 ? 'component' : 'components'}.`, true);
   } catch (error) {
     if (state.analysisRequest !== request) return;
-    const message = error.name === 'AbortError' ? 'Analysis timed out. Run it again to retry.' : error.message;
+    const message = error.name === 'TimeoutError' ? 'Analysis timed out. Run it again to retry.' : error.message;
     resetReport(error instanceof SyntaxError || error instanceof TypeError ? 'The server returned an unexpected analysis response.' : message);
   } finally {
     clearTimeout(timer);
@@ -162,11 +189,11 @@ async function loadSnapshot() {
   state.snapshotRequest = request;
   resetReport('Loading the dependency snapshot…');
   elements.run.disabled = true;
-  const timer = setTimeout(() => request.abort(), 10_000);
+  const timer = setTimeout(() => request.abort(new DOMException('Snapshot load timed out', 'TimeoutError')), 10_000);
   try {
     const [graph, status] = await Promise.all([
-      fetchJSON(apiURL('graph'), {signal: request.signal}),
-      fetchJSON(apiURL('status'), {signal: request.signal}).then(reply => reply.value).catch(() => null),
+      fetchJSON(apiURL('graph'), {signal: request.signal}, 'graph'),
+      fetchJSON(apiURL('status'), {signal: request.signal}, 'status').then(reply => reply.value).catch(() => null),
     ]);
     if (state.snapshotRequest !== request) return false;
     installGraph(graph.value, status, graph.snapshotID);
@@ -180,7 +207,7 @@ async function loadSnapshot() {
       ? 'Could not reload the snapshot. Showing the previously loaded data.'
       : 'Could not load the dependency snapshot. Reload the page to try again.';
     elements.coverageStatus.hidden = false;
-    resetReport(error.name === 'AbortError' ? 'Timed out while loading the dependency snapshot.' : elements.coverageStatus.textContent);
+    resetReport(error.name === 'TimeoutError' ? 'Timed out while loading the dependency snapshot.' : elements.coverageStatus.textContent);
     return false;
   } finally {
     clearTimeout(timer);
@@ -197,7 +224,7 @@ async function refreshSnapshot() {
       method: 'POST',
       body: new URLSearchParams({csrf_token: root.dataset.csrfToken}),
       signal: AbortSignal.timeout(45_000),
-    });
+    }, 'refresh');
     const reloaded = await loadSnapshot();
     if (reloaded && result.status === 'ok' && typeof result.warning === 'string' && result.warning.trim()) {
       const existing = elements.coverageStatus.hidden ? '' : elements.coverageStatus.textContent + ' ';
@@ -215,6 +242,7 @@ async function refreshSnapshot() {
     elements.coverageStatus.hidden = false;
   } finally {
     elements.refresh.disabled = false;
+    diagnostics.refreshIfOpen();
   }
 }
 

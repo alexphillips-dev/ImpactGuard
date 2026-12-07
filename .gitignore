@@ -20,6 +20,7 @@
 /exports/
 /reports/
 /support-bundles/
+/impactguard-diagnostics*.json
 .env
 .env.*
 !.env.example
