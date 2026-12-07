@@ -8,7 +8,7 @@ Run `impactguard recovery -fixture <snapshot> -node <node-id>` to see the curren
 
 The catalog contains `schema_version: "1.0"` and a `records` array. Each record has `scope_id`, `artifact_sha256`, RFC 3339 `backup_at` and `readable_at`, and `independent_failure_domain`. An optional `restore_drill` has its own `scope_id`, `artifact_sha256`, `completed_at`, `result` and `validation`. Omit the drill when there is none. Matching tested evidence requires a `passed` result with a validation description and exact scope and digest. The preview treats backups older than 30 days as unknown. These records represent operator evidence of the exercise and artifact.
 
-The WebGUI shows the same manual ordering and checkpoints from the snapshot. With no operator catalog loaded through the CLI, readiness is unknown.
+The WebGUI shows the same manual ordering and checkpoints from the snapshot and reports readiness as unknown. Catalog evidence is evaluated only for the CLI command that reads it.
 
 ## Readiness definitions (non-negotiable)
 
