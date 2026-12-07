@@ -1,0 +1,753 @@
+{
+  "schema_version": "1.0",
+  "collected_at": "2026-10-15T08:00:00Z",
+  "origin": "synthetic-demo",
+  "nodes": [
+    {
+      "id": "pool:cache_apps",
+      "kind": "pool",
+      "name": "cache_apps",
+      "criticality": "high",
+      "attributes": {
+        "type": "example only",
+        "health": "not verified"
+      }
+    },
+    {
+      "id": "pool:cache_data",
+      "kind": "pool",
+      "name": "cache_data",
+      "criticality": "normal",
+      "attributes": {
+        "type": "example only",
+        "health": "not verified"
+      }
+    },
+    {
+      "id": "pool:cache",
+      "kind": "pool",
+      "name": "cache",
+      "criticality": "normal",
+      "attributes": {
+        "type": "example only",
+        "health": "not verified"
+      }
+    },
+    {
+      "id": "pool:disk1",
+      "kind": "pool",
+      "name": "disk1",
+      "criticality": "normal",
+      "attributes": {
+        "type": "example only",
+        "health": "not verified"
+      }
+    },
+    {
+      "id": "container:Plex-Media-Server",
+      "kind": "container",
+      "name": "Plex-Media-Server",
+      "criticality": "high",
+      "attributes": {
+        "image": "plex",
+        "state": "running"
+      }
+    },
+    {
+      "id": "container:Radarr",
+      "kind": "container",
+      "name": "Radarr",
+      "criticality": "normal",
+      "attributes": {
+        "image": "radarr",
+        "state": "running"
+      }
+    },
+    {
+      "id": "container:Sonarr",
+      "kind": "container",
+      "name": "Sonarr",
+      "criticality": "normal",
+      "attributes": {
+        "image": "sonarr",
+        "state": "running"
+      }
+    },
+    {
+      "id": "container:Prowlarr",
+      "kind": "container",
+      "name": "Prowlarr",
+      "criticality": "normal",
+      "attributes": {
+        "image": "prowlarr",
+        "state": "running"
+      }
+    },
+    {
+      "id": "container:qBittorrentVPN",
+      "kind": "container",
+      "name": "qBittorrentVPN",
+      "criticality": "normal",
+      "attributes": {
+        "image": "qbittorrent",
+        "state": "running"
+      }
+    },
+    {
+      "id": "container:MariaDB",
+      "kind": "container",
+      "name": "MariaDB",
+      "criticality": "high",
+      "attributes": {
+        "image": "mariadb",
+        "state": "running"
+      }
+    },
+    {
+      "id": "container:Nginx Proxy Manager",
+      "kind": "container",
+      "name": "Nginx Proxy Manager",
+      "criticality": "normal",
+      "attributes": {
+        "image": "nginx-proxy-manager",
+        "state": "running"
+      }
+    },
+    {
+      "id": "container:Vaultwarden",
+      "kind": "container",
+      "name": "Vaultwarden",
+      "criticality": "high",
+      "attributes": {
+        "image": "vaultwarden",
+        "state": "running"
+      }
+    },
+    {
+      "id": "container:Overseerr",
+      "kind": "container",
+      "name": "Overseerr",
+      "criticality": "normal",
+      "attributes": {
+        "image": "overseerr",
+        "state": "running"
+      }
+    },
+    {
+      "id": "container:Pi-hole",
+      "kind": "container",
+      "name": "Pi-hole",
+      "criticality": "high",
+      "attributes": {
+        "image": "pihole",
+        "state": "running"
+      }
+    },
+    {
+      "id": "container:Adminer",
+      "kind": "container",
+      "name": "Adminer",
+      "criticality": "normal",
+      "attributes": {
+        "image": "adminer",
+        "state": "running"
+      }
+    },
+    {
+      "id": "network:bridge",
+      "kind": "network",
+      "name": "bridge",
+      "criticality": "normal",
+      "attributes": {}
+    },
+    {
+      "id": "network:br0",
+      "kind": "network",
+      "name": "br0",
+      "criticality": "normal",
+      "attributes": {}
+    },
+    {
+      "id": "network:vpn-net",
+      "kind": "network",
+      "name": "vpn-net",
+      "criticality": "normal",
+      "attributes": {}
+    },
+    {
+      "id": "network:proxy-net",
+      "kind": "network",
+      "name": "proxy-net",
+      "criticality": "normal",
+      "attributes": {}
+    },
+    {
+      "id": "service:streaming",
+      "kind": "service",
+      "name": "Media streaming",
+      "criticality": "high",
+      "attributes": {}
+    },
+    {
+      "id": "service:resolver",
+      "kind": "service",
+      "name": "Local DNS",
+      "criticality": "high",
+      "attributes": {}
+    },
+    {
+      "id": "vm:homeassistant",
+      "kind": "vm",
+      "name": "Home Assistant VM",
+      "criticality": "normal",
+      "attributes": {}
+    },
+    {
+      "id": "service:passwords",
+      "kind": "service",
+      "name": "Password access",
+      "criticality": "high",
+      "attributes": {}
+    },
+    {
+      "id": "backup:appdata",
+      "kind": "backup",
+      "name": "Appdata backup record",
+      "criticality": "normal",
+      "attributes": {
+        "verification": "unknown"
+      }
+    }
+  ],
+  "edges": [
+    {
+      "to": "pool:cache_apps",
+      "relation": "mounts",
+      "confidence": "observed",
+      "evidence": [
+        {
+          "source": "synthetic fixture",
+          "detail": "Synthetic bind mount /mnt/cache_apps/appdata/plex-media-server \u2192 /config",
+          "observed_at": "2026-10-15T08:00:00Z"
+        }
+      ],
+      "from": "container:Plex-Media-Server"
+    },
+    {
+      "to": "pool:cache_apps",
+      "relation": "mounts",
+      "confidence": "observed",
+      "evidence": [
+        {
+          "source": "synthetic fixture",
+          "detail": "Synthetic bind mount /mnt/cache_apps/appdata/radarr \u2192 /config",
+          "observed_at": "2026-10-15T08:00:00Z"
+        }
+      ],
+      "from": "container:Radarr"
+    },
+    {
+      "to": "pool:cache_apps",
+      "relation": "mounts",
+      "confidence": "observed",
+      "evidence": [
+        {
+          "source": "synthetic fixture",
+          "detail": "Synthetic bind mount /mnt/cache_apps/appdata/sonarr \u2192 /config",
+          "observed_at": "2026-10-15T08:00:00Z"
+        }
+      ],
+      "from": "container:Sonarr"
+    },
+    {
+      "to": "pool:cache_apps",
+      "relation": "mounts",
+      "confidence": "observed",
+      "evidence": [
+        {
+          "source": "synthetic fixture",
+          "detail": "Synthetic bind mount /mnt/cache_apps/appdata/prowlarr \u2192 /config",
+          "observed_at": "2026-10-15T08:00:00Z"
+        }
+      ],
+      "from": "container:Prowlarr"
+    },
+    {
+      "to": "pool:cache_apps",
+      "relation": "mounts",
+      "confidence": "observed",
+      "evidence": [
+        {
+          "source": "synthetic fixture",
+          "detail": "Synthetic bind mount /mnt/cache_apps/appdata/mariadb \u2192 /config",
+          "observed_at": "2026-10-15T08:00:00Z"
+        }
+      ],
+      "from": "container:MariaDB"
+    },
+    {
+      "to": "pool:cache_apps",
+      "relation": "mounts",
+      "confidence": "observed",
+      "evidence": [
+        {
+          "source": "synthetic fixture",
+          "detail": "Synthetic bind mount /mnt/cache_apps/appdata/nginx proxy manager \u2192 /config",
+          "observed_at": "2026-10-15T08:00:00Z"
+        }
+      ],
+      "from": "container:Nginx Proxy Manager"
+    },
+    {
+      "to": "pool:cache_apps",
+      "relation": "mounts",
+      "confidence": "observed",
+      "evidence": [
+        {
+          "source": "synthetic fixture",
+          "detail": "Synthetic bind mount /mnt/cache_apps/appdata/vaultwarden \u2192 /config",
+          "observed_at": "2026-10-15T08:00:00Z"
+        }
+      ],
+      "from": "container:Vaultwarden"
+    },
+    {
+      "to": "pool:cache_apps",
+      "relation": "mounts",
+      "confidence": "observed",
+      "evidence": [
+        {
+          "source": "synthetic fixture",
+          "detail": "Synthetic bind mount /mnt/cache_apps/appdata/overseerr \u2192 /config",
+          "observed_at": "2026-10-15T08:00:00Z"
+        }
+      ],
+      "from": "container:Overseerr"
+    },
+    {
+      "to": "pool:cache_apps",
+      "relation": "mounts",
+      "confidence": "observed",
+      "evidence": [
+        {
+          "source": "synthetic fixture",
+          "detail": "Synthetic bind mount /mnt/cache_apps/appdata/adminer \u2192 /config",
+          "observed_at": "2026-10-15T08:00:00Z"
+        }
+      ],
+      "from": "container:Adminer"
+    },
+    {
+      "to": "pool:cache_data",
+      "relation": "mounts",
+      "confidence": "observed",
+      "evidence": [
+        {
+          "source": "synthetic fixture",
+          "detail": "Synthetic completed downloads path hosted on cache_data",
+          "observed_at": "2026-10-15T08:00:00Z"
+        }
+      ],
+      "from": "container:Radarr"
+    },
+    {
+      "to": "pool:cache_data",
+      "relation": "mounts",
+      "confidence": "observed",
+      "evidence": [
+        {
+          "source": "synthetic fixture",
+          "detail": "Synthetic completed downloads path hosted on cache_data",
+          "observed_at": "2026-10-15T08:00:00Z"
+        }
+      ],
+      "from": "container:Sonarr"
+    },
+    {
+      "to": "pool:cache_data",
+      "relation": "mounts",
+      "confidence": "observed",
+      "evidence": [
+        {
+          "source": "synthetic fixture",
+          "detail": "Synthetic completed downloads path hosted on cache_data",
+          "observed_at": "2026-10-15T08:00:00Z"
+        }
+      ],
+      "from": "container:qBittorrentVPN"
+    },
+    {
+      "to": "pool:disk1",
+      "relation": "mounts",
+      "confidence": "observed",
+      "evidence": [
+        {
+          "source": "synthetic fixture",
+          "detail": "Synthetic /mnt/disk1/media source",
+          "observed_at": "2026-10-15T08:00:00Z"
+        }
+      ],
+      "from": "container:Plex-Media-Server"
+    },
+    {
+      "to": "pool:cache_apps",
+      "relation": "disk_on",
+      "confidence": "observed",
+      "evidence": [
+        {
+          "source": "synthetic fixture",
+          "detail": "Synthetic vdisk path /mnt/cache_apps/domains/homeassistant/vdisk1.img",
+          "observed_at": "2026-10-15T08:00:00Z"
+        }
+      ],
+      "from": "vm:homeassistant"
+    },
+    {
+      "to": "container:MariaDB",
+      "relation": "requires",
+      "confidence": "inferred",
+      "evidence": [
+        {
+          "source": "synthetic fixture",
+          "detail": "Example hypothesis based on documented application dependency; not verified from runtime",
+          "observed_at": "2026-10-15T08:00:00Z"
+        }
+      ],
+      "from": "container:Vaultwarden"
+    },
+    {
+      "to": "container:MariaDB",
+      "relation": "requires",
+      "confidence": "observed",
+      "evidence": [
+        {
+          "source": "synthetic fixture",
+          "detail": "Synthetic explicit configured DB endpoint verified by fixture",
+          "observed_at": "2026-10-15T08:00:00Z"
+        }
+      ],
+      "from": "container:Adminer"
+    },
+    {
+      "to": "container:Plex-Media-Server",
+      "relation": "requires",
+      "confidence": "inferred",
+      "evidence": [
+        {
+          "source": "synthetic fixture",
+          "detail": "Possible API integration; must verify configuration",
+          "observed_at": "2026-10-15T08:00:00Z"
+        }
+      ],
+      "from": "container:Overseerr"
+    },
+    {
+      "to": "container:qBittorrentVPN",
+      "relation": "requires",
+      "confidence": "observed",
+      "evidence": [
+        {
+          "source": "synthetic fixture",
+          "detail": "Synthetic explicitly configured download client endpoint",
+          "observed_at": "2026-10-15T08:00:00Z"
+        }
+      ],
+      "from": "container:Radarr"
+    },
+    {
+      "to": "container:qBittorrentVPN",
+      "relation": "requires",
+      "confidence": "observed",
+      "evidence": [
+        {
+          "source": "synthetic fixture",
+          "detail": "Synthetic explicitly configured download client endpoint",
+          "observed_at": "2026-10-15T08:00:00Z"
+        }
+      ],
+      "from": "container:Sonarr"
+    },
+    {
+      "to": "container:Prowlarr",
+      "relation": "requires",
+      "confidence": "inferred",
+      "evidence": [
+        {
+          "source": "synthetic fixture",
+          "detail": "Potential indexer relationship; network proximity alone is not evidence",
+          "observed_at": "2026-10-15T08:00:00Z"
+        }
+      ],
+      "from": "container:Radarr"
+    },
+    {
+      "to": "container:Prowlarr",
+      "relation": "requires",
+      "confidence": "inferred",
+      "evidence": [
+        {
+          "source": "synthetic fixture",
+          "detail": "Potential indexer relationship; network proximity alone is not evidence",
+          "observed_at": "2026-10-15T08:00:00Z"
+        }
+      ],
+      "from": "container:Sonarr"
+    },
+    {
+      "to": "container:Plex-Media-Server",
+      "relation": "requires",
+      "confidence": "observed",
+      "evidence": [
+        {
+          "source": "synthetic fixture",
+          "detail": "Synthetic service definition declares Plex as origin",
+          "observed_at": "2026-10-15T08:00:00Z"
+        }
+      ],
+      "from": "service:streaming"
+    },
+    {
+      "to": "container:Pi-hole",
+      "relation": "requires",
+      "confidence": "observed",
+      "evidence": [
+        {
+          "source": "synthetic fixture",
+          "detail": "Synthetic service definition declares Pi-hole as DNS backend",
+          "observed_at": "2026-10-15T08:00:00Z"
+        }
+      ],
+      "from": "service:resolver"
+    },
+    {
+      "to": "container:Vaultwarden",
+      "relation": "requires",
+      "confidence": "observed",
+      "evidence": [
+        {
+          "source": "synthetic fixture",
+          "detail": "Synthetic service definition declares Vaultwarden as backend",
+          "observed_at": "2026-10-15T08:00:00Z"
+        }
+      ],
+      "from": "service:passwords"
+    },
+    {
+      "to": "network:bridge",
+      "relation": "attached_to",
+      "confidence": "observed",
+      "evidence": [
+        {
+          "source": "synthetic fixture",
+          "detail": "Synthetic container attached to bridge network",
+          "observed_at": "2026-10-15T08:00:00Z"
+        }
+      ],
+      "from": "container:Plex-Media-Server"
+    },
+    {
+      "to": "network:bridge",
+      "relation": "attached_to",
+      "confidence": "observed",
+      "evidence": [
+        {
+          "source": "synthetic fixture",
+          "detail": "Synthetic container attached to bridge network",
+          "observed_at": "2026-10-15T08:00:00Z"
+        }
+      ],
+      "from": "container:Radarr"
+    },
+    {
+      "to": "network:bridge",
+      "relation": "attached_to",
+      "confidence": "observed",
+      "evidence": [
+        {
+          "source": "synthetic fixture",
+          "detail": "Synthetic container attached to bridge network",
+          "observed_at": "2026-10-15T08:00:00Z"
+        }
+      ],
+      "from": "container:Sonarr"
+    },
+    {
+      "to": "network:bridge",
+      "relation": "attached_to",
+      "confidence": "observed",
+      "evidence": [
+        {
+          "source": "synthetic fixture",
+          "detail": "Synthetic container attached to bridge network",
+          "observed_at": "2026-10-15T08:00:00Z"
+        }
+      ],
+      "from": "container:Prowlarr"
+    },
+    {
+      "to": "network:bridge",
+      "relation": "attached_to",
+      "confidence": "observed",
+      "evidence": [
+        {
+          "source": "synthetic fixture",
+          "detail": "Synthetic container attached to bridge network",
+          "observed_at": "2026-10-15T08:00:00Z"
+        }
+      ],
+      "from": "container:qBittorrentVPN"
+    },
+    {
+      "to": "network:bridge",
+      "relation": "attached_to",
+      "confidence": "observed",
+      "evidence": [
+        {
+          "source": "synthetic fixture",
+          "detail": "Synthetic container attached to bridge network",
+          "observed_at": "2026-10-15T08:00:00Z"
+        }
+      ],
+      "from": "container:MariaDB"
+    },
+    {
+      "to": "network:bridge",
+      "relation": "attached_to",
+      "confidence": "observed",
+      "evidence": [
+        {
+          "source": "synthetic fixture",
+          "detail": "Synthetic container attached to bridge network",
+          "observed_at": "2026-10-15T08:00:00Z"
+        }
+      ],
+      "from": "container:Nginx Proxy Manager"
+    },
+    {
+      "to": "network:bridge",
+      "relation": "attached_to",
+      "confidence": "observed",
+      "evidence": [
+        {
+          "source": "synthetic fixture",
+          "detail": "Synthetic container attached to bridge network",
+          "observed_at": "2026-10-15T08:00:00Z"
+        }
+      ],
+      "from": "container:Vaultwarden"
+    },
+    {
+      "to": "network:bridge",
+      "relation": "attached_to",
+      "confidence": "observed",
+      "evidence": [
+        {
+          "source": "synthetic fixture",
+          "detail": "Synthetic container attached to bridge network",
+          "observed_at": "2026-10-15T08:00:00Z"
+        }
+      ],
+      "from": "container:Overseerr"
+    },
+    {
+      "to": "network:bridge",
+      "relation": "attached_to",
+      "confidence": "observed",
+      "evidence": [
+        {
+          "source": "synthetic fixture",
+          "detail": "Synthetic container attached to bridge network",
+          "observed_at": "2026-10-15T08:00:00Z"
+        }
+      ],
+      "from": "container:Adminer"
+    },
+    {
+      "to": "network:br0",
+      "relation": "attached_to",
+      "confidence": "observed",
+      "evidence": [
+        {
+          "source": "synthetic fixture",
+          "detail": "Synthetic macvlan/ipvlan network attachment",
+          "observed_at": "2026-10-15T08:00:00Z"
+        }
+      ],
+      "from": "container:Pi-hole"
+    },
+    {
+      "to": "network:vpn-net",
+      "relation": "attached_to",
+      "confidence": "observed",
+      "evidence": [
+        {
+          "source": "synthetic fixture",
+          "detail": "Synthetic additional network attachment; 7.4 capability example",
+          "observed_at": "2026-10-15T08:00:00Z"
+        }
+      ],
+      "from": "container:qBittorrentVPN"
+    },
+    {
+      "to": "network:proxy-net",
+      "relation": "attached_to",
+      "confidence": "observed",
+      "evidence": [
+        {
+          "source": "synthetic fixture",
+          "detail": "Synthetic network attachment",
+          "observed_at": "2026-10-15T08:00:00Z"
+        }
+      ],
+      "from": "container:Nginx Proxy Manager"
+    },
+    {
+      "to": "network:proxy-net",
+      "relation": "attached_to",
+      "confidence": "observed",
+      "evidence": [
+        {
+          "source": "synthetic fixture",
+          "detail": "Synthetic network attachment",
+          "observed_at": "2026-10-15T08:00:00Z"
+        }
+      ],
+      "from": "container:Vaultwarden"
+    },
+    {
+      "to": "network:proxy-net",
+      "relation": "attached_to",
+      "confidence": "observed",
+      "evidence": [
+        {
+          "source": "synthetic fixture",
+          "detail": "Synthetic network attachment",
+          "observed_at": "2026-10-15T08:00:00Z"
+        }
+      ],
+      "from": "container:Overseerr"
+    }
+  ],
+  "coverage": [
+    {
+      "source": "docker",
+      "status": "demo",
+      "detail": "Illustrative containers and relationships only"
+    },
+    {
+      "source": "storage",
+      "status": "demo",
+      "detail": "Synthetic pools; no physical storage touched"
+    },
+    {
+      "source": "libvirt",
+      "status": "demo",
+      "detail": "One synthetic VM"
+    }
+  ],
+  "warnings": [
+    "Entire fixture is synthetic; no live Unraid data or backup verification.",
+    "Observed means recorded configuration evidence, not guaranteed service outage.",
+    "No backup is marked verified."
+  ]
+}

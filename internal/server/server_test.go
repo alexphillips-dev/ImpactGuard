@@ -1,0 +1,251 @@
+package server
+
+import (
+	"encoding/hex"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/alexphillips-dev/ImpactGuard/internal/analysis"
+	"github.com/alexphillips-dev/ImpactGuard/internal/model"
+)
+
+func testGraph() model.Graph {
+	return model.Graph{
+		SchemaVersion: "1.0", Origin: "test", CollectedAt: "2026-12-07T12:00:00Z",
+		Nodes: []model.Node{
+			{ID: "b", Name: "B", Kind: "container", Attributes: map[string]string{"state": "running"}},
+			{ID: "a", Name: "A", Kind: "pool"},
+			{ID: "c", Name: "C", Kind: "container"},
+		},
+		Edges:    []model.Edge{{From: "b", To: "a", Relation: "mounts", Confidence: "observed", Evidence: []model.Evidence{{Source: "fixture", Detail: "bind mount"}}}},
+		Coverage: []model.Coverage{{Source: "docker", Status: "partial"}},
+	}
+}
+
+func request(t *testing.T, handler http.Handler, method, url string, status int) *httptest.ResponseRecorder {
+	t.Helper()
+	w := httptest.NewRecorder()
+	r := httptest.NewRequest(method, url, nil)
+	r.Header.Set(requestHeader, "untrusted-client-id")
+	handler.ServeHTTP(w, r)
+	if w.Code != status {
+		t.Fatalf("%s %s returned %d, want %d: %s", method, url, w.Code, status, w.Body.String())
+	}
+	if w.Header().Get("Content-Type") != "application/json; charset=utf-8" ||
+		w.Header().Get("Content-Security-Policy") == "" || w.Header().Get("Cache-Control") != "no-store" ||
+		w.Header().Get("X-ImpactGuard-API-Version") != "v1" {
+		t.Fatalf("API response headers missing for %s: %v", url, w.Header())
+	}
+	id, err := hex.DecodeString(w.Header().Get(requestHeader))
+	if err != nil || len(id) != 16 {
+		t.Fatalf("request ID missing or malformed for %s: %v", url, w.Header())
+	}
+	return w
+}
+
+func decodeResponse(t *testing.T, w *httptest.ResponseRecorder, value any) {
+	t.Helper()
+	if err := json.Unmarshal(w.Body.Bytes(), value); err != nil {
+		t.Fatalf("decode response: %v: %s", err, w.Body.String())
+	}
+}
+
+func TestAPISnapshotContract(t *testing.T) {
+	g := testGraph()
+	h := Server{Graph: g}.Handler()
+	// Modifying caller-owned attributes must leave the handler snapshot and its ID unchanged.
+	g.Nodes[0].Attributes["state"] = "changed"
+
+	health := request(t, h, http.MethodGet, "/api/v1/health", http.StatusOK)
+	var healthBody struct {
+		Status   string `json:"status"`
+		Mode     string `json:"mode"`
+		ReadOnly bool   `json:"read_only"`
+		Origin   string `json:"origin"`
+	}
+	decodeResponse(t, health, &healthBody)
+	if healthBody.Status != "ok" || healthBody.Mode != "demo-or-local" || !healthBody.ReadOnly || healthBody.Origin != "test" {
+		t.Fatalf("health contract: %+v", healthBody)
+	}
+
+	status := request(t, h, http.MethodGet, "/api/v1/status", http.StatusOK)
+	var statusBody struct {
+		snapshotMetadata
+		Origin        string           `json:"origin"`
+		SchemaVersion string           `json:"schema_version"`
+		Coverage      []model.Coverage `json:"coverage"`
+		NodeCount     int              `json:"node_count"`
+		EdgeCount     int              `json:"edge_count"`
+	}
+	decodeResponse(t, status, &statusBody)
+	id := statusBody.SnapshotID
+	if digest, err := hex.DecodeString(id); err != nil || len(digest) != 32 || id != status.Header().Get(snapshotHeader) {
+		t.Fatalf("status returned an invalid snapshot ID: %q (%v)", id, status.Header())
+	}
+	if statusBody.CollectedAt != g.CollectedAt || statusBody.NodeCount != 3 || statusBody.EdgeCount != 1 ||
+		statusBody.SchemaVersion != g.SchemaVersion || statusBody.Origin != g.Origin ||
+		len(statusBody.Coverage) != 1 || statusBody.Coverage[0].Status != "partial" {
+		t.Fatalf("status contract: %+v", statusBody)
+	}
+
+	graph := request(t, h, http.MethodGet, "/api/v1/graph", http.StatusOK)
+	var graphBody model.Graph
+	decodeResponse(t, graph, &graphBody)
+	if graph.Header().Get(snapshotHeader) != id || graphBody.Nodes[0].ID != "a" || graphBody.Nodes[1].Attributes["state"] != "running" {
+		t.Fatalf("graph did not use canonical snapshot: %v %s", graph.Header(), graph.Body.String())
+	}
+
+	for _, tc := range []struct {
+		query string
+		off   int
+		limit int
+		total int
+		ids   string
+	}{
+		{"", 0, 50, 3, "abc"},
+		{"?kind=container&offset=1&limit=1", 1, 1, 2, "c"},
+		{"?kind=nonexistent", 0, 50, 0, ""},
+		{"?offset=2147483647&limit=200", 2147483647, 200, 3, ""},
+	} {
+		page := request(t, h, http.MethodGet, "/api/v1/components"+tc.query, http.StatusOK)
+		var pageBody struct {
+			SnapshotID string       `json:"snapshot_id"`
+			Items      []model.Node `json:"items"`
+			Offset     int          `json:"offset"`
+			Limit      int          `json:"limit"`
+			Total      int          `json:"total"`
+		}
+		decodeResponse(t, page, &pageBody)
+		var ids strings.Builder
+		for _, n := range pageBody.Items {
+			ids.WriteString(n.ID)
+		}
+		if pageBody.SnapshotID != id || page.Header().Get(snapshotHeader) != id || pageBody.Items == nil ||
+			pageBody.Offset != tc.off || pageBody.Limit != tc.limit || pageBody.Total != tc.total || ids.String() != tc.ids {
+			t.Fatalf("components%s returned %+v", tc.query, pageBody)
+		}
+	}
+
+	for _, tc := range []struct {
+		node  string
+		count int
+	}{{"a", 1}, {"c", 0}} {
+		response := request(t, h, http.MethodGet, "/api/v1/impact?node="+tc.node, http.StatusOK)
+		var report struct {
+			analysis.Report
+			snapshotMetadata
+		}
+		decodeResponse(t, response, &report)
+		if response.Header().Get(snapshotHeader) != id || report.SnapshotID != id || report.CollectedAt != g.CollectedAt ||
+			report.Selected.ID != tc.node || report.Scenario != "failure" || report.Impacts == nil ||
+			len(report.Impacts) != tc.count || report.ObservedCount != tc.count || report.Coverage == nil || len(report.Warnings) == 0 {
+			t.Fatalf("impact report contract: %s", response.Body.String())
+		}
+	}
+}
+
+func TestAPIRejections(t *testing.T) {
+	h := Server{Graph: testGraph()}.Handler()
+	seen := make(map[string]bool)
+	for _, tc := range []struct {
+		method string
+		url    string
+		code   string
+		status int
+	}{
+		{"GET", "/api/v1/unknown", "route_not_found", 404},
+		{"POST", "/api/v1/health", "method_not_allowed", 405},
+		{"GET", "/api/v1/impact", "missing_node", 400},
+		{"GET", "/api/v1/impact?node=private-input", "invalid_selection", 400},
+		{"GET", "/api/v1/impact?node=a&scenario=private-input", "invalid_selection", 400},
+		{"GET", "/api/v1/impact?node=a&scenario=network_change", "invalid_selection", 400},
+		{"GET", "/api/v1/impact?node=a&node=b", "invalid_query", 400},
+		{"GET", "/api/v1/impact?node=a&private-input=b", "invalid_query", 400},
+		{"GET", "/api/v1/impact?node=%ZZ", "invalid_query", 400},
+		{"GET", "/api/v1/impact?node=%FF", "invalid_query", 400},
+		{"GET", "/api/v1/impact?node=%00", "invalid_query", 400},
+		{"GET", "/api/v1/impact?node=" + strings.Repeat("a", 257), "invalid_query", 400},
+		{"GET", "/api/v1/impact?node=a&scenario=" + strings.Repeat("a", 65), "invalid_query", 400},
+		{"GET", "/api/v1/status?" + strings.Repeat("&", maxQueryBytes+1), "invalid_query", 400},
+		{"GET", "/api/v1/graph?path=private-input", "invalid_query", 400},
+		{"GET", "/api/v1/components?offset=-1", "invalid_pagination", 400},
+		{"GET", "/api/v1/components?offset=2147483648", "invalid_pagination", 400},
+		{"GET", "/api/v1/components?limit=201", "invalid_pagination", 400},
+		{"GET", "/api/v1/components?limit=0", "invalid_pagination", 400},
+		{"GET", "/api/v1/components?limit=", "invalid_pagination", 400},
+	} {
+		w := request(t, h, tc.method, tc.url, tc.status)
+		var body apiError
+		decodeResponse(t, w, &body)
+		if body.Code != tc.code || body.Error == "" || body.Error != body.Message || body.RequestID != w.Header().Get(requestHeader) || seen[body.RequestID] ||
+			strings.Contains(w.Body.String(), "private-input") || strings.Contains(w.Body.String(), "untrusted-client-id") {
+			t.Fatalf("error contract for %s: %+v", tc.url, body)
+		}
+		if tc.status == http.StatusMethodNotAllowed && w.Header().Get("Allow") != "GET, HEAD" {
+			t.Fatalf("method error omitted Allow: %v", w.Header())
+		}
+		seen[body.RequestID] = true
+	}
+	invalid := Server{Graph: model.Graph{Origin: "private-input"}}.Handler()
+	w := request(t, invalid, http.MethodGet, "/api/v1/status", http.StatusServiceUnavailable)
+	var body apiError
+	decodeResponse(t, w, &body)
+	if body.Code != "snapshot_unavailable" || strings.Contains(w.Body.String(), "private-input") {
+		t.Fatalf("invalid snapshot leaked internals: %s", w.Body.String())
+	}
+}
+
+func TestSnapshotIdentityAndFreshness(t *testing.T) {
+	g := testGraph()
+	s := prepareSnapshot(g)
+	g.Nodes[0], g.Nodes[1] = g.Nodes[1], g.Nodes[0]
+	g.CollectedAt = "2026-12-07T07:00:00-05:00"
+	if id := prepareSnapshot(g).id; id != s.id {
+		t.Fatalf("equivalent normalized snapshots differ: %q versus %q", id, s.id)
+	}
+	g.Nodes[0].Name = "replacement"
+	if prepareSnapshot(g).id == s.id {
+		t.Fatal("snapshot ID did not change when graph content changed")
+	}
+	if m := s.metadata(s.captured.Add(30 * time.Second)); m.Freshness != "fresh" || m.AgeSeconds == nil || *m.AgeSeconds != 30 {
+		t.Fatalf("fresh snapshot: %+v", m)
+	}
+	if m := s.metadata(s.captured.Add(staleAfter)); m.Freshness != "stale" || m.AgeSeconds == nil || *m.AgeSeconds != 900 {
+		t.Fatalf("stale snapshot: %+v", m)
+	}
+	if m := s.metadata(s.captured.Add(-time.Second)); m.Freshness != "unknown" || m.AgeSeconds != nil {
+		t.Fatalf("future-dated snapshot: %+v", m)
+	}
+	g.Coverage[0].Stale = true
+	g.Coverage[0].ObservedAt = s.captured.Add(-time.Hour).Format(time.RFC3339)
+	if m := prepareSnapshot(g).metadata(s.captured); m.Freshness != "stale" || m.AgeSeconds == nil || *m.AgeSeconds != 0 {
+		t.Fatalf("recent capture with retained stale source: %+v", m)
+	}
+	g.Coverage[0].ObservedAt = s.captured.Add(time.Hour).Format(time.RFC3339)
+	if m := prepareSnapshot(g).metadata(s.captured); m.Freshness != "unknown" || m.AgeSeconds == nil || *m.AgeSeconds != 0 {
+		t.Fatalf("recent capture with future-dated source: %+v", m)
+	}
+	g.Origin = "synthetic-demo"
+	if m := prepareSnapshot(g).metadata(s.captured.Add(time.Hour)); m.Freshness != "demo" {
+		t.Fatalf("demo snapshot: %+v", m)
+	}
+	g.Origin = "unraid"
+	g.Nodes = nil
+	g.Edges = nil
+	g.Coverage[0].Status = "unavailable"
+	g.Coverage[0].ObservedAt = ""
+	g.Coverage[0].Stale = false
+	if m := prepareSnapshot(g).metadata(s.captured); m.Freshness != "unknown" || m.AgeSeconds != nil {
+		t.Fatalf("uncaptured placeholder: %+v", m)
+	}
+}
+
+func TestUnsafeHostRejected(t *testing.T) {
+	if err := Listen("0.0.0.0:12345", model.Graph{}); err == nil {
+		t.Fatal("accepted nonloopback")
+	}
+}

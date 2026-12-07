@@ -1,0 +1,131 @@
+# Implementation backlog — ordered executable tasks
+
+**Status legend:** `[x]` actually exists and has automated tests; `[ ]` planned. A document is not implementation. Do not skip acceptance criteria or advance a task merely because adjacent scaffolding exists.
+
+## Foundation and Phase 1: inventory discovery
+
+### IG-001 — Graph contract hardening (first Codex task)
+- [x] Add schema-driven validation against `schemas/graph.schema.json` in CI (Go implementation can remain stdlib; use isolated test tooling if a library is needed).
+- [x] Define and test stable identity, duplicate edge merging, evidence timestamps, canonical sorting and rejection of unknown fields until a schema migration is available.
+- [x] Add fixture tests for missing target, missing evidence, invalid confidence, cyclic dependency, ambiguous paths, mixed collectors and 1,000+ nodes.
+- **Accept:** all existing tests pass; a bad graph cannot reach analyzer or UI; all errors are actionable.
+
+### IG-002 — Core API contracts and errors
+- [x] Versioned responses, structured errors with request IDs, and query bounds.
+- [x] Stable `GET /api/v1/status`, `/graph`, `/components`, and `/impact` schemas.
+- [x] Snapshot identity and freshness on impact reports. HTTP analysis runs no host collection.
+- **Accept:** OpenAPI contract tests match implementation; invalid input returns JSON 400 with safe messages.
+
+### IG-003 — UI architecture and accessibility
+- [x] Frontend modules, search and type filters, freshness alerts and expandable evidence.
+- [x] Keyboard graph and directional list alternative. Chromium tests cover 320/768/1440 px.
+- [x] Chromium workflows and JavaScript-disabled fallback, using the browser protocol without an application dependency.
+- **Accept:** no graph element relies on color alone; no user-supplied string enters `innerHTML`.
+
+### IG-004 — Docker collector hardening
+- [ ] Read running AND stopped container configuration; verify actual and desired network attachments separately.
+- [x] Bounded Docker collection, partial inspect handling and unavailable-source reporting.
+- [x] Full Docker IDs and an allowlisted template excluding environment, labels, credentials and logs.
+- [ ] Resolve templates separately from runtime container state; distinguish template-only pending network assignments on 7.4.
+- **Accept:** sanitized real lab capture plus fixture tests; at least 2 containers with shared network and **no peer edge**.
+
+### IG-005 — Storage/path collector (critical correctness item)
+- [ ] Build authoritative pool / array / share inventory adapter; verify actual data source version-by-version.
+- [ ] Separate named pool, filesystem, device, user share, cache settings, mover policy, direct mount and path binding.
+- [ ] Handle `/mnt/user`, `/mnt/user0`, `/mnt/<pool>`, `/mnt/diskN`, absent paths, symlinks, Btrfs/ZFS and unmounted pools.
+- [x] Emit `hosted_on` only with Unraid and kernel evidence. Keep virtual and unresolved paths separate.
+- **Accept:** test cache_apps and cache_data, multi-pool share, share with mover, symbolic link; no false pool attribution.
+
+### IG-006 — Libvirt VM collector
+- [ ] Read-only VM domain metadata; parse disks, backing chains, virtual networks and auto-start without changing libvirt state.
+- [ ] Validate domain IDs, offline VMs, escaped XML, missing disk path, RBD/network volumes; do not fetch guest credentials.
+- **Accept:** fixture VM vdisk on cache_apps is found; VM under `/mnt/user/domains` remains ambiguous pending share resolution.
+
+### IG-007 — Unraid native API adapter
+- [ ] Negotiate GraphQL capabilities through documented schema/introspection for exact tested version; avoid hardcoded unverified queries.
+- [ ] Use scoped read permissions and local secret store; no key in logs, snapshots or browser.
+- [ ] Gracefully fallback to approved local collectors, report source coverage and distinguish duplicates.
+- **Accept:** documented integration run on named 7.2+ versions, no secrets leak and no GraphQL mutation request.
+
+### IG-008 — Scheduling, coverage and snapshot handoff
+- [ ] Collector coordinator, deadlines, jitter, backoff, single-flight, cancellation, partial source status and staleness.
+- [x] Retain complete source snapshots after partial refresh, and mark retained observations stale.
+- [x] Manual rate limiting and separate privileged capture and unprivileged analysis processes.
+- **Accept:** simulated collector timeout leaves last-good data intact and flags it stale.
+
+## Phase 2: preflight / scenario engine
+
+### IG-009 — Scenario semantics
+- [x] Separate failure, removal, update, migration, path change and network change.
+- [x] Scenario-specific impact mechanisms, assumptions, and manual checks.
+- **Accept:** changing port on proxy differs from failing cache pool; tables in phase spec pass.
+
+### IG-010 — Dependency evidence engine
+- [ ] Add validated explicit endpoint rules, reverse proxy targets, controlled user attestations, inferred rule provenance.
+- [ ] Confidence propagation, preferred evidence path, alternatives, confidence changes when evidence stale.
+- **Accept:** no dependency just because two containers share a network; inferred paths never labeled observed.
+
+### IG-011 — Config lints and blockers
+- [ ] Read-only checks for missing bind path, inconsistent volume permissions evidence (metadata only), port conflicts, missing required devices, missing Docker networks, VM disk absence, duplicate static IP (where authoritative).
+- [x] Findings with rule IDs, severity, component IDs, available timestamped evidence and manual action.
+- **Accept:** false-positive and partial-data cases in test matrix.
+
+### IG-012 — Risk/freshness/coverage UX
+- [ ] Calibrate severity with user-selected criticality and scenario; keep transparent non-probability language.
+- [ ] Always show unknown coverage and changed-since-capture badge.
+- **Accept:** no 'safe' verdict when critical collector source unavailable.
+
+### IG-013 — Export/share offline plan (read-only)
+- [x] Browser-local JSON and Markdown report export with redaction by default.
+- [ ] Include evidence timestamps, graph hash, source freshness and unknowns.
+- **Accept:** deterministic report from the same snapshot/scenario.
+
+## Phase 3: configuration history and correlation
+
+### IG-014 — Durable local snapshot store
+- [ ] SQLite schema/migrations, transactions, schema versions, retention by count/size/time; non-USB state path.
+- [x] Dev preview has atomic JSON history with digest validation, retention by count and size, and an optional private directory through the CLI.
+- [ ] Atomic write + restore after reboot, corruption check, timezone-safe timestamps.
+- **Accept:** power-loss simulation, migration tests, bounded storage.
+
+### IG-015 — Semantic diff engine
+- [x] Classify semantic resource and edge changes, ignore transient state, and suppress removals after incomplete captures.
+- [ ] Detect named-pool migration and Docker image/digest, mount and network changes.
+- **Accept:** deterministic cross-order diff, no spurious change on collector order.
+
+### IG-016 — Event correlation and timeline
+- [ ] Combine health events, Docker state changes and snapshot diff windows; record assumptions.
+- [ ] Return `suspected` rather than `caused_by` unless a verified causal proof exists.
+- **Accept:** synthetic failure case points to relevant change with supporting evidence; coincidental change remains uncertain.
+
+## Phase 4: recovery readiness and guided planning
+
+### IG-017 — Backup and restore evidence catalog
+- [ ] Passive catalog of manual backup manifests and supported backup tool metadata; status unknown until verified.
+- [x] CLI catalog matches exact artifact SHA-256, dependency scope, location, timestamps, and successful drill results.
+- **Accept:** backup exists but not tested → `backup_present_unverified`, not `verified_restore`.
+
+### IG-018 — Guided recovery plans and safe approval model
+- [ ] Render dependency-ordered manual steps with prerequisite checks, downtime notes, verification, rollback checkpoint and explicit abort conditions.
+- [ ] Export signed plan/report checksum; audit who generated plans (authenticated integration only).
+- [x] Manual checklist with unresolved-order warnings and no storage or workload operations.
+- **Accept:** cache pool plan warns about moving appdata and checks restores; never offers one-click format/destroy.
+
+## Release engineering & integration
+
+### IG-019 — Unraid 7 native adapter and packaging
+- [ ] Authenticated WebGUI integration, permissions, read-only backend isolation, CSRF posture, secure same-origin proxy.
+- [x] Dev package uses the native authenticated PHP gateway, fixed local worker, privilege drop and versioned browser assets.
+- [ ] `.plg` + package checksum/signature, safe upgrade/uninstall, boot/persistence, offline reinstall, lab verification.
+- [x] Dev manifest uses SHA-256 and has isolated vendor lifecycle coverage. Live host qualification remains pending.
+- **Accept:** fresh install/uninstall and upgrade tested across supported Unraid versions, no public unauthenticated listener.
+
+### IG-020 — Hardening and distributable beta
+- [ ] Vulnerability scan, permission audit, filesystem write audit, memory/CPU benchmarks, stress and fuzzing.
+- [ ] Support matrix, recovery guide, changelog, reproducible builds, rollback package.
+- **Accept:** all release gates in `docs/testing/TEST_PLAN.md` pass in disposable lab.
+
+### IG-021 — Unraid 8 SDK adapter (deferred)
+- [ ] Once SDK manifests and permissions are publicly documented, create version adapter without rewriting analysis core.
+- [ ] Support native Compose resources if the official API exposes them.
+- **Accept:** authenticated plugin install, declared permissions, green Unraid 8 beta suite; never infer SDK behavior from announcements.

@@ -1,0 +1,15 @@
+{
+  "schema_version":"1.0", "collected_at":"2026-10-15T08:00:00Z", "origin":"synthetic-test",
+  "nodes":[
+    {"id":"container:plex","kind":"container","name":"Plex"},
+    {"id":"mount:/mnt/user/appdata/plex","kind":"storage_path","name":"/mnt/user/appdata/plex"},
+    {"id":"share:appdata","kind":"share","name":"appdata"},
+    {"id":"pool:cache_apps","kind":"pool","name":"cache_apps"}
+  ],
+  "edges":[
+    {"from":"container:plex","to":"mount:/mnt/user/appdata/plex","relation":"mounts","confidence":"observed","evidence":[{"source":"test docker inspect","detail":"Bind /mnt/user/appdata/plex -> /config"}]},
+    {"from":"mount:/mnt/user/appdata/plex","to":"share:appdata","relation":"hosted_on","confidence":"observed","evidence":[{"source":"test share parse","detail":"Share appdata is a virtual user share"}]}
+  ],
+  "coverage":[{"source":"share-backend-resolution","status":"unavailable","detail":"No authoritative backing pool mapping"}],
+  "warnings":["The appdata user share may span multiple backing storage devices; no direct path to cache_apps is proven."]
+}

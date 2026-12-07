@@ -1,0 +1,13 @@
+{
+  "schema_version": "1.0", "collected_at": "2026-10-15T08:00:00Z", "origin": "synthetic-test",
+  "nodes": [
+    {"id":"container:a","kind":"container","name":"App A"},
+    {"id":"container:b","kind":"container","name":"App B"},
+    {"id":"network:bridge","kind":"network","name":"bridge"}
+  ],
+  "edges": [
+    {"from":"container:a","to":"network:bridge","relation":"attached_to","confidence":"observed","evidence":[{"source":"test","detail":"App A joined bridge"}]},
+    {"from":"container:b","to":"network:bridge","relation":"attached_to","confidence":"observed","evidence":[{"source":"test","detail":"App B joined bridge"}]}
+  ],
+  "coverage": [{"source":"docker","status":"demo"}]
+}

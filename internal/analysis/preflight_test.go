@@ -1,0 +1,179 @@
+package analysis
+
+import (
+	"encoding/json"
+	"fmt"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/alexphillips-dev/ImpactGuard/internal/model"
+)
+
+func TestScenarioMechanismsAndScope(t *testing.T) {
+	g := fixture()
+	g.Coverage = []model.Coverage{{Source: "test", Status: "complete"}}
+	g.Nodes = append(g.Nodes, model.Node{ID: "network-attachment", Kind: "container", Name: "attachment"})
+	ev := []model.Evidence{{Source: "test", Detail: "explicit observed network attachment in test"}}
+	g.Edges = append(g.Edges, model.Edge{From: "network-attachment", To: "pool", Relation: "attached_to", Confidence: "observed", Evidence: ev})
+	failed, err := Analyze(g, "pool", "failure")
+	if err != nil {
+		t.Fatal(err)
+	}
+	moved, err := Analyze(g, "pool", "path_change")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if failed.Assessment.Mechanism != "availability_loss" || moved.Assessment.Mechanism != "storage_path_change" {
+		t.Fatalf("scenario explanations did not vary: %v %v", failed.Assessment, moved.Assessment)
+	}
+	if failed.ObservedCount != 3 || moved.ObservedCount != 2 || len(moved.Findings) == 0 {
+		t.Fatalf("scenario exclusions or manual checks missing: failure observed %d, path change observed %d, findings %v",
+			failed.ObservedCount, moved.ObservedCount, moved.Findings)
+	}
+	if moved.Impacts[0].Mechanism != "storage_access" || moved.Impacts[1].Mechanism != "downstream_dependency" ||
+		moved.Impacts[2].Classification != "inferred" || moved.Impacts[2].Assumption == "" {
+		t.Fatalf("unexpected paths: %+v", moved.Impacts)
+	}
+}
+
+func TestDesiredNetworkAssignmentAndBackupLinksDoNotPropagate(t *testing.T) {
+	g := model.Graph{
+		Nodes: []model.Node{
+			{ID: "a", Name: "A", Kind: "container"},
+			{ID: "b", Name: "B", Kind: "container"},
+			{ID: "n", Name: "Network", Kind: "network"},
+			{ID: "backup", Name: "Backup", Kind: "backup"},
+		},
+		Coverage: []model.Coverage{{Source: "docker", Status: "complete"}},
+	}
+	ev := []model.Evidence{{Source: "docker inspect", Detail: "configured; not active"}}
+	g.Edges = []model.Edge{
+		{From: "a", To: "n", Relation: "configured_for", Confidence: "observed", Evidence: ev},
+		{From: "b", To: "n", Relation: "attached_to", Confidence: "observed", Evidence: ev},
+		{From: "a", To: "backup", Relation: "protected_by", Confidence: "observed", Evidence: ev},
+	}
+	report, err := Analyze(g, "n", "network_change")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if report.ObservedCount != 1 || report.Impacts[0].ID != "b" || countRule(report, "IG-NETWORK-001") != 1 {
+		t.Fatalf("wrong impact or preflight classification: %+v", report)
+	}
+	report, err = Analyze(g, "backup", "failure")
+	if err != nil || report.ObservedCount != 0 || report.InferredCount != 0 {
+		t.Fatalf("backup association propagated into an outage: %+v, %v", report, err)
+	}
+}
+
+func TestUnclassifiedAndIncompleteDoNotReportKnownLowRisk(t *testing.T) {
+	g := fixture()
+	g.Edges = append(g.Edges, model.Edge{From: "db", To: "other", Relation: "same_author", Confidence: "observed",
+		Evidence: []model.Evidence{{Source: "fixture", Detail: "invented custom relation"}}})
+	g.Coverage = []model.Coverage{{Source: "docker", Status: "partial", Stale: true}}
+	report, err := Analyze(g, "other", "failure")
+	if err != nil || report.Risk != "unknown" || report.ObservedCount != 0 || countRule(report, "IG-COVERAGE-001") != 1 ||
+		!slices.ContainsFunc(report.Warnings, func(warning string) bool { return strings.Contains(warning, "relationship types") }) {
+		t.Fatalf("incomplete or unsupported evidence improperly scored: %+v, %v", report, err)
+	}
+}
+
+func TestStoragePreflightUsesKnownResolutionAndScope(t *testing.T) {
+	g := fixture()
+	g.Nodes = append(g.Nodes,
+		model.Node{ID: "disk-path", Name: "/mnt/fast/domains/example.img", Kind: "storage_path", Attributes: map[string]string{"storage_resolution": "missing"}},
+		model.Node{ID: "virtual-path", Name: "/mnt/user/domains/example.img", Kind: "storage_path", Attributes: map[string]string{"storage_resolution": "virtual_share"}},
+		model.Node{ID: "unrelated-path", Name: "/mnt/fast/unused", Kind: "storage_path", Attributes: map[string]string{"storage_resolution": "missing"}},
+		model.Node{ID: "vm", Name: "Guest", Kind: "vm"})
+	ev := []model.Evidence{{Source: "libvirt", Detail: "disk source"}}
+	g.Edges = append(g.Edges,
+		model.Edge{From: "vm", To: "disk-path", Relation: "disk_on", Confidence: "observed", Evidence: ev},
+		model.Edge{From: "vm", To: "virtual-path", Relation: "disk_on", Confidence: "observed", Evidence: ev})
+	g.Coverage = []model.Coverage{{Source: "storage-path-resolution", Status: "partial", ObservedAt: "2026-12-07T19:00:00Z"}}
+	report, err := Analyze(g, "vm", "migration")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if countRule(report, "IG-STORAGE-001") != 1 || countRule(report, "IG-STORAGE-002") != 1 ||
+		countRule(report, "IG-RECOVERY-001") != 1 || report.Risk != "high" || report.Findings[0].ComponentIDs[0] != "disk-path" {
+		t.Fatalf("preflight missed known missing/virtual paths or included unrelated storage: %+v", report.Findings)
+	}
+	g.Coverage[0].Stale = true
+	report, err = Analyze(g, "vm", "migration")
+	if err != nil || countRule(report, "IG-STORAGE-001") != 0 || countRule(report, "IG-STORAGE-002") != 2 || report.Risk != "unknown" {
+		t.Fatalf("stale path promoted to blocker: %+v, %v", report, err)
+	}
+}
+
+func TestPortsRequireActiveSameHostOverlap(t *testing.T) {
+	g := fixture()
+	g.Coverage = []model.Coverage{{Source: "docker", Status: "complete"}}
+	for i := range g.Nodes {
+		switch g.Nodes[i].ID {
+		case "db":
+			g.Nodes[i].Attributes = map[string]string{"ports_configured": `{"80/tcp":[{"HostIP":"192.0.2.1","HostPort":"8080"}], "53/udp":[{"HostIP":"2001:db8::1","HostPort":"5353"}]}`}
+		case "web":
+			g.Nodes[i].Attributes = map[string]string{"state": "running", "ports_live": `{"80/tcp":[{"HostIP":"0.0.0.0","HostPort":"8080"}]}`}
+		case "other":
+			g.Nodes[i].Attributes = map[string]string{"state": "running", "ports_live": `{"80/tcp":[{"HostIP":"192.0.2.2","HostPort":"8080"},{"HostIP":"::","HostPort":"8080"},{"HostIP":"","HostPort":"8080"}],"80/udp":[{"HostIP":"192.0.2.1","HostPort":"8080"}]}`}
+		}
+	}
+	report, err := Analyze(g, "db", "update")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(report.Findings) != 1 || report.Findings[0].RuleID != "IG-NETWORK-002" || report.Findings[0].ComponentIDs[1] != "web" {
+		t.Fatalf("expected only active matching binding: %+v", report.Findings)
+	}
+	g.Coverage[0].Stale = true
+	report, err = Analyze(g, "db", "update")
+	if err != nil || countRule(report, "IG-NETWORK-002") != 0 {
+		t.Fatalf("stale binding generated asserted overlap: %+v, %v", report.Findings, err)
+	}
+}
+
+func TestLargeImpactRetainsCountsAndBoundsDetails(t *testing.T) {
+	const dependents = 1200
+	graph := model.Graph{Nodes: []model.Node{{ID: "root", Name: "root", Kind: "service"}}}
+	parent := "root"
+	for i := 1; i <= dependents; i++ {
+		id := fmt.Sprintf("service:%04d", i)
+		graph.Nodes = append(graph.Nodes, model.Node{ID: id, Name: id, Kind: "service"})
+		graph.Edges = append(graph.Edges, model.Edge{From: id, To: parent, Relation: "requires", Confidence: "observed",
+			Evidence: []model.Evidence{{Source: "test", Detail: "configuration " + id}}})
+		parent = id
+	}
+	first, err := Analyze(graph, "root", "failure")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first.ObservedCount != dependents || len(first.Impacts) != maxDetailedImpacts || !first.DetailsLimited {
+		t.Fatalf("large graph count or size mismatch: observed %d, details %d", first.ObservedCount, len(first.Impacts))
+	}
+	item := first.Impacts[maxDetailedPathNodes+1]
+	if !item.PathTruncated || !item.EvidenceTruncated || item.Path[len(item.Path)-1] != "root" ||
+		len(item.Path) != maxDetailedPathNodes || len(item.Evidence) != maxEvidencePerImpact {
+		t.Fatalf("abbreviated path lost selected prerequisite or truncation state: %+v", item)
+	}
+	slices.Reverse(graph.Edges)
+	slices.Reverse(graph.Nodes)
+	second, err := Analyze(graph, "root", "failure")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, _ := json.Marshal(first)
+	b, _ := json.Marshal(second)
+	if string(a) != string(b) {
+		t.Fatal("reordered graph changed deterministic report")
+	}
+}
+
+func countRule(report Report, rule string) int {
+	count := 0
+	for _, finding := range report.Findings {
+		if finding.RuleID == rule {
+			count++
+		}
+	}
+	return count
+}

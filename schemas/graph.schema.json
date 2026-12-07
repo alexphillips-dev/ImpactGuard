@@ -1,0 +1,23 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://impactguard.local/schemas/graph.schema.json",
+  "title": "ImpactGuard normalized graph v1.0",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "collected_at", "origin", "nodes", "edges"],
+  "properties": {
+    "schema_version": {"const": "1.0"},
+    "collected_at": {"type": "string", "format": "date-time"},
+    "origin": {"type": "string", "minLength": 1},
+    "nodes": {"type": "array", "items": {"$ref": "#/$defs/node"}},
+    "edges": {"type": "array", "items": {"$ref": "#/$defs/edge"}},
+    "coverage": {"type": "array", "items": {"$ref": "#/$defs/coverage"}},
+    "warnings": {"type": "array", "items": {"type": "string"}}
+  },
+  "$defs": {
+    "node": {"type": "object", "additionalProperties": false, "required": ["id","kind","name"], "properties": {"id": {"type":"string","minLength":1,"maxLength":256}, "kind": {"type":"string","minLength":1}, "name": {"type":"string","minLength":1}, "criticality": {"enum":["high","normal","low", ""]}, "attributes": {"type":"object", "additionalProperties":{"type":"string"}}}},
+    "evidence": {"type": "object", "additionalProperties": false, "required": ["source","detail"], "properties": {"source":{"type":"string","minLength":1}, "detail":{"type":"string","minLength":1}, "observed_at":{"type":"string","format":"date-time"}}},
+    "edge": {"type":"object", "additionalProperties":false, "required":["from","to","relation","confidence","evidence"],"properties":{"from":{"type":"string","minLength":1},"to":{"type":"string","minLength":1},"relation":{"type":"string","minLength":1},"confidence":{"enum":["observed","inferred"]},"evidence":{"type":"array","minItems":1,"items":{"$ref":"#/$defs/evidence"}}}},
+    "coverage": {"type":"object","additionalProperties":false,"required":["source","status"],"properties":{"source":{"type":"string","minLength":1},"status":{"enum":["complete","partial","unavailable","demo"]},"detail":{"type":"string"},"observed_at":{"type":"string","format":"date-time"},"stale":{"type":"boolean"}}}
+  }
+}

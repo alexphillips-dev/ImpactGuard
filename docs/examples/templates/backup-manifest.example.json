@@ -1,0 +1,13 @@
+{
+  "schema_version": "draft-0.1",
+  "status": "example_not_verified",
+  "record_id": "example-appdata-2026-10-15",
+  "source_component": "pool:cache_apps",
+  "covered_paths": ["/mnt/cache_apps/appdata"],
+  "backup_artifact_label": "appdata backup file (synthetic)",
+  "backup_timestamp": "2026-10-15T01:00:00Z",
+  "backup_location": "example-offsite-destination",
+  "backup_validated": false,
+  "restore_test": null,
+  "notes": "This example does not prove a backup exists or that restoration works."
+}

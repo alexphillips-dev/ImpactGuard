@@ -1,0 +1,10 @@
+{
+  "schema_version":"1.0", "collected_at":"2026-10-15T08:00:00Z", "origin":"synthetic-test",
+  "nodes":[{"id":"service:a","kind":"service","name":"A"},{"id":"service:b","kind":"service","name":"B"},{"id":"service:c","kind":"service","name":"C"}],
+  "edges":[
+    {"from":"service:a","to":"service:b","relation":"requires","confidence":"observed","evidence":[{"source":"test","detail":"A references B"}]},
+    {"from":"service:b","to":"service:c","relation":"requires","confidence":"inferred","evidence":[{"source":"test","detail":"B may reference C"}]},
+    {"from":"service:c","to":"service:a","relation":"requires","confidence":"observed","evidence":[{"source":"test","detail":"C references A"}]}
+  ],
+  "coverage":[{"source":"synthetic","status":"demo"}]
+}

@@ -1,0 +1,129 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
+if (( $# > 1 )); then
+    printf '%s\n' 'Usage: bash scripts/test-unraid-package.sh [output directory]' >&2
+    exit 2
+fi
+output=${1:-$root}
+
+python3 - "$output" "$root" <<'PY'
+import hashlib
+import re
+import struct
+import subprocess
+import sys
+import tarfile
+import xml.etree.ElementTree as xml
+from pathlib import Path
+
+output, root = map(Path, sys.argv[1:])
+base = "https://raw.githubusercontent.com/alexphillips-dev/ImpactGuard/dev"
+web = "usr/local/emhttp/plugins/impactguard"
+libexec = "usr/local/libexec/impactguard"
+installer = (output / "impactguard.plg").read_bytes()
+if b"<!DOCTYPE" in installer or b"@@VERSION@@" in installer or b"@@SHA256@@" in installer:
+    raise SystemExit("Manifest contains unsupported XML declarations or unexpanded placeholders")
+manifest = xml.fromstring(installer)
+version = manifest.get("version", "")
+if re.fullmatch(r"\d{4}\.\d{2}\.\d{2}\.\d{2}", version) is None:
+    raise SystemExit("Manifest has an invalid version")
+if manifest.tag != "PLUGIN" or any(
+    manifest.get(key) != value
+    for key, value in {
+        "name": "impactguard",
+        "launch": "Settings/ImpactGuard",
+        "min": "7.2.9",
+        "pluginURL": f"{base}/impactguard.plg",
+    }.items()
+):
+    raise SystemExit("Manifest identifies the wrong channel, system, or WebGUI entry")
+
+archive_name = f"impactguard-{version}-x86_64-1.txz"
+steps = manifest.findall("FILE")
+if len(steps) != 4 or [step.get("Run") for step in steps] != ["/bin/bash", None, "/bin/bash", "/bin/bash"]:
+    raise SystemExit("Manifest must check compatibility, fetch, activate, and remove in order")
+if [step.get("Method") for step in steps] != [None, None, None, "remove"]:
+    raise SystemExit("Manifest has incorrect lifecycle methods")
+for step in (steps[0], steps[2], steps[3]):
+    shell = step.findtext("INLINE", "")
+    if not shell.strip():
+        raise SystemExit("Missing manifest script")
+    subprocess.run(["bash", "-n"], input=shell.encode(), check=True)
+
+asset = steps[1]
+if asset.get("Name") != f"/boot/config/plugins/impactguard/{archive_name}":
+    raise SystemExit("Manifest payload cache is outside the plugin namespace")
+if asset.findtext("URL") != f"{base}/archive/{archive_name}":
+    raise SystemExit("Manifest payload URL does not match the dev channel and version")
+archive = output / "archive" / archive_name
+with archive.open("rb") as stream:
+    digest = hashlib.file_digest(stream, "sha256").hexdigest()
+if asset.findtext("SHA256") != digest:
+    raise SystemExit("Manifest does not match the archive SHA-256")
+if archive.with_name(f"{archive_name}.sha256").read_text() != f"{digest}  {archive_name}\n":
+    raise SystemExit("Published checksum does not match the archive")
+
+static = root / "internal/server/static"
+expected = {
+    "install/slack-desc",
+    f"{libexec}/impactguard",
+    f"{libexec}/index.html",
+    f"{libexec}/LICENSE",
+    f"{libexec}/version",
+    f"{web}/ImpactGuard.page",
+    f"{web}/api.php",
+    f"{web}/bridge.php",
+}
+assets_dir = f"{web}/assets/{version}"
+expected.update(f"{assets_dir}/{asset.name}" for asset in static.iterdir() if asset.suffix in {".js", ".css"})
+expected_directories = {web, f"{web}/assets", assets_dir, libexec}
+with tarfile.open(archive, "r:xz") as package:
+    seen_files, seen_dirs = set(), set()
+    for member in package:
+        name = member.name
+        if member.uid != 0 or member.gid != 0:
+            raise SystemExit(f"Unexpected archive owner for {name}")
+        if member.isdir():
+            if name not in expected_directories or name in seen_dirs or member.mode != 0o755:
+                raise SystemExit(f"Unexpected directory or attributes for {name}")
+            seen_dirs.add(name)
+            continue
+        if not member.isfile() or name not in expected or name in seen_files:
+            raise SystemExit(f"Unexpected or duplicate package member {name}")
+        mode = 0o755 if name == f"{libexec}/impactguard" else 0o644
+        if member.mode != mode:
+            raise SystemExit(f"Unexpected archive permissions for {name}")
+        seen_files.add(name)
+    if seen_files != expected or seen_dirs != expected_directories:
+        raise SystemExit("Package is missing expected files or directories")
+
+    for name in ("ImpactGuard.page", "api.php", "bridge.php"):
+        source = (root / "integrations/unraid7/web" / name).read_bytes().replace(b"\r\n", b"\n")
+        if package.extractfile(f"{web}/{name}").read() != source:
+            raise SystemExit(f"Packaged {name} differs from the reviewed source")
+    page = package.extractfile(f"{web}/ImpactGuard.page").read()
+    header, separator, _ = page.partition(b"\n---\n")
+    if not separator or b'Menu="Utilities"' not in header or b'Markdown="false"' not in header:
+        raise SystemExit("Native page does not use the WebGUI Settings/Utilities page format")
+    for asset in static.iterdir():
+        if asset.suffix in {".js", ".css"} and package.extractfile(f"{assets_dir}/{asset.name}").read() != asset.read_bytes():
+            raise SystemExit(f"Packaged asset {asset.name} differs from the reviewed source")
+    if package.extractfile(f"{libexec}/index.html").read() != (static / "index.html").read_bytes():
+        raise SystemExit("Packaged browser document differs from the reviewed source")
+    if package.extractfile(f"{libexec}/LICENSE").read() != (root / "LICENSE").read_bytes():
+        raise SystemExit("Packaged license differs from repository license")
+    if package.extractfile(f"{libexec}/version").read() != f"{version}\n".encode():
+        raise SystemExit("Installed version marker does not match the manifest version")
+
+    binary = package.extractfile(f"{libexec}/impactguard").read()
+    if binary[:6] != b"\x7fELF\x02\x01" or struct.unpack_from("<H", binary, 18)[0] != 62:
+        raise SystemExit("Packaged binary must be Linux ELF64 little-endian x86-64")
+    table_offset = struct.unpack_from("<Q", binary, 32)[0]
+    entry_size, count = struct.unpack_from("<HH", binary, 54)
+    if any(struct.unpack_from("<I", binary, table_offset + i * entry_size)[0] == 3 for i in range(count)):
+        raise SystemExit("Packaged binary requires a dynamic ELF interpreter")
+
+print(f"Verified {archive_name}, SHA-256 {digest}, manifest lifecycle, and packaged source")
+PY

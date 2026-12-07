@@ -1,0 +1,254 @@
+openapi: 3.1.0
+info:
+  title: ImpactGuard development API
+  version: 0.1.0
+  description: Read-only API over a captured graph. The standalone listener binds to loopback.
+servers:
+  - url: http://127.0.0.1:8787
+paths:
+  /api/v1/health:
+    get:
+      operationId: getHealth
+      responses:
+        '200':
+          description: Local API health
+          headers:
+            X-Request-ID: {$ref: '#/components/headers/RequestID'}
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status, mode, read_only, origin]
+                properties:
+                  status: {const: ok}
+                  mode: {const: demo-or-local}
+                  read_only: {const: true}
+                  origin: {type: string}
+        '400': {$ref: '#/components/responses/APIError'}
+        '503': {$ref: '#/components/responses/APIError'}
+  /api/v1/status:
+    get:
+      operationId: getStatus
+      responses:
+        '200':
+          description: Coverage and freshness of the captured graph
+          headers:
+            X-Request-ID: {$ref: '#/components/headers/RequestID'}
+            X-ImpactGuard-Snapshot-ID: {$ref: '#/components/headers/SnapshotID'}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Status'}
+        '400': {$ref: '#/components/responses/APIError'}
+        '503': {$ref: '#/components/responses/APIError'}
+  /api/v1/graph:
+    get:
+      operationId: getGraph
+      summary: Retrieve the current normalized graph
+      responses:
+        '200':
+          description: Normalized graph with its capture identity in the response headers
+          headers:
+            X-Request-ID: {$ref: '#/components/headers/RequestID'}
+            X-ImpactGuard-Snapshot-ID: {$ref: '#/components/headers/SnapshotID'}
+          content:
+            application/json:
+              schema: {$ref: './graph.schema.json'}
+        '400': {$ref: '#/components/responses/APIError'}
+        '503': {$ref: '#/components/responses/APIError'}
+  /api/v1/components:
+    get:
+      operationId: getComponents
+      summary: List components ordered by stable node ID
+      parameters:
+        - name: kind
+          in: query
+          description: Case-sensitive exact kind, up to 64 UTF-8 bytes. An omitted or empty kind includes all components.
+          schema: {type: string, maxLength: 64}
+        - name: offset
+          in: query
+          description: Zero-based offset within the filtered inventory.
+          schema: {type: integer, minimum: 0, maximum: 2147483647, default: 0}
+        - name: limit
+          in: query
+          description: Maximum number of components on this page.
+          schema: {type: integer, minimum: 1, maximum: 200, default: 50}
+      responses:
+        '200':
+          description: A page of matching components. A valid kind with no matches returns an empty page.
+          headers:
+            X-Request-ID: {$ref: '#/components/headers/RequestID'}
+            X-ImpactGuard-Snapshot-ID: {$ref: '#/components/headers/SnapshotID'}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ComponentPage'}
+        '400': {$ref: '#/components/responses/APIError'}
+        '503': {$ref: '#/components/responses/APIError'}
+  /api/v1/impact:
+    get:
+      operationId: analyzeImpact
+      parameters:
+        - name: node
+          in: query
+          required: true
+          description: An existing component ID, up to 256 UTF-8 bytes.
+          schema: {type: string, minLength: 1, maxLength: 256}
+        - name: scenario
+          in: query
+          description: An omitted or empty scenario uses failure.
+          schema:
+            type: string
+            enum: ['', failure, remove, update, migration, path_change, network_change]
+            default: failure
+      responses:
+        '200':
+          description: Impact report for the current snapshot
+          headers:
+            X-Request-ID: {$ref: '#/components/headers/RequestID'}
+            X-ImpactGuard-Snapshot-ID: {$ref: '#/components/headers/SnapshotID'}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Report'}
+        '400': {$ref: '#/components/responses/APIError'}
+        '503': {$ref: '#/components/responses/APIError'}
+components:
+  headers:
+    RequestID:
+      description: An opaque server-generated identifier for the request
+      schema: {$ref: '#/components/schemas/RequestID'}
+    SnapshotID:
+      description: SHA-256 of the normalized graph JSON, excluding the response newline
+      schema: {$ref: '#/components/schemas/SnapshotID'}
+  responses:
+    APIError:
+      description: A structured error with a safe user-facing message
+      headers:
+        X-Request-ID: {$ref: '#/components/headers/RequestID'}
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/APIError'}
+  schemas:
+    RequestID:
+      type: string
+      pattern: '^[a-f0-9]{32}$'
+    SnapshotID:
+      type: string
+      pattern: '^[a-f0-9]{64}$'
+    APIError:
+      type: object
+      required: [error, code, message, request_id]
+      properties:
+        error: {type: string}
+        code:
+          type: string
+          enum: [invalid_query, missing_node, invalid_selection, invalid_pagination, route_not_found, method_not_allowed, snapshot_unavailable]
+        message: {type: string}
+        request_id: {$ref: '#/components/schemas/RequestID'}
+    SnapshotMetadata:
+      type: object
+      required: [snapshot_id, collected_at, age_seconds, freshness]
+      properties:
+        snapshot_id: {$ref: '#/components/schemas/SnapshotID'}
+        collected_at: {type: string, format: date-time}
+        age_seconds: {type: [integer, 'null'], minimum: 0}
+        freshness: {type: string, enum: [fresh, stale, demo, unknown]}
+    Warnings:
+      type: array
+      items: {type: string}
+    Coverage:
+      type: array
+      items: {$ref: './graph.schema.json#/$defs/coverage'}
+    Status:
+      allOf:
+        - $ref: '#/components/schemas/SnapshotMetadata'
+        - type: object
+          required: [origin, schema_version, coverage, node_count, edge_count]
+          properties:
+            origin: {type: string}
+            schema_version: {const: '1.0'}
+            coverage: {$ref: '#/components/schemas/Coverage'}
+            node_count: {type: integer, minimum: 0}
+            edge_count: {type: integer, minimum: 0}
+            warnings: {$ref: '#/components/schemas/Warnings'}
+    ComponentPage:
+      type: object
+      required: [snapshot_id, items, offset, limit, total]
+      properties:
+        snapshot_id: {$ref: '#/components/schemas/SnapshotID'}
+        items:
+          type: array
+          maxItems: 200
+          items: {$ref: './graph.schema.json#/$defs/node'}
+        offset: {type: integer, minimum: 0, maximum: 2147483647}
+        limit: {type: integer, minimum: 1, maximum: 200}
+        total: {type: integer, minimum: 0}
+    Impacted:
+      type: object
+      required: [id, name, kind, classification, depth, path, evidence]
+      properties:
+        id: {type: string}
+        name: {type: string}
+        kind: {type: string}
+        classification: {type: string, enum: [observed, inferred]}
+        depth: {type: integer, minimum: 1}
+        path: {type: array, items: {type: string}}
+        evidence: {type: array, items: {$ref: './graph.schema.json#/$defs/evidence'}}
+        mechanism: {type: string}
+        assumption: {type: string}
+        path_truncated: {type: boolean}
+        evidence_truncated: {type: boolean}
+    Assessment:
+      type: object
+      required: [mechanism, assumption, manual_checks]
+      properties:
+        mechanism: {type: string}
+        assumption: {type: string}
+        manual_checks: {$ref: '#/components/schemas/Warnings'}
+    Finding:
+      type: object
+      required: [rule_id, kind, severity, component_ids, check_status, evidence, manual_action, auto_fix_available]
+      properties:
+        rule_id: {type: string}
+        kind: {type: string}
+        severity: {type: string, enum: [blocker, warning, info]}
+        component_ids: {$ref: '#/components/schemas/Warnings'}
+        check_status: {type: string, enum: [observed, unknown]}
+        evidence: {type: array, items: {$ref: './graph.schema.json#/$defs/evidence'}}
+        manual_action: {type: string}
+        auto_fix_available: {const: false}
+    Recovery:
+      type: object
+      required: [scope_id, selected, collected_at, scenario, readiness, basis, restore_order, unresolved_order, external_prerequisites, checks, coverage]
+      properties:
+        scope_id: {$ref: '#/components/schemas/SnapshotID'}
+        selected: {type: string}
+        collected_at: {type: string, format: date-time}
+        scenario: {type: string}
+        readiness: {type: string, enum: [unknown, backup_present_unverified, verified_restore]}
+        basis: {type: string}
+        restore_order: {$ref: '#/components/schemas/Warnings'}
+        unresolved_order: {$ref: '#/components/schemas/Warnings'}
+        external_prerequisites: {$ref: '#/components/schemas/Warnings'}
+        checks: {$ref: '#/components/schemas/Warnings'}
+        coverage: {$ref: '#/components/schemas/Coverage'}
+    Report:
+      allOf:
+        - $ref: '#/components/schemas/SnapshotMetadata'
+        - type: object
+          required: [selected, scenario, risk, risk_score, risk_explanation, observed_count, inferred_count, by_kind, impacts, coverage, assessment, findings, recovery, disclaimer]
+          properties:
+            selected: {$ref: './graph.schema.json#/$defs/node'}
+            scenario: {type: string, enum: [failure, remove, update, migration, path_change, network_change]}
+            risk: {type: string, enum: [low, moderate, high, critical, unknown]}
+            risk_score: {type: integer, minimum: 0, maximum: 100}
+            risk_explanation: {type: string}
+            observed_count: {type: integer, minimum: 0}
+            inferred_count: {type: integer, minimum: 0}
+            by_kind: {type: object, additionalProperties: {type: integer, minimum: 1}}
+            impacts: {type: array, items: {$ref: '#/components/schemas/Impacted'}}
+            coverage: {$ref: '#/components/schemas/Coverage'}
+            warnings: {$ref: '#/components/schemas/Warnings'}
+            assessment: {$ref: '#/components/schemas/Assessment'}
+            findings: {type: array, items: {$ref: '#/components/schemas/Finding'}}
+            details_limited: {type: boolean}
+            recovery: {$ref: '#/components/schemas/Recovery'}
+            disclaimer: {type: string}

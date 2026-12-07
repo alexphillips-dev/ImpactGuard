@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>ImpactGuard · Impact Explorer</title>
+  <link rel="stylesheet" href="./styles.css">
+  <script type="module" src="./app.js"></script>
+</head>
+<body class="ig-standalone">
+  <div id="impactguard-app" class="app" data-api-gateway="" data-refresh-action="" data-csrf-token="">
+    <aside class="sidebar" aria-label="About ImpactGuard">
+      <div class="brand"><span class="mark" aria-hidden="true">◆</span><strong>ImpactGuard</strong></div>
+      <div class="workspace"><span class="status-dot" aria-hidden="true"></span><strong id="workspace-name">Read-only workspace</strong></div>
+      <nav aria-label="ImpactGuard"><span class="nav-active" aria-current="page">Impact Explorer</span></nav>
+    </aside>
+    <main class="main">
+      <header class="topbar">
+        <span class="breadcrumbs">Impact Explorer</span>
+        <div class="header-right">
+          <span id="mode" class="mode">Loading snapshot</span>
+          <button id="refresh" type="button" class="secondary" hidden>Refresh</button>
+        </div>
+      </header>
+      <div class="content">
+        <div class="title-row">
+          <h1>Explore change impact</h1>
+          <p class="intro">See which components could be affected by maintenance and inspect their dependency evidence.</p>
+        </div>
+        <noscript><p class="state-notice">Enable JavaScript to search the snapshot and run an impact analysis. The explorer performs read-only analysis.</p></noscript>
+        <div class="overview" aria-label="Infrastructure summary">
+          <div class="metric"><span>Components</span><strong id="node-count">—</strong></div>
+          <div class="metric"><span>Dependencies</span><strong id="edge-count">—</strong></div>
+          <div class="metric"><span>Observed links</span><strong id="observed-count">—</strong></div>
+          <div class="metric"><span>Inferred links</span><strong id="inferred-count">—</strong></div>
+        </div>
+        <section class="panel coverage" aria-labelledby="coverage-heading">
+          <div class="panel-header">
+            <h2 id="coverage-heading">Data coverage</h2>
+            <p id="snapshot-freshness" class="freshness">Capture time unavailable</p>
+          </div>
+          <p id="coverage-status" class="state-notice" role="status" hidden></p>
+          <ul id="coverage-list"><li>Source coverage is unavailable.</li></ul>
+        </section>
+        <div class="workgrid">
+          <section class="panel controls" aria-labelledby="controls-heading">
+            <h2 id="controls-heading">Analyze a change</h2>
+            <label for="node-search">Find component</label>
+            <input id="node-search" type="search" placeholder="Search by name or resource type" autocomplete="off" disabled>
+            <label for="kind-filter">Resource type</label>
+            <select id="kind-filter" disabled><option value="">All types</option></select>
+            <label for="component">Component</label>
+            <select id="component" disabled><option value="">Waiting for snapshot</option></select>
+            <label for="scenario">Scenario</label>
+            <select id="scenario" disabled>
+              <option value="failure">Unexpected failure / outage</option>
+              <option value="remove">Remove component</option>
+              <option value="update">Update / recreate</option>
+              <option value="migration">Storage or VM migration</option>
+              <option value="path_change">Storage path change</option>
+              <option value="network_change">Network configuration change</option>
+            </select>
+            <button id="run" type="button" class="primary" disabled>Analyze impact <span aria-hidden="true">→</span></button>
+            <div class="hint"><div><strong>How confidence works</strong><p>Observed links have configuration evidence. Inferred links are possible dependencies. Actual downtime depends on what changes.</p></div></div>
+          </section>
+          <section class="panel graph" aria-labelledby="graph-heading">
+            <div class="panel-header">
+              <h2 id="graph-heading">Dependency map</h2>
+              <div class="legend"><span><i aria-hidden="true"></i> Observed</span><span><i class="inferred" aria-hidden="true"></i> Inferred</span></div>
+            </div>
+            <div class="graph-stage">
+              <svg id="network-svg" viewBox="0 0 800 420" role="group" aria-labelledby="network-title network-desc" hidden>
+                <title id="network-title">Interactive dependency map</title>
+                <desc id="network-desc">Select a component with Tab and Enter or use the component and relationship list. Arrows point from dependent to prerequisite.</desc>
+                <defs>
+                  <marker id="ig-observed-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                    <path d="M 0 0 L 10 5 L 0 10 z" class="arrow-observed"/>
+                  </marker>
+                  <marker id="ig-inferred-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                    <path d="M 0 0 L 10 5 L 0 10 z" class="arrow-inferred"/>
+                  </marker>
+                </defs>
+                <g id="network-plot"></g>
+              </svg>
+              <p id="graph-empty" class="graph-empty">Select a component to view its dependencies.</p>
+            </div>
+            <div class="graph-footer">
+              <span>Direction: <strong>dependent → prerequisite</strong></span>
+              <span id="graph-scope">Selected component and nearby dependencies</span>
+            </div>
+            <details id="graph-alternative" class="graph-alternative" hidden>
+              <summary>Component and relationship list</summary>
+              <ul id="graph-components" aria-label="Nearby components"></ul>
+              <ul id="graph-relations" aria-label="Relationships between these components"></ul>
+            </details>
+          </section>
+        </div>
+        <section id="impact-results" class="results panel" aria-labelledby="results-heading">
+          <div class="panel-header">
+            <h2 id="results-heading">Potential impact <span id="selected-badge" class="component-tag" hidden></span></h2>
+            <span id="risk" class="risk risk-muted">Awaiting analysis</span>
+          </div>
+          <p id="results-status" class="results-status" role="status">Select a component to see its downstream dependencies.</p>
+          <div id="results-content"></div>
+        </section>
+        <footer>ImpactGuard · Read-only development preview</footer>
+      </div>
+    </main>
+  </div>
+</body>
+</html>

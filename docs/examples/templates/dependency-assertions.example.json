@@ -1,0 +1,15 @@
+{
+  "schema_version": "draft-0.1",
+  "status": "user_attestation_proposal_not_ingested_by_starter",
+  "relationships": [
+    {
+      "from": "container:Radarr",
+      "to": "container:qBittorrentVPN",
+      "relation": "requires",
+      "confidence": "observed",
+      "source": "operator_attested",
+      "detail": "Operator verified the application's download-client endpoint (without storing credentials)",
+      "review_after": "2027-01-01T00:00:00Z"
+    }
+  ]
+}

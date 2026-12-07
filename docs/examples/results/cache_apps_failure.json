@@ -1,0 +1,276 @@
+{
+    "selected": {
+        "id": "pool:cache_apps",
+        "kind": "pool",
+        "name": "cache_apps",
+        "criticality": "high",
+        "attributes": {
+            "health": "not verified",
+            "type": "example only"
+        }
+    },
+    "scenario": "failure",
+    "risk": "critical",
+    "risk_score": 100,
+    "risk_explanation": "Heuristic based on observed/inferred dependency counts and criticality tags; not a measured outage probability.",
+    "observed_count": 12,
+    "inferred_count": 0,
+    "by_kind": {
+        "container": 9,
+        "service": 2,
+        "vm": 1
+    },
+    "impacts": [
+        {
+            "id": "container:Adminer",
+            "name": "Adminer",
+            "kind": "container",
+            "classification": "observed",
+            "depth": 1,
+            "path": [
+                "container:Adminer",
+                "pool:cache_apps"
+            ],
+            "evidence": [
+                {
+                    "source": "synthetic fixture",
+                    "detail": "Synthetic bind mount /mnt/cache_apps/appdata/adminer \u2192 /config",
+                    "observed_at": "2026-10-15T08:00:00Z"
+                }
+            ]
+        },
+        {
+            "id": "vm:homeassistant",
+            "name": "Home Assistant VM",
+            "kind": "vm",
+            "classification": "observed",
+            "depth": 1,
+            "path": [
+                "vm:homeassistant",
+                "pool:cache_apps"
+            ],
+            "evidence": [
+                {
+                    "source": "synthetic fixture",
+                    "detail": "Synthetic vdisk path /mnt/cache_apps/domains/homeassistant/vdisk1.img",
+                    "observed_at": "2026-10-15T08:00:00Z"
+                }
+            ]
+        },
+        {
+            "id": "container:MariaDB",
+            "name": "MariaDB",
+            "kind": "container",
+            "classification": "observed",
+            "depth": 1,
+            "path": [
+                "container:MariaDB",
+                "pool:cache_apps"
+            ],
+            "evidence": [
+                {
+                    "source": "synthetic fixture",
+                    "detail": "Synthetic bind mount /mnt/cache_apps/appdata/mariadb \u2192 /config",
+                    "observed_at": "2026-10-15T08:00:00Z"
+                }
+            ]
+        },
+        {
+            "id": "container:Nginx Proxy Manager",
+            "name": "Nginx Proxy Manager",
+            "kind": "container",
+            "classification": "observed",
+            "depth": 1,
+            "path": [
+                "container:Nginx Proxy Manager",
+                "pool:cache_apps"
+            ],
+            "evidence": [
+                {
+                    "source": "synthetic fixture",
+                    "detail": "Synthetic bind mount /mnt/cache_apps/appdata/nginx proxy manager \u2192 /config",
+                    "observed_at": "2026-10-15T08:00:00Z"
+                }
+            ]
+        },
+        {
+            "id": "container:Overseerr",
+            "name": "Overseerr",
+            "kind": "container",
+            "classification": "observed",
+            "depth": 1,
+            "path": [
+                "container:Overseerr",
+                "pool:cache_apps"
+            ],
+            "evidence": [
+                {
+                    "source": "synthetic fixture",
+                    "detail": "Synthetic bind mount /mnt/cache_apps/appdata/overseerr \u2192 /config",
+                    "observed_at": "2026-10-15T08:00:00Z"
+                }
+            ]
+        },
+        {
+            "id": "container:Plex-Media-Server",
+            "name": "Plex-Media-Server",
+            "kind": "container",
+            "classification": "observed",
+            "depth": 1,
+            "path": [
+                "container:Plex-Media-Server",
+                "pool:cache_apps"
+            ],
+            "evidence": [
+                {
+                    "source": "synthetic fixture",
+                    "detail": "Synthetic bind mount /mnt/cache_apps/appdata/plex-media-server \u2192 /config",
+                    "observed_at": "2026-10-15T08:00:00Z"
+                }
+            ]
+        },
+        {
+            "id": "container:Prowlarr",
+            "name": "Prowlarr",
+            "kind": "container",
+            "classification": "observed",
+            "depth": 1,
+            "path": [
+                "container:Prowlarr",
+                "pool:cache_apps"
+            ],
+            "evidence": [
+                {
+                    "source": "synthetic fixture",
+                    "detail": "Synthetic bind mount /mnt/cache_apps/appdata/prowlarr \u2192 /config",
+                    "observed_at": "2026-10-15T08:00:00Z"
+                }
+            ]
+        },
+        {
+            "id": "container:Radarr",
+            "name": "Radarr",
+            "kind": "container",
+            "classification": "observed",
+            "depth": 1,
+            "path": [
+                "container:Radarr",
+                "pool:cache_apps"
+            ],
+            "evidence": [
+                {
+                    "source": "synthetic fixture",
+                    "detail": "Synthetic bind mount /mnt/cache_apps/appdata/radarr \u2192 /config",
+                    "observed_at": "2026-10-15T08:00:00Z"
+                }
+            ]
+        },
+        {
+            "id": "container:Sonarr",
+            "name": "Sonarr",
+            "kind": "container",
+            "classification": "observed",
+            "depth": 1,
+            "path": [
+                "container:Sonarr",
+                "pool:cache_apps"
+            ],
+            "evidence": [
+                {
+                    "source": "synthetic fixture",
+                    "detail": "Synthetic bind mount /mnt/cache_apps/appdata/sonarr \u2192 /config",
+                    "observed_at": "2026-10-15T08:00:00Z"
+                }
+            ]
+        },
+        {
+            "id": "container:Vaultwarden",
+            "name": "Vaultwarden",
+            "kind": "container",
+            "classification": "observed",
+            "depth": 1,
+            "path": [
+                "container:Vaultwarden",
+                "pool:cache_apps"
+            ],
+            "evidence": [
+                {
+                    "source": "synthetic fixture",
+                    "detail": "Synthetic bind mount /mnt/cache_apps/appdata/vaultwarden \u2192 /config",
+                    "observed_at": "2026-10-15T08:00:00Z"
+                }
+            ]
+        },
+        {
+            "id": "service:streaming",
+            "name": "Media streaming",
+            "kind": "service",
+            "classification": "observed",
+            "depth": 2,
+            "path": [
+                "service:streaming",
+                "container:Plex-Media-Server",
+                "pool:cache_apps"
+            ],
+            "evidence": [
+                {
+                    "source": "synthetic fixture",
+                    "detail": "Synthetic service definition declares Plex as origin",
+                    "observed_at": "2026-10-15T08:00:00Z"
+                },
+                {
+                    "source": "synthetic fixture",
+                    "detail": "Synthetic bind mount /mnt/cache_apps/appdata/plex-media-server \u2192 /config",
+                    "observed_at": "2026-10-15T08:00:00Z"
+                }
+            ]
+        },
+        {
+            "id": "service:passwords",
+            "name": "Password access",
+            "kind": "service",
+            "classification": "observed",
+            "depth": 2,
+            "path": [
+                "service:passwords",
+                "container:Vaultwarden",
+                "pool:cache_apps"
+            ],
+            "evidence": [
+                {
+                    "source": "synthetic fixture",
+                    "detail": "Synthetic service definition declares Vaultwarden as backend",
+                    "observed_at": "2026-10-15T08:00:00Z"
+                },
+                {
+                    "source": "synthetic fixture",
+                    "detail": "Synthetic bind mount /mnt/cache_apps/appdata/vaultwarden \u2192 /config",
+                    "observed_at": "2026-10-15T08:00:00Z"
+                }
+            ]
+        }
+    ],
+    "coverage": [
+        {
+            "source": "docker",
+            "status": "demo",
+            "detail": "Illustrative containers and relationships only"
+        },
+        {
+            "source": "storage",
+            "status": "demo",
+            "detail": "Synthetic pools; no physical storage touched"
+        },
+        {
+            "source": "libvirt",
+            "status": "demo",
+            "detail": "One synthetic VM"
+        }
+    ],
+    "warnings": [
+        "Entire fixture is synthetic; no live Unraid data or backup verification.",
+        "Observed means recorded configuration evidence, not guaranteed service outage.",
+        "No backup is marked verified."
+    ],
+    "disclaimer": "Evidence-backed configuration dependencies do not guarantee an outage. Impact is a scenario estimate, not a command to change the system."
+}

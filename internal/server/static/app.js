@@ -1,0 +1,230 @@
+import {filterNodes, indexGraph, neighborhood, routeURL, scenarioAllowed, snapshotFacts} from './explorer.js';
+import {element, kindLabel, renderCoverage, renderNeighborhood, renderReport} from './presentation.js';
+
+const root = document.getElementById('impactguard-app');
+const elements = Object.fromEntries(Object.entries({
+  mode: 'mode', workspace: 'workspace-name', refresh: 'refresh', search: 'node-search', kind: 'kind-filter',
+  component: 'component', scenario: 'scenario', run: 'run', nodeCount: 'node-count', edgeCount: 'edge-count',
+  observedCount: 'observed-count', inferredCount: 'inferred-count', freshness: 'snapshot-freshness',
+  coverageStatus: 'coverage-status', coverageList: 'coverage-list', network: 'network-svg', plot: 'network-plot',
+  graphEmpty: 'graph-empty', graphScope: 'graph-scope', graphAlternative: 'graph-alternative',
+  graphComponents: 'graph-components', graphRelations: 'graph-relations', results: 'impact-results', resultsStatus: 'results-status',
+  resultsContent: 'results-content', selectedBadge: 'selected-badge', risk: 'risk',
+}).map(([name, id]) => [name, root.querySelector(`#${id}`)]));
+
+const state = {
+  graph: null, index: null, selected: '', snapshotID: '', incomplete: true, snapshotRequest: null, analysisRequest: null,
+};
+
+function apiURL(route, parameters) {
+  return routeURL(location.href, root.dataset.apiGateway, route, parameters);
+}
+
+async function fetchJSON(url, options = {}) {
+  const response = await fetch(url, {
+    credentials: 'same-origin', cache: 'no-store', headers: {Accept: 'application/json'}, ...options,
+  });
+  if (response.status === 401 || response.status === 403) throw new Error('Your session may have expired. Sign in to Unraid and reload the page.');
+  if (!response.ok) throw new Error('The request failed. Try again or reload the snapshot.');
+  const body = await response.json();
+  return {value: body?.data ?? body, snapshotID: response.headers.get('X-ImpactGuard-Snapshot-ID')};
+}
+
+function reportStatus(text, visuallyHidden = false) {
+  elements.resultsStatus.textContent = text;
+  elements.resultsStatus.hidden = !text;
+  elements.resultsStatus.classList.toggle('sr-only', visuallyHidden);
+}
+
+function resetReport(text) {
+  state.analysisRequest?.abort();
+  state.analysisRequest = null;
+  elements.results.removeAttribute('aria-busy');
+  elements.selectedBadge.hidden = true;
+  elements.selectedBadge.textContent = '';
+  elements.risk.className = 'risk risk-muted';
+  elements.risk.textContent = 'Awaiting analysis';
+  elements.resultsContent.replaceChildren();
+  reportStatus(text);
+  elements.run.disabled = !state.selected;
+}
+
+function syncSelection(force = false, restoreFocus) {
+  const node = state.index?.nodes.get(elements.component.value);
+  const previous = state.selected;
+  state.selected = node?.id ?? '';
+  elements.scenario.disabled = !node;
+  for (const option of elements.scenario.options) option.disabled = !node || !scenarioAllowed(node.kind, option.value);
+  if (node && elements.scenario.selectedOptions[0]?.disabled) elements.scenario.value = 'failure';
+  renderNeighborhood(elements, state.index ? neighborhood(state.index, state.selected) : {nodes: []}, state.selected, chooseFromGraph, restoreFocus);
+  if (force || previous !== state.selected) {
+    resetReport(node ? 'Run an impact analysis for the selected component.' : 'No component is available to analyze.');
+  }
+}
+
+function updateOptions(preferred = state.selected, restoreFocus) {
+  const options = filterNodes(state.graph?.nodes ?? [], elements.search.value, elements.kind.value);
+  elements.component.replaceChildren();
+  for (const node of options) {
+    const option = element('option', `${node.name} · ${kindLabel(node.kind)}`);
+    option.value = node.id;
+    elements.component.append(option);
+  }
+  if (!options.length) elements.component.append(element('option', state.graph?.nodes.length ? 'No matching components' : 'No available components'));
+  if (options.some(node => node.id === preferred)) elements.component.value = preferred;
+  elements.component.disabled = !options.length;
+  syncSelection(false, restoreFocus);
+}
+
+function chooseFromGraph(id, restoreFocus) {
+  elements.search.value = '';
+  elements.kind.value = '';
+  updateOptions(id, restoreFocus);
+}
+
+function summarize(graph) {
+  elements.nodeCount.textContent = String(graph.nodes.length);
+  elements.edgeCount.textContent = String(graph.edges.length);
+  elements.observedCount.textContent = String(graph.edges.filter(edge => edge.confidence === 'observed').length);
+  elements.inferredCount.textContent = String(graph.edges.filter(edge => edge.confidence === 'inferred').length);
+}
+
+function installGraph(graph, status, snapshotID) {
+  if (!graph || (graph.nodes !== null && !Array.isArray(graph.nodes)) || (graph.edges !== null && !Array.isArray(graph.edges))) {
+    throw new Error('Unexpected graph response.');
+  }
+  graph = {...graph, nodes: graph.nodes ?? [], edges: graph.edges ?? [], snapshot_id: snapshotID ?? graph.snapshot_id};
+  const facts = snapshotFacts(graph, status);
+  state.graph = graph;
+  state.index = indexGraph(graph);
+  state.snapshotID = graph.snapshot_id ?? status?.snapshot_id ?? '';
+  state.incomplete = facts.stale || facts.unknown;
+  elements.mode.textContent = facts.isDemo ? 'Synthetic demo' : 'Read-only snapshot';
+  elements.workspace.textContent = facts.isDemo ? 'Example workspace' : 'Local workspace';
+  summarize(graph);
+  renderCoverage(elements, facts);
+
+  const kindBefore = elements.kind.value;
+  elements.kind.replaceChildren(new Option('All types', ''));
+  for (const kind of [...new Set(graph.nodes.map(node => node.kind))].sort()) {
+    elements.kind.append(new Option(kindLabel(kind), kind));
+  }
+  if ([...elements.kind.options].some(option => option.value === kindBefore)) elements.kind.value = kindBefore;
+  elements.kind.disabled = graph.nodes.length === 0;
+  elements.search.disabled = graph.nodes.length === 0;
+  const starterSelection = facts.isDemo && state.index.nodes.has('pool:cache_apps') ? 'pool:cache_apps' : '';
+  updateOptions(state.selected || starterSelection);
+}
+
+async function analyze() {
+  const id = state.selected;
+  if (!id) return;
+  state.analysisRequest?.abort();
+  const request = new AbortController();
+  state.analysisRequest = request;
+  elements.run.disabled = true;
+  elements.results.setAttribute('aria-busy', 'true');
+  reportStatus('Analyzing dependencies…');
+  const timer = setTimeout(() => request.abort(), 15_000);
+  try {
+    const {value: report} = await fetchJSON(apiURL('impact', {node: id, scenario: elements.scenario.value}), {signal: request.signal});
+    if (state.analysisRequest !== request) return;
+    if (state.snapshotID && report.snapshot_id && report.snapshot_id !== state.snapshotID) {
+      resetReport('The snapshot changed during analysis. Reload the page or refresh the snapshot to review updated results.');
+      return;
+    }
+    if (report.freshness === 'stale' || report.freshness === 'unknown') {
+      state.incomplete = true;
+      renderCoverage(elements, snapshotFacts(state.graph, {freshness: report.freshness, coverage: report.coverage}));
+    }
+    renderReport(elements, report, state.index.nodes, state.incomplete);
+    const count = Number.isInteger(report.observed_count) && Number.isInteger(report.inferred_count)
+      ? report.observed_count + report.inferred_count
+      : report.impacts?.length ?? 0;
+    reportStatus(`Analysis complete. ${count} potentially affected ${count === 1 ? 'component' : 'components'}.`, true);
+  } catch (error) {
+    if (state.analysisRequest !== request) return;
+    const message = error.name === 'AbortError' ? 'Analysis timed out. Run it again to retry.' : error.message;
+    resetReport(error instanceof SyntaxError || error instanceof TypeError ? 'The server returned an unexpected analysis response.' : message);
+  } finally {
+    clearTimeout(timer);
+    if (state.analysisRequest === request) {
+      state.analysisRequest = null;
+      elements.results.removeAttribute('aria-busy');
+      elements.run.disabled = !state.selected;
+    }
+  }
+}
+
+async function loadSnapshot() {
+  state.snapshotRequest?.abort();
+  const request = new AbortController();
+  state.snapshotRequest = request;
+  resetReport('Loading the dependency snapshot…');
+  elements.run.disabled = true;
+  const timer = setTimeout(() => request.abort(), 10_000);
+  try {
+    const [graph, status] = await Promise.all([
+      fetchJSON(apiURL('graph'), {signal: request.signal}),
+      fetchJSON(apiURL('status'), {signal: request.signal}).then(reply => reply.value).catch(() => null),
+    ]);
+    if (state.snapshotRequest !== request) return false;
+    installGraph(graph.value, status, graph.snapshotID);
+    if (state.selected) await analyze();
+    else resetReport('No component is available to analyze.');
+    return true;
+  } catch (error) {
+    if (state.snapshotRequest !== request) return;
+    if (!state.graph) elements.mode.textContent = 'Snapshot unavailable';
+    elements.coverageStatus.textContent = state.graph
+      ? 'Could not reload the snapshot. Showing the previously loaded data.'
+      : 'Could not load the dependency snapshot. Reload the page to try again.';
+    elements.coverageStatus.hidden = false;
+    resetReport(error.name === 'AbortError' ? 'Timed out while loading the dependency snapshot.' : elements.coverageStatus.textContent);
+    return false;
+  } finally {
+    clearTimeout(timer);
+    if (state.snapshotRequest === request) state.snapshotRequest = null;
+  }
+}
+
+async function refreshSnapshot() {
+  elements.refresh.disabled = true;
+  elements.coverageStatus.textContent = 'Refreshing the dependency snapshot…';
+  elements.coverageStatus.hidden = false;
+  try {
+    const {value: result} = await fetchJSON(routeURL(location.href, root.dataset.refreshAction, 'refresh'), {
+      method: 'POST',
+      body: new URLSearchParams({csrf_token: root.dataset.csrfToken}),
+      signal: AbortSignal.timeout(45_000),
+    });
+    const reloaded = await loadSnapshot();
+    if (reloaded && result.status === 'ok' && typeof result.warning === 'string' && result.warning.trim()) {
+      const existing = elements.coverageStatus.hidden ? '' : elements.coverageStatus.textContent + ' ';
+      elements.coverageStatus.textContent = existing + result.warning;
+      elements.coverageStatus.hidden = false;
+    }
+  } catch (error) {
+    if (error.name === 'TimeoutError') {
+      elements.coverageStatus.textContent = 'Refresh timed out. Reload the page to check for an updated snapshot.';
+    } else {
+      elements.coverageStatus.textContent = state.graph
+        ? 'Could not refresh the snapshot. Existing results still describe the previous capture.'
+        : 'Could not refresh the snapshot.';
+    }
+    elements.coverageStatus.hidden = false;
+  } finally {
+    elements.refresh.disabled = false;
+  }
+}
+
+elements.search.addEventListener('input', () => updateOptions());
+elements.kind.addEventListener('change', () => updateOptions());
+elements.component.addEventListener('change', () => syncSelection());
+elements.scenario.addEventListener('change', () => syncSelection(true));
+elements.run.addEventListener('click', analyze);
+if (root.dataset.refreshAction && root.dataset.csrfToken) {
+  elements.refresh.hidden = false;
+  elements.refresh.addEventListener('click', refreshSnapshot);
+}
+loadSnapshot();

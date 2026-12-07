@@ -1,0 +1,16 @@
+# Changelog
+
+## 2026.12.07.01 — Native dev preview
+
+See the [preview release notes](docs/releases/2026.12.07.01.md) for supported behavior and limits.
+
+## 0.1.0 — 2026-11-04 (Codex starter)
+
+- Added read-only local Go impact analysis service and CLI.
+- Added normalized dependency graph with evidence and confidence labels.
+- Added cycle-safe transitive impact algorithm and risk heuristic.
+- Added partial Docker CLI metadata collector (containers, mounts, networks).
+- Added responsive offline HTML/CSS/JS development UI.
+- Added synthetic Unraid-like fixtures, regression/unit/API tests and QA checklist.
+- Added phase-by-phase implementation documentation, AGENTS rules and architecture/security guidance.
+- **Not** a production Unraid plugin; native integration/history/recovery remain planned.

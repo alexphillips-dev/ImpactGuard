@@ -1,0 +1,48 @@
+name: core checks
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Unit and race tests
+        run: go test -race ./...
+      - name: Vet
+        run: go vet ./...
+      - name: Go format
+        run: test -z "$(gofmt -l cmd internal)"
+      - name: Fixtures
+        run: |
+          go run ./cmd/impactguard validate -fixture fixtures/homelab.json
+          go run ./cmd/impactguard validate -fixture fixtures/cases/shared-network.json
+          go run ./cmd/impactguard validate -fixture fixtures/cases/ambiguous-share.json
+          go run ./cmd/impactguard validate -fixture fixtures/cases/cyclic-services.json
+      - name: Graph JSON Schema
+        run: |
+          python3 -m venv "$RUNNER_TEMP/impactguard-schema"
+          schema_python="$RUNNER_TEMP/impactguard-schema/bin/python"
+          "$schema_python" -m pip install 'jsonschema==4.26.0' 'rfc3339-validator==0.1.4'
+          "$schema_python" scripts/check-graph-schema.py
+      - name: Static JS syntax
+        run: node --check internal/server/static/app.js
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Browser workflows
+        run: node --test tests/browser/explorer.test.mjs
+      - name: HTTP smoke
+        run: bash scripts/smoke.sh
+      - name: Native syntax and package integrity
+        run: |
+          php -l integrations/unraid7/web/ImpactGuard.page
+          php -l integrations/unraid7/web/bridge.php
+          php -l integrations/unraid7/web/api.php
+          bash scripts/test-unraid-package.sh

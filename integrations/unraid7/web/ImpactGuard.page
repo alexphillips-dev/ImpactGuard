@@ -1,0 +1,33 @@
+Menu="Utilities"
+Title="ImpactGuard"
+Type="xmenu"
+Icon="sitemap"
+Markdown="false"
+---
+<?php
+require_once '/usr/local/emhttp/plugins/impactguard/bridge.php';
+
+if (!ig_has_webgui_session()) {
+    echo '<p>Sign in to Unraid to access ImpactGuard.</p>';
+    return;
+}
+$igIndex = @file_get_contents(IG_INDEX, false, null, 0, 1048576);
+$igVersion = trim((string) @file_get_contents('/usr/local/libexec/impactguard/version', false, null, 0, 32));
+if (!is_string($igIndex) || preg_match('/<body\b[^>]*>([\s\S]*?)<\/body>/i', $igIndex, $igBody) !== 1 ||
+    preg_match('/^[0-9]{4}\.[0-9]{2}\.[0-9]{2}\.[0-9]{2}$/D', $igVersion) !== 1) {
+    echo '<p>ImpactGuard could not load its installed interface.</p>';
+    return;
+}
+$igToken = $var['csrf_token'] ?? '';
+$igApi = IG_WEB_ROOT . '/api.php';
+$igEscapedToken = htmlspecialchars(is_string($igToken) ? $igToken : '', ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+$igMarkup = strtr($igBody[1], [
+    'data-api-gateway=""' => 'data-api-gateway="' . $igApi . '"',
+    'data-refresh-action=""' => $igEscapedToken !== '' ? 'data-refresh-action="' . $igApi . '?route=refresh"' : 'data-refresh-action=""',
+    'data-csrf-token=""' => 'data-csrf-token="' . $igEscapedToken . '"',
+]);
+$igAssets = IG_WEB_ROOT . '/assets/' . $igVersion;
+?>
+<link rel="stylesheet" href="<?= $igAssets ?>/styles.css">
+<?= $igMarkup ?>
+<script type="module" src="<?= $igAssets ?>/app.js"></script>

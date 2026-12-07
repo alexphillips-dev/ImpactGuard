@@ -1,0 +1,18 @@
+# Implementation and verification traceability
+
+This record links implementation to the ordered backlog. Fixture and isolated
+lifecycle checks document software behavior. Live Unraid results require a
+named version and recorded host evidence.
+
+| Issue | Implementation evidence | Verification |
+| --- | --- | --- |
+| IG-001 | Graph v1.0 schema, bounded decoder, stable identity helper and confidence-preserving canonicalization in `internal/graph` and `internal/model` | Decoder, model and existing impact tests, four graph fixtures, generated 1,200-node cycle and draft 2020-12 schema check |
+| IG-002–003 | Versioned API, snapshot hash, privacy-safe errors, and explorer | OpenAPI/native pipe probes and Chromium tests for empty results, stale selections, keyboard, hostile markup, three viewport sizes, and JavaScript-disabled fallback |
+| IG-004–006 | Filtered Docker inventory, allowlisted libvirt metadata, Unraid storage plus kernel mounts | Synthetic collector tests cover stopped Docker, partial capture, peer false positives, ZFS/Btrfs, virtual shares, and missing or symlinked paths. Live workload collection remains pending. |
+| IG-008 | Manual refresh, bounded capture, private atomic snapshots, and stale last-good data | Concurrent collectors, last-good retention, runtime mode/symlink controls and refresh rate limits |
+| IG-009–013 | Scenario mechanisms, typed findings, uncertainty and redacted exports | Analysis and Chromium regressions for unavailable coverage, missing versus unresolved paths, port overlap, and opt-in details |
+| IG-014–015 | Boot-local atomic history, optional directory, and semantic diff | Snapshot integrity, retention, concurrency, restart and conservative diff tests |
+| IG-017–018 | Manual recovery plan and exact-artifact checks with an operator catalog | Scope and digest mismatch, stale inventory and dependency-cycle regressions. A real restore drill remains pending. |
+| IG-019–020 | Native dev adapter, installer and privilege split | Versioned WebGUI source, isolated official Unraid 7.4.1 package lifecycle and PHP session/CSRF checks. Real host qualification remains pending. |
+
+GraphQL capability negotiation (IG-007), incident correlation (IG-016), and the future Unraid 8 adapter (IG-021) are outside this preview.

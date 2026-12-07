@@ -1,0 +1,13 @@
+*.sh text eol=lf
+*.page text eol=lf
+*.php text eol=lf
+*.plg text eol=lf
+*.plg.in text eol=lf
+*.go text eol=lf
+*.js text eol=lf
+*.mjs text eol=lf
+*.css text eol=lf
+*.html text eol=lf
+*.sha256 text eol=lf
+LICENSE text eol=lf
+*.txz binary

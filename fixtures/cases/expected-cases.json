@@ -1,0 +1,7 @@
+[
+  {"file":"shared-network.json","node":"container:a","scenario":"failure","observed_count":0,"inferred_count":0},
+  {"file":"shared-network.json","node":"network:bridge","scenario":"network_change","observed_count":2,"inferred_count":0},
+  {"file":"ambiguous-share.json","node":"pool:cache_apps","scenario":"failure","observed_count":0,"inferred_count":0},
+  {"file":"ambiguous-share.json","node":"share:appdata","scenario":"failure","observed_count":2,"inferred_count":0},
+  {"file":"cyclic-services.json","node":"service:a","scenario":"failure","observed_count":1,"inferred_count":1}
+]

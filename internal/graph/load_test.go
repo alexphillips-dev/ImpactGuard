@@ -1,0 +1,80 @@
+package graph
+
+import (
+	"encoding/json"
+	"fmt"
+	"strings"
+	"testing"
+
+	"github.com/alexphillips-dev/ImpactGuard/internal/model"
+)
+
+const validEmpty = `{"schema_version":"1.0","collected_at":"2026-10-15T08:00:00Z","origin":"test","nodes":[],"edges":[]}`
+
+func TestDecodeRejectsMalformedInput(t *testing.T) {
+	for _, tc := range []struct{ name, data, want string }{
+		{"duplicate", strings.Replace(validEmpty, `"origin":"test"`, `"origin":"test","origin":"other"`, 1), "duplicate object key"},
+		{"case alias", strings.Replace(validEmpty, `"origin":"test"`, `"Origin":"test"`, 1), "lowercase"},
+		{"unknown", strings.Replace(validEmpty, `"nodes":[]`, `"nodes":[],"extra":true`, 1), "unknown field"},
+		{"timestamp", strings.Replace(validEmpty, "2026-10-15T08:00:00Z", "yesterday", 1), "timestamp"},
+		{"schema", strings.Replace(validEmpty, "1.0", "2.0", 1), "schema_version"},
+		{"null", strings.Replace(validEmpty, `"nodes":[]`, `"nodes":null`, 1), "null is not allowed"},
+		{"missing array", strings.Replace(validEmpty, `"nodes":[],`, "", 1), "arrays are required"},
+		{"extra document", validEmpty + " {}", "unexpected data"},
+		{"oversize", validEmpty + strings.Repeat(" ", MaxBytes), "exceeds 10 MiB"},
+		{"invalid UTF-8", validEmpty + "\xff", "UTF-8"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := Decode(strings.NewReader(tc.data)); err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("expected %q, got %v", tc.want, err)
+			}
+		})
+	}
+}
+
+func TestDecodeMergesEvidenceByConfidence(t *testing.T) {
+	const sample = `{
+	  "schema_version":"1.0","collected_at":"2026-10-15T09:00:00+01:00","origin":"mixed",
+	  "nodes":[{"id":"path","kind":"storage_path","name":"/mnt/user/appdata"},{"id":"app","kind":"container","name":"demo","attributes":{"Legacy":"value"}}],
+	  "edges":[
+	    {"from":"app","to":"path","relation":"mounts","confidence":"observed","evidence":[{"source":"docker","detail":"bind","observed_at":"2026-10-15T08:00:00Z"}]},
+	    {"from":"app","to":"path","relation":"mounts","confidence":"inferred","evidence":[{"source":"manual","detail":"unverified"}]},
+	    {"from":"app","to":"path","relation":"mounts","confidence":"observed","evidence":[{"source":"docker","detail":"bind","observed_at":"2026-10-15T09:00:00+01:00"},{"source":"filesystem","detail":"path exists"}]}
+	  ]}`
+	g, err := Decode(strings.NewReader(sample))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if g.CollectedAt != "2026-10-15T08:00:00Z" || len(g.Edges) != 2 || g.Edges[0].Confidence != "inferred" ||
+		len(g.Edges[0].Evidence) != 1 || len(g.Edges[1].Evidence) != 2 || g.Nodes[0].Attributes["Legacy"] != "value" {
+		t.Fatalf("unexpected canonical data: %+v", g)
+	}
+	for _, tc := range []struct{ old, replacement, want string }{
+		{`"to":"path"`, `"to":"missing"`, "unknown node"},
+		{`"confidence":"observed"`, `"confidence":"verified"`, "invalid confidence"},
+		{`[{"source":"manual","detail":"unverified"}]`, "[]", "requires evidence"},
+		{`"observed_at":"2026-10-15T08:00:00Z"`, `"observed_at":"unknown"`, "observed_at"},
+	} {
+		data := strings.Replace(sample, tc.old, tc.replacement, 1)
+		if _, err := Decode(strings.NewReader(data)); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Fatalf("expected %q, got %v", tc.want, err)
+		}
+	}
+}
+
+func TestDecodeLargeCyclicInventory(t *testing.T) {
+	g := model.Graph{SchemaVersion: "1.0", CollectedAt: "2026-10-15T08:00:00Z", Origin: "generated"}
+	for i := 0; i < 1200; i++ {
+		id := fmt.Sprint(i)
+		g.Nodes = append(g.Nodes, model.Node{ID: id, Kind: "service", Name: id})
+		g.Edges = append(g.Edges, model.Edge{From: id, To: fmt.Sprint((i + 1) % 1200), Relation: "requires", Confidence: "observed", Evidence: []model.Evidence{{Source: "generated", Detail: "reference"}}})
+	}
+	b, err := json.Marshal(g)
+	if err != nil {
+		t.Fatal(err)
+	}
+	decoded, err := Decode(strings.NewReader(string(b)))
+	if err != nil || len(decoded.Nodes) != 1200 || len(decoded.Edges) != 1200 {
+		t.Fatalf("expected inventory and cycles to survive validation: %v", err)
+	}
+}

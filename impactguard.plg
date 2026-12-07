@@ -1,0 +1,199 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<PLUGIN name="impactguard" author="alexphillips-dev" version="2026.12.07.01" launch="Settings/ImpactGuard" min="7.2.9" pluginURL="https://raw.githubusercontent.com/alexphillips-dev/ImpactGuard/dev/impactguard.plg" support="https://github.com/alexphillips-dev/ImpactGuard">
+  <CHANGES>
+### 2026.12.07.01
+- Development preview of the read-only ImpactGuard WebGUI plugin.
+  </CHANGES>
+
+  <FILE Run="/bin/bash">
+    <INLINE><![CDATA[
+set -eu
+export PATH=/usr/bin:/usr/sbin:/bin:/sbin
+IFS='=' read -r key release < /etc/unraid-version
+release=${release#\"}
+release=${release%\"}
+if [[ $key != version || ! $release =~ ^7\.[234]\.[0-9]+$ || $release =~ ^7\.2\.[0-8]$ || $(uname -m) != x86_64 ]]; then
+    printf '%s\n' 'ImpactGuard dev requires x86-64 Unraid 7.2.9 or later in the 7.2, 7.3, or 7.4 series.' >&2
+    exit 1
+fi
+for path in /boot/config/plugins/impactguard /usr/local/libexec/impactguard /usr/local/emhttp/plugins/impactguard /usr/local/emhttp/plugins/impactguard/assets; do
+    if [[ -L $path || ( -e $path && ! -d $path ) ]]; then
+        printf '%s\n' 'ImpactGuard installation path is not an ordinary directory.' >&2
+        exit 1
+    fi
+done
+archive=/boot/config/plugins/impactguard/impactguard-2026.12.07.01-x86_64-1.txz
+if [[ -L $archive || ( -e $archive && ! -f $archive ) ]]; then
+    printf '%s\n' 'ImpactGuard archive cache path is not an ordinary file.' >&2
+    exit 1
+fi
+    ]]></INLINE>
+  </FILE>
+
+  <FILE Name="/boot/config/plugins/impactguard/impactguard-2026.12.07.01-x86_64-1.txz">
+    <URL>https://raw.githubusercontent.com/alexphillips-dev/ImpactGuard/dev/archive/impactguard-2026.12.07.01-x86_64-1.txz</URL>
+    <SHA256>feb0145ec28414d9c69dad86a638988b167559558b04b2a14cee6dc00c19c170</SHA256>
+  </FILE>
+
+  <FILE Run="/bin/bash">
+    <INLINE><![CDATA[
+set -euo pipefail
+export PATH=/usr/bin:/usr/sbin:/bin:/sbin
+unset ROOT
+umask 077
+cache=/boot/config/plugins/impactguard
+package=impactguard-2026.12.07.01-x86_64-1
+archive=$cache/$package.txz
+expected=feb0145ec28414d9c69dad86a638988b167559558b04b2a14cee6dc00c19c170
+package_pattern='^impactguard-[0-9]{4}\.[0-9]{2}\.[0-9]{2}\.[0-9]{2}-x86_64-1$'
+exec 8<"$cache"
+if ! flock -x -w 30 8; then
+    printf '%s\n' 'Another ImpactGuard package operation is in progress.' >&2
+    exit 1
+fi
+
+verify_archive() {
+    local file=$1 digest=$2
+    [[ -f $file && ! -L $file && $digest =~ ^[a-f0-9]{64}$ ]] &&
+        printf '%s  %s\n' "$digest" "$file" | sha256sum --check --status
+}
+
+if ! verify_archive "$archive" "$expected"; then
+    printf '%s\n' 'ImpactGuard package integrity check failed.' >&2
+    exit 1
+fi
+
+previous=
+shopt -s nullglob
+for record in /var/lib/pkgtools/packages/impactguard-*-x86_64-1; do
+    name=${record##*/}
+    if [[ ! $name =~ $package_pattern || ! -f $record || -L $record || -n $previous ]]; then
+        printf '%s\n' 'ImpactGuard found unexpected package records.' >&2
+        exit 1
+    fi
+    previous=$name
+done
+
+if [[ -n $previous && $previous != "$package" ]]; then
+    previous_archive=$cache/$previous.txz
+    previous_checksum=$previous_archive.sha256
+    if [[ ! -f $previous_checksum || -L $previous_checksum ]] ||
+        ! IFS= read -r previous_digest < "$previous_checksum" ||
+        ! verify_archive "$previous_archive" "$previous_digest"; then
+        printf '%s\n' 'ImpactGuard could not verify the previous cached package for rollback.' >&2
+        exit 1
+    fi
+fi
+
+pending=$(mktemp "$cache/.checksum.XXXXXXXX")
+trap 'rm -f -- "$pending"' EXIT
+printf '%s\n' "$expected" > "$pending"
+
+if ! /sbin/upgradepkg --install-new --reinstall "$archive" 8>&- ||
+    [[ ! -x /usr/local/libexec/impactguard/impactguard || ! -f /usr/local/emhttp/plugins/impactguard/ImpactGuard.page ]] ||
+    ! mv -fT -- "$pending" "$archive.sha256"; then
+    printf '%s\n' 'ImpactGuard package activation failed.' >&2
+    if [[ -n ${previous_archive:-} ]]; then
+        if /sbin/upgradepkg --install-new --reinstall "$previous_archive" 8>&-; then
+            printf '%s\n' 'Restored the previous ImpactGuard package.'
+        else
+            printf '%s\n' 'ImpactGuard rollback failed. See the Plugins tab for the installation log.' >&2
+        fi
+    elif [[ -z $previous && -f /var/lib/pkgtools/packages/$package ]]; then
+        /sbin/removepkg "$package" 8>&- || true
+    fi
+    exit 1
+fi
+
+# Use the most recent valid previous cache on a boot reinstall, when there is no previous package record.
+retained=$previous
+if [[ -z $retained || $retained == "$package" ]]; then
+    retained=
+    for archived in "$cache"/impactguard-*-x86_64-1.txz; do
+        name=${archived##*/}
+        name=${name%.txz}
+        checksum=$archived.sha256
+        if [[ $name =~ $package_pattern && $name != "$package" && -f $checksum && ! -L $checksum ]] &&
+            IFS= read -r digest < "$checksum" && verify_archive "$archived" "$digest"; then
+            retained=$name
+        fi
+    done
+fi
+
+# Retain the active archive and one verified rollback archive.
+for cached in "$cache"/impactguard-*-x86_64-1.txz "$cache"/impactguard-*-x86_64-1.txz.sha256; do
+    name=${cached##*/}
+    name=${name%.sha256}
+    name=${name%.txz}
+    if [[ $name =~ $package_pattern && $name != "$package" && $name != "$retained" && -f $cached && ! -L $cached ]]; then
+        rm -f -- "$cached" || printf '%s\n' 'ImpactGuard could not prune an older cached archive.' >&2
+    fi
+done
+    ]]></INLINE>
+  </FILE>
+
+  <FILE Run="/bin/bash" Method="remove">
+    <INLINE><![CDATA[
+set -euo pipefail
+export PATH=/usr/bin:/usr/sbin:/bin:/sbin
+unset ROOT
+umask 077
+package=impactguard-2026.12.07.01-x86_64-1
+cache=/boot/config/plugins/impactguard
+runtime=/run/impactguard
+record=/var/lib/pkgtools/packages/$package
+package_pattern='^impactguard-[0-9]{4}\.[0-9]{2}\.[0-9]{2}\.[0-9]{2}-x86_64-1\.txz(\.sha256)?$'
+clean_runtime=false
+if [[ -d $cache && ! -L $cache ]]; then
+    exec 8<"$cache"
+    if ! flock -x -w 30 8; then
+        printf '%s\n' 'Another ImpactGuard package operation is in progress.' >&2
+        exit 1
+    fi
+fi
+
+if [[ -d $runtime && ! -L $runtime && $(stat -c '%u:%g:%a' -- "$runtime") == '0:0:700' ]]; then
+    lock=$runtime/capture.lock
+    if [[ ! -L $lock && ( ! -e $lock || -f $lock ) ]]; then
+        exec 9>>"$lock"
+        if ! flock -x -w 30 9; then
+            printf '%s\n' 'Wait for the active ImpactGuard collection to finish before removal.' >&2
+            exit 1
+        fi
+        clean_runtime=true
+    fi
+fi
+
+if [[ -L $record || ( -e $record && ! -f $record ) ]]; then
+    printf '%s\n' 'ImpactGuard found an unexpected installed package record.' >&2
+    exit 1
+fi
+if [[ -f $record ]]; then
+    /sbin/removepkg "$package" 8>&- 9>&-
+fi
+
+shopt -s nullglob
+if [[ $clean_runtime == true ]]; then
+    history=$runtime/history
+    if [[ -d $history && ! -L $history && $(stat -c '%u:%g:%a' -- "$history") == '0:0:700' ]]; then
+        for file in "$history"/snapshot-*.json "$history"/.snapshot-*; do
+            if [[ -f $file && ! -L $file && (${file##*/} =~ ^snapshot-[a-f0-9]{64}\.json$ || ${file##*/} == .snapshot-*) ]]; then
+                rm -f -- "$file"
+            fi
+        done
+        rmdir -- "$history" 2>/dev/null || true
+    fi
+    for file in "$runtime"/{snapshot.json,last-attempt,docker.json,libvirt.json,storage.json,capture.lock} "$runtime"/.capture-*; do
+        if [[ -f $file && ! -L $file ]]; then rm -f -- "$file"; fi
+    done
+    rmdir -- "$runtime" 2>/dev/null || true
+fi
+if [[ -d $cache && ! -L $cache ]]; then
+    for file in "$cache"/impactguard-*.txz "$cache"/impactguard-*.txz.sha256; do
+        if [[ ${file##*/} =~ $package_pattern && -f $file && ! -L $file ]]; then rm -f -- "$file"; fi
+    done
+    rmdir -- "$cache" 2>/dev/null || true
+fi
+    ]]></INLINE>
+  </FILE>
+</PLUGIN>

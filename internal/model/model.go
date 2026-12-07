@@ -1,0 +1,221 @@
+package model
+
+import (
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"sort"
+	"strings"
+	"time"
+)
+
+// StableID encodes a source-defined tuple without exposing its members in the ID.
+func StableID(kind string, parts ...string) string {
+	encoded, _ := json.Marshal(parts)
+	return fmt.Sprintf("%s:%x", kind, sha256.Sum256(encoded))
+}
+
+// Edge direction: From depends on To. For failure analysis, traverse in reverse.
+// Observed means a dependency configuration was observed, NOT that an outage is certain.
+// Inferred dependencies are hypotheses and must always be visually distinguished.
+type Node struct {
+	ID          string            `json:"id"`
+	Kind        string            `json:"kind"`
+	Name        string            `json:"name"`
+	Criticality string            `json:"criticality,omitempty"`
+	Attributes  map[string]string `json:"attributes,omitempty"`
+}
+
+type Evidence struct {
+	Source     string `json:"source"`
+	Detail     string `json:"detail"`
+	ObservedAt string `json:"observed_at,omitempty"`
+}
+
+type Edge struct {
+	From       string     `json:"from"`
+	To         string     `json:"to"`
+	Relation   string     `json:"relation"`
+	Confidence string     `json:"confidence"` // observed | inferred
+	Evidence   []Evidence `json:"evidence"`
+}
+
+type edgeKey struct{ from, to, relation, confidence string }
+
+func (e Edge) key() edgeKey {
+	return edgeKey{e.From, e.To, e.Relation, e.Confidence}
+}
+
+type Coverage struct {
+	Source     string `json:"source"`
+	Status     string `json:"status"` // complete | partial | unavailable | demo
+	Detail     string `json:"detail,omitempty"`
+	ObservedAt string `json:"observed_at,omitempty"`
+	Stale      bool   `json:"stale,omitempty"`
+}
+
+type Graph struct {
+	SchemaVersion string     `json:"schema_version"`
+	CollectedAt   string     `json:"collected_at"`
+	Origin        string     `json:"origin"`
+	Nodes         []Node     `json:"nodes"`
+	Edges         []Edge     `json:"edges"`
+	Coverage      []Coverage `json:"coverage,omitempty"`
+	Warnings      []string   `json:"warnings,omitempty"`
+}
+
+func (g Graph) Validate() error {
+	if g.SchemaVersion != "1.0" {
+		return fmt.Errorf("unsupported schema_version %q", g.SchemaVersion)
+	}
+	if _, err := time.Parse(time.RFC3339, g.CollectedAt); err != nil {
+		return errors.New("collected_at must be an RFC3339 timestamp")
+	}
+	if strings.TrimSpace(g.Origin) == "" {
+		return errors.New("origin is required")
+	}
+	for i, c := range g.Coverage {
+		if strings.TrimSpace(c.Source) == "" {
+			return fmt.Errorf("coverage[%d] requires a source", i)
+		}
+		switch c.Status {
+		case "complete", "partial", "unavailable", "demo":
+		default:
+			return fmt.Errorf("coverage[%d] has an invalid status", i)
+		}
+		if c.ObservedAt != "" {
+			if _, err := time.Parse(time.RFC3339, c.ObservedAt); err != nil {
+				return fmt.Errorf("coverage[%d] observed_at must be an RFC3339 timestamp", i)
+			}
+		}
+	}
+	seen := make(map[string]bool, len(g.Nodes))
+	for i, n := range g.Nodes {
+		if strings.TrimSpace(n.ID) == "" || strings.TrimSpace(n.Name) == "" || strings.TrimSpace(n.Kind) == "" {
+			return fmt.Errorf("nodes[%d] requires id, kind, and name", i)
+		}
+		if len(n.ID) > 256 {
+			return fmt.Errorf("nodes[%d] id exceeds 256 bytes", i)
+		}
+		switch n.Criticality {
+		case "", "high", "normal", "low":
+		default:
+			return fmt.Errorf("nodes[%d] has invalid criticality", i)
+		}
+		if seen[n.ID] {
+			return fmt.Errorf("duplicate node %q", n.ID)
+		}
+		seen[n.ID] = true
+	}
+	for _, e := range g.Edges {
+		if !seen[e.From] || !seen[e.To] {
+			return fmt.Errorf("edge %s -> %s references unknown node", e.From, e.To)
+		}
+		if e.From == e.To {
+			return fmt.Errorf("self edge %s is not allowed", e.From)
+		}
+		if strings.TrimSpace(e.Relation) == "" {
+			return fmt.Errorf("edge %s -> %s missing relation", e.From, e.To)
+		}
+		if e.Confidence != "observed" && e.Confidence != "inferred" {
+			return fmt.Errorf("invalid confidence %q", e.Confidence)
+		}
+		if len(e.Evidence) == 0 {
+			return fmt.Errorf("edge %s -> %s requires evidence", e.From, e.To)
+		}
+		for _, ev := range e.Evidence {
+			if strings.TrimSpace(ev.Source) == "" || strings.TrimSpace(ev.Detail) == "" {
+				return fmt.Errorf("edge %s -> %s has empty evidence", e.From, e.To)
+			}
+			if ev.ObservedAt != "" {
+				if _, err := time.Parse(time.RFC3339, ev.ObservedAt); err != nil {
+					return fmt.Errorf("edge %s -> %s evidence observed_at must be an RFC3339 timestamp", e.From, e.To)
+				}
+			}
+		}
+	}
+	return nil
+}
+
+func (g *Graph) Normalize() {
+	if g.Nodes == nil {
+		g.Nodes = []Node{}
+	}
+	if captured, err := time.Parse(time.RFC3339, g.CollectedAt); err == nil {
+		g.CollectedAt = captured.UTC().Format(time.RFC3339Nano)
+	}
+	sort.Slice(g.Nodes, func(i, j int) bool { return g.Nodes[i].ID < g.Nodes[j].ID })
+	merged := make([]Edge, 0, len(g.Edges))
+	indexes := make(map[edgeKey]int, len(g.Edges))
+	for _, e := range g.Edges {
+		key := e.key()
+		if i, ok := indexes[key]; ok {
+			merged[i].Evidence = append(merged[i].Evidence, e.Evidence...)
+		} else {
+			e.Evidence = append([]Evidence{}, e.Evidence...)
+			indexes[key] = len(merged)
+			merged = append(merged, e)
+		}
+	}
+	for i := range merged {
+		evidence := merged[i].Evidence
+		deduped := evidence[:0]
+		seen := make(map[Evidence]bool, len(evidence))
+		for _, ev := range evidence {
+			if observed, err := time.Parse(time.RFC3339, ev.ObservedAt); err == nil {
+				ev.ObservedAt = observed.UTC().Format(time.RFC3339Nano)
+			}
+			if !seen[ev] {
+				seen[ev] = true
+				deduped = append(deduped, ev)
+			}
+		}
+		sort.Slice(deduped, func(i, j int) bool {
+			a, b := deduped[i], deduped[j]
+			if a.Source != b.Source {
+				return a.Source < b.Source
+			}
+			if a.Detail != b.Detail {
+				return a.Detail < b.Detail
+			}
+			return a.ObservedAt < b.ObservedAt
+		})
+		merged[i].Evidence = deduped
+	}
+	g.Edges = merged
+	sort.Slice(g.Edges, func(i, j int) bool {
+		a, b := g.Edges[i], g.Edges[j]
+		if a.From != b.From {
+			return a.From < b.From
+		}
+		if a.To != b.To {
+			return a.To < b.To
+		}
+		if a.Relation != b.Relation {
+			return a.Relation < b.Relation
+		}
+		return a.Confidence < b.Confidence
+	})
+	for i := range g.Coverage {
+		if observed, err := time.Parse(time.RFC3339, g.Coverage[i].ObservedAt); err == nil {
+			g.Coverage[i].ObservedAt = observed.UTC().Format(time.RFC3339Nano)
+		}
+	}
+	sort.Slice(g.Coverage, func(i, j int) bool {
+		a, b := g.Coverage[i], g.Coverage[j]
+		if a.Source != b.Source {
+			return a.Source < b.Source
+		}
+		if a.Status != b.Status {
+			return a.Status < b.Status
+		}
+		if a.ObservedAt != b.ObservedAt {
+			return a.ObservedAt < b.ObservedAt
+		}
+		if a.Stale != b.Stale {
+			return !a.Stale
+		}
+		return a.Detail < b.Detail
+	})
+}

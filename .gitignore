@@ -1,0 +1,15 @@
+*.exe
+*.test
+*.out
+.DS_Store
+node_modules/
+dist/
+build/
+coverage/
+.env
+*.key
+*.pem
+*.sqlite
+*.db
+local-data/
+!fixtures/*.json

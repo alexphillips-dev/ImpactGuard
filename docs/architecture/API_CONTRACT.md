@@ -1,0 +1,59 @@
+# API v1 contract
+
+The standalone listener binds to loopback and serves read-only requests against one captured graph. The native Unraid PHP adapter uses the same analyzer through fixed `/plugins/impactguard/api.php?route=...` reads. It requires a verified WebGUI session and passes the snapshot to an unprivileged worker. The canonical read contract is [the OpenAPI document](../../schemas/openapi.yaml).
+
+| Route | Response |
+|---|---|
+| `GET /api/v1/health` | `status`, `mode`, `read_only`, and `origin` |
+| `GET /api/v1/status` | Snapshot identity, capture time and age, freshness, origin, schema version, source coverage, node and edge counts, and warnings when present |
+| `GET /api/v1/graph` | The full [normalized graph](../../schemas/graph.schema.json) |
+| `GET /api/v1/components?kind=container&offset=0&limit=50` | `snapshot_id`, `items`, `offset`, `limit`, and matching `total` |
+| `GET /api/v1/impact?node=pool%3Acache_apps&scenario=failure` | Snapshot metadata, scenario mechanics, paths and evidence, typed preflight findings, coverage, and a manual recovery checklist |
+
+The graph, status, components and impact responses share `X-ImpactGuard-Snapshot-ID`. Status, components and impact also carry the ID as `snapshot_id` in JSON. The ID is the lowercase SHA-256 digest of the canonical graph JSON, excluding its response newline. It identifies a specific capture and changes when normalized content or capture time changes. The standalone process keeps its capture for the lifetime of its handler.
+
+Status and impact include the UTC `collected_at` and nonnegative `age_seconds`. A capture is `fresh` for 15 minutes and becomes `stale` at that boundary or when any source retains older data marked `stale`. Bundled demo data reports `demo`. A future capture timestamp or an empty graph with all coverage unavailable has `age_seconds: null` and reports `unknown` for live input. A future source observation also makes freshness `unknown` while preserving a known capture age. Coverage records give each source's availability and last observation time when provided.
+
+Components are ordered by ID and filtered by exact, case-sensitive `kind` when supplied. Omit `kind` or pass an empty value to list all kinds. `offset` defaults to 0 and accepts integers through 2,147,483,647. `limit` defaults to 50 and accepts 1 through 200. An unknown kind or an offset past the last result returns an empty `items` array. The reported `total` is the count after filtering, before paging.
+
+Impact requires an existing `node` ID. An omitted or empty `scenario` uses `failure`. A successful response includes `impacts: []` when the graph has zero matching dependencies and retains its coverage and warnings. This can occur when dependency coverage is incomplete.
+
+## Error responses
+
+Standalone API responses carry `X-ImpactGuard-API-Version: v1`, `X-Request-ID`, and `Cache-Control: no-store`. Core error responses include the request ID and a compatible `error` string. Native PHP errors such as unauthorized, malformed, or unavailable responses provide a short safe `error` message.
+
+```json
+{
+  "error": "Choose a component to analyze.",
+  "code": "missing_node",
+  "message": "Choose a component to analyze.",
+  "request_id": "a41d5d8ef18b451ca72e6319939f018b"
+}
+```
+
+| HTTP status | Codes |
+|---|---|
+| 400 | `invalid_query`, `missing_node`, `invalid_selection`, `invalid_pagination` |
+| 404 | `route_not_found` |
+| 405 | `method_not_allowed` with `Allow: GET, HEAD` |
+| 503 | `snapshot_unavailable` when the handler receives an invalid graph |
+
+The encoded query is limited to 2,048 bytes. The decoded `node` limit is 256 UTF-8 bytes. `scenario` and `kind` allow up to 64 UTF-8 bytes. The API rejects unknown or repeated parameters, malformed encodings, invalid UTF-8, and control characters. Safe errors carry neither request input values nor internal validation details.
+
+## Planned routes and changes
+
+| Method | Route | Purpose | Phase |
+|---|---|---|---|
+| GET | `/api/v1/components/{id}/dependencies` | Direct and transitive prerequisites | 1 |
+| GET | `/api/v1/impact?node=&scenario=&snapshot=` | Report for a selected historical snapshot | 2 |
+| GET | `/api/v1/preflight?node=&scenario=` | Rules and blockers | 2 |
+| GET | `/api/v1/exports/{report_id}` | Redacted report by ID | 2 |
+| GET | `/api/v1/snapshots` | Timeline | 3 |
+| GET | `/api/v1/snapshots/{id}/diff?other=` | Semantic diff | 3 |
+| GET | `/api/v1/incidents/{id}/suspects` | Evidence-based correlation | 3 |
+| GET | `/api/v1/readiness?node=` | Backup and restore evidence | 4 |
+| GET | `/api/v1/plans/{id}` | Static reviewed recovery plan | 4 |
+
+The handler reads captured graph data. It performs no host discovery, shell execution, or writes. Graph and report bodies can contain sensitive topology, so support use requires a separate redaction contract.
+
+Native `POST /plugins/impactguard/api.php?route=refresh` is the WebGUI's local inventory capture operation. Its only form input is the Unraid `csrf_token`. It returns `{"status":"ok"}` with an optional history-write warning, a rate-limit response, or a safe error. Report downloads are generated in the browser and omit identifying details by default. History comparison and catalog-based recovery assessment are local CLI operations in this release.
