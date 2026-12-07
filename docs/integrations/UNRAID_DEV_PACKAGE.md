@@ -18,7 +18,7 @@ The package publishes the native page and PHP bridge to /usr/local/emhttp/plugin
 
 ## Installation, update, and removal
 
-Install the verified dev manifest from Plugins → Install Plugin. After installation, open ImpactGuard from Unraid’s main navigation and select Refresh for a read-only local capture. The earlier `/Settings/ImpactGuard` bookmark links to `/ImpactGuard`. Capture results and diagnostics stay under `/run/impactguard`. Reboot clears that runtime state, so run discovery again when needed.
+Install the verified dev manifest from Plugins → Install Plugin. After installation, open ImpactGuard from Unraid’s main navigation to run one read-only local capture. Use Refresh for another capture while the page is open. The earlier `/Settings/ImpactGuard` bookmark links to `/ImpactGuard`. Capture results and diagnostics stay under `/run/impactguard` until reboot.
 
 Unraid validates the versioned archive's SHA-256 before activating it. ImpactGuard repeats the integrity check before processing the package. The installer retains the verified current archive for boot and one previous verified archive for rollback. An upgrade with a missing or corrupted previous cache fails before modifying installed files. Successful upgrades preserve the latest runtime snapshot. If activation fails during an upgrade, the installer attempts to reinstall the verified previous archive.
 

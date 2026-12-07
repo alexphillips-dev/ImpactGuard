@@ -6,7 +6,7 @@ ImpactGuard shows which Unraid containers, VMs, paths, shares, networks, and ser
 
 1. Open **Plugins → Install Plugin** in the Unraid WebGUI.
 2. Paste `https://raw.githubusercontent.com/alexphillips-dev/ImpactGuard/dev/impactguard.plg`, then select **Install**.
-3. Open **ImpactGuard** in Unraid’s main navigation and select **Refresh**.
+3. Open **ImpactGuard** in Unraid’s main navigation. ImpactGuard captures inventory once when the page loads.
 4. Select a component and scenario, then review collection coverage, impact paths, and preflight findings.
 5. Open **Diagnostics** to preview or download a sanitized support bundle. [Diagnostics guide](docs/testing/DIAGNOSTICS.md)
 
@@ -14,11 +14,11 @@ The dev installer targets x86-64 Unraid 7.2.9+, 7.3.x, and 7.4.x within those re
 
 ## What the preview covers
 
-- Manually capture live and stopped Docker containers, recorded mounts and network assignments, VM definitions, and Unraid storage inventory. Collection runs locally. Last-known observations survive an incomplete source refresh and are marked stale.
+- Capture live and stopped Docker containers, recorded mounts and network assignments, VM definitions, and Unraid storage inventory. Collection runs locally when the page opens and on demand through **Refresh**. Last-known observations survive an incomplete source refresh and are marked stale.
 - Trace direct and indirect impact for failure, removal, update, migration, path changes, and network changes. Shared network membership creates separate container-to-network links. Virtual user shares keep their separate identity even when actual backing storage is unknown.
 - Review evidence-based preflight findings, export reports with identifiers redacted by default, and view a manual recovery checklist. Recovery becomes verified only with operator evidence of a successful drill for the same artifact and scope.
 - Inspect bounded snapshot history and semantic diffs from the local CLI. The WebGUI stores recent snapshots for the current boot. Saving snapshots across reboots is opt-in through a local history directory.
-- The authenticated WebGUI exposes only fixed analysis reads and an explicit inventory refresh. ImpactGuard performs analysis and records snapshots. It has no workload control operations and requires no separate network listener.
+- The authenticated WebGUI exposes fixed analysis reads and a rate-limited inventory refresh. ImpactGuard performs analysis and records snapshots. It has no workload control operations and requires no separate network listener.
 
 Coverage varies with host state and permissions. The preview uses local read-only collectors. GraphQL capability discovery, Unraid Docker template reconciliation, production history tooling, and external backup integrations are tracked in the [implementation backlog](docs/IMPLEMENTATION_BACKLOG.md).
 

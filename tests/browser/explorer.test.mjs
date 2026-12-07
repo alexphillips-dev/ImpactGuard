@@ -150,7 +150,10 @@ test('impact explorer works with Chromium and the native gateway contract', {tim
     .replace('data-csrf-token=""', 'data-csrf-token="fixture-csrf-token"');
   let holdImpact = false;
   let staleResponse;
+  let releaseStartupRefresh;
+  let refreshRequests = 0;
   let refreshCount = 0;
+  let refreshStatus = 200;
   let snapshotID = 'a'.repeat(64);
   let useChangedImpactID = false;
   let diagnosticMode = 'available';
@@ -221,16 +224,30 @@ test('impact explorer works with Chromium and the native gateway contract', {tim
           if (new URLSearchParams(Buffer.concat(chunks).toString()).get('csrf_token') !== 'fixture-csrf-token') {
             return json(response, {error: 'Invalid test token'}, 403);
           }
-          refreshCount += 1;
-          snapshotID = 'b'.repeat(64);
-          return json(response, {status: 'ok', warning: 'History could not be saved.'});
+          refreshRequests += 1;
+          if (refreshStatus !== 200) return json(response, {error: diagnosticsSecret}, refreshStatus);
+          const publish = () => {
+            refreshCount += 1;
+            snapshotID = (10 + refreshCount).toString(16).repeat(64);
+            return json(response, refreshCount === 1 ? {status: 'ok'} : {status: 'ok', warning: 'History could not be saved.'});
+          };
+          if (refreshRequests === 1) {
+            releaseStartupRefresh = publish;
+            return;
+          }
+          return publish();
         }
         if (route === 'diagnostics') {
           if (request.method !== 'GET' || [...url.searchParams.keys()].join() !== 'route') return json(response, {error: 'Unexpected diagnostics request'}, 400);
           diagnosticReads += 1;
           if (diagnosticMode === 'failure') return json(response, {error: diagnosticsSecret}, 503);
           if (diagnosticMode === 'invalid') return json(response, {...diagnosticSummary, sanitized: false});
-          return json(response, diagnosticSummary);
+          const summary = refreshCount < 2 ? diagnosticSummary : {
+            ...diagnosticSummary,
+            coverage: diagnosticSummary.coverage.map(row => row.source === 'libvirt'
+              ? {...row, reason: 'vm_service_unreachable'} : row),
+          };
+          return json(response, summary);
         }
       }
       if (url.pathname === '/api/v1/graph') {
@@ -265,8 +282,14 @@ test('impact explorer works with Chromium and the native gateway contract', {tim
   const state = expression => evaluate(`(() => ${expression})()`);
   const waitFor = (expression, explanation) => until(() => state(expression), explanation);
   await cdp('Page.navigate', {url: `${address}/ImpactGuard`});
+  await until(() => releaseStartupRefresh, 'Opening ImpactGuard did not send a CSRF-protected refresh');
+  assert.equal(await state("document.querySelector('#refresh').disabled"), true);
+  assert.equal(await state("document.querySelector('#mode').textContent"), 'Loading snapshot');
+  await evaluate("document.querySelector('#refresh').click()");
+  releaseStartupRefresh();
   await waitFor("document.querySelector('#selected-badge')?.textContent === 'Cache apps'", 'Initial analysis did not load');
-  assert.match(await state("document.querySelector('#coverage-status').textContent"), /stale/i);
+  assert.equal(refreshRequests, 1);
+  assert.match(await state("document.querySelector('#coverage-status').textContent"), /incomplete/i);
   assert.match(await state("document.querySelector('#coverage-list').textContent"), /partial/);
   assert.match(await state("document.querySelector('#coverage-list').textContent"), /VM Manager disabled/);
   assert.match(await state("document.querySelector('#snapshot-freshness').textContent"), /Captured/);
@@ -302,7 +325,7 @@ test('impact explorer works with Chromium and the native gateway contract', {tim
   assert.ok(!exportedJSON.includes(capture));
   assert.equal(exported.coverage[0].source, 'Source 1');
   assert.equal(exported.coverage[1].reason, 'mountinfo_line_too_long');
-  assert.equal(exported.capture_freshness, 'stale');
+  assert.equal(exported.capture_freshness, 'fresh');
   assert.equal(exported.recovery.readiness, 'unknown');
   assert.doesNotMatch(exportedJSON, /host\.internal|\/mnt\/user|Private source|private-scope|container:db|pool:cache_apps|<img|<svg/);
   await evaluate(`
@@ -406,6 +429,7 @@ test('impact explorer works with Chromium and the native gateway contract', {tim
   assert.equal(await state("document.activeElement.id"), 'explorer-tab');
   assert.equal(await state("document.querySelector('#diagnostics-panel').hidden"), true);
   assert.equal(await state("document.querySelector('#component').value"), first.id);
+  assert.equal(refreshRequests, 1, 'Switching workspace views or reloading diagnostics ran another capture');
 
   for (const width of [320, 768, 1440]) {
     await cdp('Emulation.setDeviceMetricsOverride', {width, height: 900, deviceScaleFactor: 1, mobile: false});
@@ -448,11 +472,17 @@ test('impact explorer works with Chromium and the native gateway contract', {tim
   await waitFor("document.querySelector('#results-status').textContent.includes('snapshot changed')", 'Mismatched snapshot was not rejected');
   useChangedImpactID = false;
   await evaluate("document.querySelector('#refresh').click()");
-  await until(() => refreshCount === 1, 'Native refresh POST did not send its CSRF token');
+  await until(() => refreshCount === 2, 'Manual refresh did not submit a second CSRF-protected capture');
   await waitFor("document.querySelector('#selected-badge').textContent.includes('Literal service')", 'Refresh did not reload and analyze the snapshot');
   assert.match(await state("document.querySelector('#coverage-status').textContent"), /incomplete/i);
   assert.match(await state("document.querySelector('#coverage-status').textContent"), /History could not be saved/);
   assert.match(await state("document.querySelector('#snapshot-freshness').textContent"), /^Fresh capture · Partial coverage/);
+  const readsAfterRefresh = diagnosticReads;
+  await evaluate("document.querySelector('#diagnostics-tab').click()");
+  await waitFor("document.querySelector('#diagnostic-coverage').textContent.includes('VM service could not be reached')", 'Diagnostics kept the summary from before the capture');
+  assert.equal(diagnosticReads, readsAfterRefresh + 1);
+  assert.equal(refreshRequests, 2);
+  await evaluate("document.querySelector('#explorer-tab').click()");
 
   scopedCoverageMode = 'scoped';
   await evaluate("document.querySelector('#run').click()");
@@ -510,13 +540,26 @@ test('impact explorer works with Chromium and the native gateway contract', {tim
   assert.equal(await state("document.querySelector('#network-svg').hasAttribute('hidden')"), true);
   assert.equal(await state("document.querySelector('#graph-empty').hidden"), false);
 
+  refreshStatus = 429;
+  await cdp('Page.navigate', {url: `${address}/ImpactGuard?visit=limited`});
+  await waitFor("document.querySelector('#coverage-status').textContent.includes('Showing the latest saved capture')", 'Rate-limited startup did not fall back to saved inventory');
+  assert.equal(await state("document.querySelector('#node-count').textContent"), '2');
+  assert.equal(await state("document.querySelector('#refresh').disabled"), false);
+  assert.equal(refreshRequests, 3, 'Rate-limited startup retried the capture');
+  await evaluate("document.querySelector('#refresh').click()");
+  await until(() => refreshRequests === 4, 'Manual capture could not be requested after rate limiting');
+  await waitFor("!document.querySelector('#refresh').disabled", 'Refresh did not finish after rate-limit response');
+  assert.equal(await state("document.querySelector('#coverage-status').textContent.match(/rate-limited/g).length"), 1);
+
   failGraph = true;
-  await cdp('Page.navigate', {url: `${address}/ImpactGuard`});
+  refreshStatus = 503;
+  await cdp('Page.navigate', {url: `${address}/ImpactGuard?visit=unavailable`});
   await waitFor("document.querySelector('#mode')?.textContent === 'Snapshot unavailable'", 'Failed explorer capture did not render');
   await evaluate("document.querySelector('#diagnostics-tab').click()");
   await waitFor("document.querySelector('#diagnostic-status').textContent.includes('ready')", 'Diagnostics depended on a successful Explorer capture');
   const independent = JSON.parse(await state("document.querySelector('#diagnostic-preview').textContent"));
   assert.equal(Object.hasOwn(independent.browser, 'scenario'), false);
+  assert.ok(independent.browser.operations.some(event => event.operation === 'refresh' && event.http_status === 503));
   assert.ok(independent.browser.operations.some(event => event.operation === 'graph' && event.http_status === 503));
 
   await cdp('Page.navigate', {url: `${address}/`});
@@ -528,6 +571,7 @@ test('impact explorer works with Chromium and the native gateway contract', {tim
   const standalone = JSON.parse(await state("document.querySelector('#diagnostic-preview').textContent"));
   assert.equal(standalone.server.environment.mode, 'standalone');
   assert.equal(standalone.browser.environment.mode, 'standalone');
+  assert.equal(refreshRequests, 5, 'Standalone mode ran an inventory capture');
   await cdp('Emulation.setScriptExecutionDisabled', {value: true});
   await cdp('Page.navigate', {url: `${address}/no-script`});
   await until(async () => {

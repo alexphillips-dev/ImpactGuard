@@ -243,6 +243,7 @@ export function createDiagnostics(root, loadSupport) {
   const reload = lookup('diagnostic-reload');
   const download = lookup('diagnostic-download');
   const preview = lookup('diagnostic-preview');
+  const panel = lookup('diagnostics-panel');
   const summary = lookup('diagnostic-summary');
   const coverage = lookup('diagnostic-coverage');
   const captures = lookup('diagnostic-captures');
@@ -252,7 +253,7 @@ export function createDiagnostics(root, loadSupport) {
   let activeScenario = null;
   let loaded = false;
   let loading = false;
-  let reloadRequested = false;
+  let needsReload = true;
 
   function serializedBundle() {
     return JSON.stringify({
@@ -270,7 +271,7 @@ export function createDiagnostics(root, loadSupport) {
   }
 
   function updatePreview() {
-    if (loaded && !lookup('diagnostics-panel').hidden) preview.textContent = serializedBundle();
+    if (loaded && !panel.hidden) preview.textContent = serializedBundle();
   }
 
   function renderOperations() {
@@ -332,13 +333,14 @@ export function createDiagnostics(root, loadSupport) {
     if (Number.isSafeInteger(httpStatus) && httpStatus >= 100 && httpStatus <= 599) event.http_status = httpStatus;
     if (recentOperations.length >= maxOperations) recentOperations.shift();
     recentOperations.push(event);
-    if (!lookup('diagnostics-panel').hidden) renderOperations();
+    if (!panel.hidden) renderOperations();
     updatePreview();
   }
 
   async function load() {
     if (loading) return;
     loading = true;
+    needsReload = false;
     reload.disabled = true;
     download.disabled = true;
     status.textContent = 'Loading diagnostics…';
@@ -357,10 +359,7 @@ export function createDiagnostics(root, loadSupport) {
         ? 'The support file is ready to preview or download.'
         : 'Server diagnostics are unavailable. You can still download the browser diagnostics.';
       render();
-      if (reloadRequested) {
-        reloadRequested = false;
-        void load();
-      }
+      if (needsReload && !panel.hidden) void load();
     }
   }
 
@@ -372,13 +371,12 @@ export function createDiagnostics(root, loadSupport) {
   });
   return {
     open() {
-      if (!loaded) void load();
+      if (needsReload) void load();
       else render();
     },
-    refreshIfOpen() {
-      if (lookup('diagnostics-panel').hidden) return;
-      if (loading) reloadRequested = true;
-      else void load();
+    inventoryChanged() {
+      needsReload = true;
+      if (!panel.hidden) void load();
     },
     record,
     setScenario(report) {

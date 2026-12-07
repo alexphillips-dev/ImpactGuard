@@ -37,10 +37,15 @@ async function fetchJSON(url, options, operation) {
     httpStatus = response.status;
     outcome = 'http_error';
     if (response.status === 401 || response.status === 403) throw new Error('Your session may have expired. Sign in to Unraid and reload the page.');
-    if (!response.ok) throw new Error('The request failed. Try again or reload the snapshot.');
+    if (!response.ok) {
+      const error = new Error('The request failed. Try again or reload the snapshot.');
+      error.status = response.status;
+      throw error;
+    }
     outcome = 'invalid_response';
     const body = await response.json();
     const value = body?.data ?? body;
+    if (operation === 'refresh' && value?.status !== 'ok') throw new Error('Unexpected refresh response.');
     outcome = operation === 'refresh' && typeof value?.warning === 'string' && value.warning.trim() ? 'warning' : 'ok';
     return {value, snapshotID: response.headers.get('X-ImpactGuard-Snapshot-ID')};
   } catch (error) {
@@ -215,34 +220,43 @@ async function loadSnapshot() {
 }
 
 async function refreshSnapshot() {
+  if (elements.refresh.disabled) return;
   elements.refresh.disabled = true;
-  elements.coverageStatus.textContent = 'Refreshing the dependency snapshot…';
-  elements.coverageStatus.hidden = false;
+  elements.refresh.textContent = 'Refreshing…';
   try {
     const {value: result} = await fetchJSON(routeURL(location.href, root.dataset.refreshAction, 'refresh'), {
       method: 'POST',
       body: new URLSearchParams({csrf_token: root.dataset.csrfToken}),
       signal: AbortSignal.timeout(45_000),
-    }, 'refresh');
+    }, 'refresh').finally(diagnostics.inventoryChanged);
     const reloaded = await loadSnapshot();
-    if (reloaded && result.status === 'ok' && typeof result.warning === 'string' && result.warning.trim()) {
+    if (reloaded && typeof result.warning === 'string' && result.warning.trim()) {
       const existing = elements.coverageStatus.hidden ? '' : elements.coverageStatus.textContent + ' ';
-      elements.coverageStatus.textContent = existing + result.warning;
-      elements.coverageStatus.hidden = false;
+      showRefreshNotice(existing + result.warning);
     }
   } catch (error) {
-    if (error.name === 'TimeoutError') {
-      elements.coverageStatus.textContent = 'Refresh timed out. Reload the page to check for an updated snapshot.';
+    if (!state.graph) await loadSnapshot();
+    const saved = state.graph && state.graph.origin !== 'unavailable';
+    if (error.status === 429) {
+      showRefreshNotice(saved
+        ? 'Inventory refresh is busy or rate-limited. Showing the latest saved capture.'
+        : 'Inventory refresh is busy or rate-limited. Try again shortly.');
+    } else if (error.name === 'TimeoutError') {
+      showRefreshNotice('Refresh timed out. Reload the page to check for an updated snapshot.');
     } else {
-      elements.coverageStatus.textContent = state.graph
+      showRefreshNotice(saved
         ? 'Could not refresh the snapshot. Existing results still describe the previous capture.'
-        : 'Could not refresh the snapshot.';
+        : 'Could not refresh the snapshot.');
     }
-    elements.coverageStatus.hidden = false;
   } finally {
+    elements.refresh.textContent = 'Refresh';
     elements.refresh.disabled = false;
-    diagnostics.refreshIfOpen();
   }
+}
+
+function showRefreshNotice(message) {
+  elements.coverageStatus.textContent = message;
+  elements.coverageStatus.hidden = false;
 }
 
 elements.search.addEventListener('input', () => updateOptions());
@@ -253,5 +267,7 @@ elements.run.addEventListener('click', analyze);
 if (root.dataset.refreshAction && root.dataset.csrfToken) {
   elements.refresh.hidden = false;
   elements.refresh.addEventListener('click', refreshSnapshot);
+  void refreshSnapshot();
+} else {
+  void loadSnapshot();
 }
-loadSnapshot();

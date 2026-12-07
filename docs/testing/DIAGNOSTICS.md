@@ -1,6 +1,6 @@
 # Diagnostics and support bundles
 
-Open **Diagnostics** in ImpactGuard to review the current capture and build a support bundle. Use **Reload diagnostics** after reproducing an issue, preview the JSON, and download it. The download stays in the browser until you share it. It still includes browser-side observations when the diagnostics endpoint cannot be reached.
+Open **Diagnostics** in ImpactGuard to review the current capture and build a support bundle. Diagnostics reloads its summary after a capture or when you next open it. Preview the JSON and use **Download sanitized JSON**. The download stays in the browser until you share it. It still includes browser-side observations when the diagnostics endpoint cannot be reached.
 
 ## What the download contains
 
@@ -12,7 +12,7 @@ Open **Diagnostics** in ImpactGuard to review the current capture and build a su
 | History | Counts of eligible and unreadable snapshot files from their metadata, and storage availability. Per-file graph integrity is evaluated by the history workflow. |
 | Browser | Up to 32 recent ImpactGuard operations from the current page, with fixed outcomes, HTTP status when available, and elapsed-time bands. Recent analysis includes scenario, risk and scenario coverage categories, impact counts, and known preflight rule and severity counts. |
 
-Refreshes that reach the capture worker can leave an entry with no recorded completion. The browser-side operation list captures responses such as rejected or rate-limited actions when the page received them. **Reload diagnostics** only reads diagnostic state. Use **Refresh** in Impact Explorer when you want a new inventory capture.
+Refreshes that reach the capture worker can leave an entry with no recorded completion. The browser-side operation list captures responses such as rejected or rate-limited actions when the page received them. ImpactGuard requests a capture once when its Unraid page loads. **Refresh** requests another capture. **Reload diagnostics** reads diagnostic state.
 
 Use the `storage-path-resolution` reason to distinguish mount table access, read, size, parse and resolution outcomes. A direct path requires matching current Unraid inventory and kernel mount evidence. Virtual paths under `/mnt/user` and `/mnt/user0` carry share-level evidence only. The `libvirt` reason distinguishes an explicitly disabled VM Manager, connection or permission failures, timeouts, and successful enumeration with zero VMs. Some incomplete captures retain older observations. Their coverage rows mark the evidence as stale and can show a reason from the latest attempt.
 

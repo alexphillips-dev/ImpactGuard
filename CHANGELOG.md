@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026.12.07.05 — Capture inventory when opening ImpactGuard
+
+The Unraid page requests one capture on load and updates Diagnostics after each capture. See the [release notes](docs/releases/2026.12.07.05.md).
+
 ## 2026.12.07.04 — ImpactGuard main navigation tab
 
 ImpactGuard opens from its own tab in the Unraid WebGUI. See the [release notes](docs/releases/2026.12.07.04.md).

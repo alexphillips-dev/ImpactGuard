@@ -52,7 +52,7 @@
 ### IG-008 — Scheduling, coverage and snapshot handoff
 - [ ] Collector coordinator, deadlines, jitter, backoff, single-flight, cancellation, partial source status and staleness.
 - [x] Retain complete source snapshots after partial refresh, and mark retained observations stale.
-- [x] Manual rate limiting and separate privileged capture and unprivileged analysis processes.
+- [x] One capture request per native page load, manual refresh, server rate limiting, and separate privileged capture and unprivileged analysis processes.
 - **Accept:** simulated collector timeout leaves last-good data intact and flags it stale.
 
 ## Phase 2: preflight / scenario engine
@@ -136,5 +136,6 @@
 
 ### IG-022 — Sanitized support diagnostics
 - [x] Dedicated Diagnostics tab with preview, local JSON download, and a browser-only fallback.
+- [x] Invalidate the cached Diagnostics summary after a capture and reload it when Diagnostics is next opened.
 - [x] Allowlisted runtime and inventory summaries, bounded refresh evidence, and recent browser operation outcomes.
 - [x] Validate hostile inputs, empty and partial inventories, authentication boundaries, and real download redaction.
