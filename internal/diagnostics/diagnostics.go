@@ -89,6 +89,7 @@ type Inventory struct {
 	MountType          map[string]int `json:"mount_type"`
 	VMState            map[string]int `json:"vm_state"`
 	StorageResolution  map[string]int `json:"storage_resolution"`
+	StorageUnresolved  map[string]int `json:"storage_unresolved_reasons,omitempty"`
 	Filesystems        map[string]int `json:"filesystems"`
 	NetworkAttachments map[string]int `json:"network_attachments"`
 	Quality            Quality        `json:"quality"`
@@ -420,7 +421,8 @@ func emptyInventory() Inventory {
 		ResourceKinds: map[string]int{}, Relations: map[string]int{}, Confidence: map[string]int{},
 		EvidenceSources: map[string]int{}, EvidenceAge: map[string]int{}, DockerState: map[string]int{},
 		MountType: map[string]int{}, VMState: map[string]int{}, StorageResolution: map[string]int{},
-		Filesystems: map[string]int{}, NetworkAttachments: map[string]int{},
+		StorageUnresolved: map[string]int{},
+		Filesystems:       map[string]int{}, NetworkAttachments: map[string]int{},
 	}
 }
 
@@ -495,7 +497,15 @@ func describeInventory(g model.Graph, now time.Time) Inventory {
 			summary.VMState[group(state, "running", "paused", "shut_off", "blocked", "in_shutdown", "crashed", "pmsuspended", "idle")]++
 		case "storage_path":
 			summary.MountType[group(node.Attributes["mount_type"], "bind", "volume", "block", "file")]++
-			summary.StorageResolution[group(node.Attributes["storage_resolution"], "verified", "missing", "virtual_share", "unresolved")]++
+			resolution := group(node.Attributes["storage_resolution"], "verified", "missing", "virtual_share", "unresolved")
+			summary.StorageResolution[resolution]++
+			if resolution == "unresolved" {
+				reason := category(node.Attributes[model.StorageUnresolvedReasonAttribute], "unknown",
+					model.StorageInvalidPath, model.StorageOutsideManaged, model.StorageVolumeUnverified, model.StorageMountTableUnavailable,
+					model.StorageMountNotFound, model.StorageMountScopeUncertain, model.StorageMountBackingMismatch, model.StorageSymlink,
+					model.StoragePathMetadataUnavailable)
+				summary.StorageUnresolved[reason]++
+			}
 		case "pool", "disk":
 			summary.Filesystems[group(node.Attributes["filesystem"], "xfs", "btrfs", "zfs", "ext4", "reiserfs")]++
 		}

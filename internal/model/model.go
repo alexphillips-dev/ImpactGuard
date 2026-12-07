@@ -86,6 +86,19 @@ type Graph struct {
 
 const VirtualShareBackingWarning = "Virtual user-share views do not identify where a file is physically stored."
 
+const (
+	StorageUnresolvedReasonAttribute = "storage_unresolved_reason"
+	StorageInvalidPath               = "invalid_path"
+	StorageOutsideManaged            = "outside_managed_storage"
+	StorageVolumeUnverified          = "volume_unverified"
+	StorageMountTableUnavailable     = "mount_table_unavailable"
+	StorageMountNotFound             = "mount_not_found"
+	StorageMountScopeUncertain       = "mount_scope_uncertain"
+	StorageMountBackingMismatch      = "mount_backing_mismatch"
+	StorageSymlink                   = "symlink"
+	StoragePathMetadataUnavailable   = "path_metadata_unavailable"
+)
+
 func (g Graph) Validate() error {
 	if g.SchemaVersion != "1.0" {
 		return fmt.Errorf("unsupported schema_version %q", g.SchemaVersion)

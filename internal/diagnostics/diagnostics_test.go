@@ -216,6 +216,33 @@ func TestSupportBundleReportsFreshPartialCaptureAndClosedReasons(t *testing.T) {
 	}
 }
 
+func TestSupportBundleCountsOnlyApprovedUnresolvedStorageReasons(t *testing.T) {
+	now := time.Date(2026, 12, 7, 10, 0, 0, 0, time.UTC)
+	g, n := diagnosticFixture("storage-reasons", now)
+	g.Nodes = append(g.Nodes,
+		model.Node{ID: "outside", Name: "/outside/private-source", Kind: "storage_path", Attributes: map[string]string{
+			"storage_resolution": "unresolved", model.StorageUnresolvedReasonAttribute: model.StorageOutsideManaged,
+		}},
+		model.Node{ID: "raw", Name: "/mnt/tenant/private", Kind: "storage_path", Attributes: map[string]string{
+			"storage_resolution": "unresolved", model.StorageUnresolvedReasonAttribute: "EXAMPLE_PRIVATE_REASON",
+		}},
+		model.Node{ID: "legacy", Name: "/mnt/legacy/private", Kind: "storage_path", Attributes: map[string]string{
+			"storage_resolution": "unresolved",
+		}},
+		model.Node{ID: "verified", Name: "/mnt/proven/private", Kind: "storage_path", Attributes: map[string]string{
+			"storage_resolution": "verified", model.StorageUnresolvedReasonAttribute: model.StorageSymlink,
+		}},
+	)
+	bundle := Build(g, &n, 4096, now)
+	if rows := bundle.Inventory.StorageUnresolved; len(rows) != 2 || rows[model.StorageOutsideManaged] != 1 || rows["unknown"] != 2 {
+		t.Fatalf("unexpected unresolved storage reason counts: %+v", rows)
+	}
+	encoded := diagnosticJSON(t, bundle)
+	if bytes.Contains(encoded, []byte("EXAMPLE_PRIVATE_REASON")) || bytes.Contains(encoded, []byte("/mnt/")) {
+		t.Fatal("unresolved storage diagnostic contains raw inputs")
+	}
+}
+
 func TestSupportBundleCapsAttemptsAndRejectsPrivateStepNames(t *testing.T) {
 	const captures = 80
 	now := time.Date(2026, 11, 10, 9, 41, 23, 654321000, time.UTC)

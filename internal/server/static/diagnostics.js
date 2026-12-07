@@ -30,6 +30,18 @@ const inventoryFields = {
   network_attachments: ['none', 'one', 'multiple'],
 };
 const qualityFields = ['isolated_nodes', 'duplicate_name_groups', 'edges_with_mixed_confidence', 'unknown_relations', 'missing_evidence_times'];
+const storageReasonLabels = new Map([
+  ['invalid_path', 'Invalid path'],
+  ['outside_managed_storage', 'Outside managed storage'],
+  ['volume_unverified', 'Disk or pool unverified'],
+  ['mount_table_unavailable', 'Mount table unavailable'],
+  ['mount_not_found', 'Mount not found'],
+  ['mount_scope_uncertain', 'Mount scope uncertain'],
+  ['mount_backing_mismatch', 'Mount backing mismatch'],
+  ['symlink', 'Symbolic link'],
+  ['path_metadata_unavailable', 'Path metadata unavailable'],
+  ['unknown', 'Unknown reason'],
+]);
 
 const versionPatterns = {
   plugin_version: /^\d{4}\.\d{2}\.\d{2}\.\d{2}$/,
@@ -74,6 +86,8 @@ export function projectDiagnosticSummary(value) {
   const {environment, snapshot, inventory, discovery, history} = value;
   if (![environment, snapshot, inventory, discovery, history].every(asRecord) || !Array.isArray(value.coverage)) return null;
   if (!environmentModes.includes(environment.mode)) return null;
+  const storageReasons = Object.entries(histogram(inventory.storage_unresolved_reasons, [...storageReasonLabels.keys()]))
+    .filter(([, total]) => total > 0);
   return {
     schema_version: '1.0',
     kind: 'impactguard-diagnostics',
@@ -107,6 +121,7 @@ export function projectDiagnosticSummary(value) {
       node_count: count(inventory.node_count),
       edge_count: count(inventory.edge_count),
       ...Object.fromEntries(Object.entries(inventoryFields).map(([field, keys]) => [field, histogram(inventory[field], keys)])),
+      ...(storageReasons.length ? {storage_unresolved_reasons: Object.fromEntries(storageReasons)} : {}),
       quality: Object.fromEntries(qualityFields.map(field => [field, count(inventory.quality?.[field])])),
     },
     discovery: {
@@ -290,6 +305,8 @@ export function createDiagnostics(root, loadSupport) {
     captures.replaceChildren();
     if (server) {
       const {environment, snapshot, inventory, history, discovery} = server;
+      const storageReasons = Object.entries(inventory.storage_unresolved_reasons ?? {}).map(([reason, total]) =>
+        `${storageReasonLabels.get(reason)} (${total})`);
       const facts = [
         ['Environment', modeLabels.get(environment.mode) ?? 'Unknown'],
         ['ImpactGuard version', environment.plugin_version],
@@ -297,6 +314,7 @@ export function createDiagnostics(root, loadSupport) {
         ['Snapshot', [captureStateLabel(snapshot.capture_freshness ?? snapshot.freshness), coverageStateLabel(snapshot.coverage_state),
           snapshot.state === 'available' ? '' : readable(snapshot.state)].filter(Boolean).join(' · ')],
         ['Inventory', `${inventory.node_count} components · ${inventory.edge_count} dependencies`],
+        ...(storageReasons.length ? [['Unresolved storage paths', storageReasons.join(' · ')]] : []),
         ['History', history.state === 'available' ? `${history.snapshots} snapshots` : readable(history.state)],
         ['Refresh history', discovery.attempts.length ? `${discovery.attempts.length} recorded attempts` : readable(discovery.journal_state)],
       ];

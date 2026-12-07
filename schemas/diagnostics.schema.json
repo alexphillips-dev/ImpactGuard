@@ -153,6 +153,14 @@
           },
           "additionalProperties": {"type": "integer", "minimum": 0, "maximum": 1000000}
         },
+        "storage_unresolved_reasons": {
+          "type": "object",
+          "propertyNames": {
+            "enum": ["invalid_path", "outside_managed_storage", "volume_unverified", "mount_table_unavailable",
+              "mount_not_found", "mount_scope_uncertain", "mount_backing_mismatch", "symlink", "path_metadata_unavailable", "unknown"]
+          },
+          "additionalProperties": {"type": "integer", "minimum": 0, "maximum": 1000000}
+        },
         "filesystems": {
           "type": "object",
           "propertyNames": {

@@ -116,6 +116,8 @@ func configurationNodes(nodes []model.Node) map[string]model.Node {
 		case "pool", "disk":
 			delete(node.Attributes, "mount_state")
 			delete(node.Attributes, "health")
+		case "storage_path":
+			delete(node.Attributes, model.StorageUnresolvedReasonAttribute)
 		}
 		result[node.ID] = node
 	}

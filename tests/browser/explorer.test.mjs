@@ -124,7 +124,8 @@ const diagnosticSummary = {
     node_count: 2, edge_count: 1, resource_kinds: {container: 1, pool: 1, [diagnosticsSecret]: 2},
     relations: {mounts: 1}, confidence: {observed: 1}, evidence_sources: {storage_virtual_share: 1},
     evidence_age: {unknown: 1}, quality: {duplicate_name_groups: 1, [diagnosticsSecret]: 1},
-    docker_state: {running: 1}, filesystems: {zfs: 1}, mount_type: {bind: 1}, storage_resolution: {verified: 1},
+    docker_state: {running: 1}, filesystems: {zfs: 1}, mount_type: {bind: 1}, storage_resolution: {verified: 1, unresolved: 3},
+    storage_unresolved_reasons: {outside_managed_storage: 2, mount_scope_uncertain: 1, mount_not_found: diagnosticsSecret, [diagnosticsSecret]: 7},
     network_attachments: {none: 1}, vm_state: {},
   },
   discovery: {runtime_state: 'ready', journal_state: 'available', attempts: [
@@ -255,7 +256,9 @@ test('impact explorer works with Chromium and the native gateway contract', {tim
       }
       if (url.pathname === '/api/v1/status') return json(response, {snapshot_id: 'empty', freshness: 'unknown', coverage: []});
       if (url.pathname === '/api/v1/diagnostics') {
-        return json(response, {...diagnosticSummary, environment: {...diagnosticSummary.environment, mode: 'standalone'}});
+        const inventory = {...diagnosticSummary.inventory};
+        delete inventory.storage_unresolved_reasons;
+        return json(response, {...diagnosticSummary, inventory, environment: {...diagnosticSummary.environment, mode: 'standalone'}});
       }
       if (['/app.js', '/explorer.js', '/presentation.js', '/diagnostics.js', '/styles.css'].includes(url.pathname)) {
         const contentType = url.pathname.endsWith('.css') ? 'text/css' : 'text/javascript';
@@ -353,6 +356,9 @@ test('impact explorer works with Chromium and the native gateway contract', {tim
   assert.equal(await state("document.querySelector('#explorer-tab').tabIndex"), -1);
   assert.match(await state("document.querySelector('#diagnostic-summary').textContent"), /7\.4\.1/);
   assert.match(await state("document.querySelector('#diagnostic-summary').textContent"), /Fresh capture · Partial coverage/);
+  const summaryText = await state("document.querySelector('#diagnostic-summary').textContent");
+  assert.match(summaryText, /Unresolved storage paths.*Outside managed storage \(2\).*Mount scope uncertain \(1\)/);
+  assert.doesNotMatch(summaryText, new RegExp(diagnosticsSecret));
   assert.match(await state("document.querySelector('#diagnostic-coverage').textContent"), /Docker.*partial.*stale/);
   assert.match(await state("document.querySelector('#diagnostic-coverage').textContent"), /VM Manager disabled/);
   assert.match(await state("document.querySelector('#diagnostic-captures').textContent"), /partial.*100ms to 1s/);
@@ -374,6 +380,7 @@ test('impact explorer works with Chromium and the native gateway contract', {tim
   assert.equal(support.sanitized, true);
   assert.equal(support.server_status, 'available');
   assert.equal(support.server.inventory.evidence_sources.storage_virtual_share, 1);
+  assert.deepEqual(support.server.inventory.storage_unresolved_reasons, {outside_managed_storage: 2, mount_scope_uncertain: 1});
   assert.equal(support.server.inventory.quality.duplicate_name_groups, 1);
   assert.equal(support.server.snapshot.coverage_state, 'partial');
   assert.equal(support.server.snapshot.capture_freshness, 'fresh');
@@ -571,6 +578,8 @@ test('impact explorer works with Chromium and the native gateway contract', {tim
   const standalone = JSON.parse(await state("document.querySelector('#diagnostic-preview').textContent"));
   assert.equal(standalone.server.environment.mode, 'standalone');
   assert.equal(standalone.browser.environment.mode, 'standalone');
+  assert.equal(Object.hasOwn(standalone.server.inventory, 'storage_unresolved_reasons'), false);
+  assert.doesNotMatch(await state("document.querySelector('#diagnostic-summary').textContent"), /Unresolved storage paths/);
   assert.equal(refreshRequests, 5, 'Standalone mode ran an inventory capture');
   await cdp('Emulation.setScriptExecutionDisabled', {value: true});
   await cdp('Page.navigate', {url: `${address}/no-script`});

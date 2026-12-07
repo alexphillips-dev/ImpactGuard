@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026.12.07.07 — Explain unresolved storage paths
+
+Diagnostics counts why paths remain unresolved, and storage discovery recognizes the documented encrypted XFS array device for the matching disk slot. See the [release notes](docs/releases/2026.12.07.07.md).
+
 ## 2026.12.07.06 — Preserve storage coverage around unusual mount roots
 
 ImpactGuard can verify unaffected direct paths when Linux reports a deleted bind-mount root or a namespace-relative filesystem root. See the [release notes](docs/releases/2026.12.07.06.md).

@@ -65,7 +65,16 @@ type storageVolume struct {
 	filesystem string
 	mountPoint string
 	mounted    bool
+	encrypted  bool
 	devices    []string
+}
+
+type storagePathResult struct {
+	target     model.Node
+	relation   string
+	resolution string
+	reason     string
+	evidence   model.Evidence
 }
 
 func collectStorage(ctx context.Context, paths []model.Node, read storageRead, probe storageProbe) (model.Graph, error) {
@@ -143,22 +152,22 @@ func collectStorage(ctx context.Context, paths []model.Node, read storageRead, p
 		if p.Kind != "storage_path" || p.ID == "" || strings.TrimSpace(p.Name) == "" {
 			continue
 		}
-		target, relation, resolution, evidence := storagePath(p.Name, volumes, shares, mounts, probe)
-		switch resolution {
+		result := storagePath(p.Name, volumes, disksWarning == "", shares, mounts, probe)
+		switch result.resolution {
 		case "virtual_share":
 			virtual++
 		case "unresolved":
 			unresolved++
 		}
-		p.Attributes = storagePathAttributes(p.Attributes, resolution)
+		p.Attributes = storagePathAttributes(p.Attributes, result.resolution, result.reason)
 		nodes[p.ID] = p
-		if relation == "" || p.ID == target.ID {
+		if result.relation == "" || p.ID == result.target.ID {
 			continue
 		}
-		nodes[target.ID] = target
-		evidence.ObservedAt = now
+		nodes[result.target.ID] = result.target
+		result.evidence.ObservedAt = now
 		g.Edges = append(g.Edges, model.Edge{
-			From: p.ID, To: target.ID, Relation: relation, Confidence: "observed", Evidence: []model.Evidence{evidence},
+			From: p.ID, To: result.target.ID, Relation: result.relation, Confidence: "observed", Evidence: []model.Evidence{result.evidence},
 		})
 	}
 	if coverage.Status == "complete" && (virtual > 0 || unresolved > 0 || disksWarning != "") {
@@ -229,7 +238,7 @@ func unraidVolume(name string, fields map[string]string) (storageVolume, bool) {
 		return storageVolume{}, false
 	}
 	expected := "/mnt/" + name
-	fstype := strings.TrimPrefix(fields["fsType"], "luks:")
+	fstype, encrypted := strings.CutPrefix(fields["fsType"], "luks:")
 	state := "unknown"
 	if fields["fsStatus"] == "Mounted" {
 		state = "mounted"
@@ -243,8 +252,9 @@ func unraidVolume(name string, fields map[string]string) (storageVolume, bool) {
 	n := model.Node{ID: model.StableID(kind, name), Kind: kind, Name: name, Attributes: attrs}
 	return storageVolume{
 		node: n, filesystem: fstype, mountPoint: expected,
-		mounted: state == "mounted" && localFileSystem(fstype) && (fields["fsMountpoint"] == "" || fields["fsMountpoint"] == expected),
-		devices: []string{fields["device"]},
+		mounted:   state == "mounted" && localFileSystem(fstype) && (fields["fsMountpoint"] == "" || fields["fsMountpoint"] == expected),
+		encrypted: encrypted,
+		devices:   []string{fields["device"]},
 	}, true
 }
 
@@ -273,37 +283,50 @@ func shareNode(name, inventory string) model.Node {
 	}
 }
 
-func storagePath(name string, volumes map[string]storageVolume, shares map[string]model.Node, mounts []storageMount, probe storageProbe) (model.Node, string, string, model.Evidence) {
-	unresolved := model.Evidence{}
-	if !cleanHostPath(name) || !strings.HasPrefix(name, "/mnt/") {
-		return model.Node{}, "", "unresolved", unresolved
+func storagePath(name string, volumes map[string]storageVolume, volumeInventoryComplete bool, shares map[string]model.Node, mounts []storageMount, probe storageProbe) storagePathResult {
+	if !cleanHostPath(name) {
+		return storagePathResult{resolution: "unresolved", reason: model.StorageInvalidPath}
+	}
+	if !strings.HasPrefix(name, "/mnt/") {
+		return storagePathResult{resolution: "unresolved", reason: model.StorageOutsideManaged}
 	}
 	parts := strings.Split(strings.TrimPrefix(name, "/mnt/"), "/")
 	first := parts[0]
 	if first == "user" || first == "user0" {
 		if len(parts) < 2 || !validPathPart(parts[1]) {
-			return model.Node{}, "", "unresolved", unresolved
+			return storagePathResult{resolution: "unresolved", reason: model.StorageInvalidPath}
 		}
 		share, ok := shares[parts[1]]
 		if !ok {
 			share = shareNode(parts[1], "reference_only")
 		}
-		return share, "within_share", "virtual_share", model.Evidence{
-			Source: "Unraid user share path", Detail: "Configured path uses the " + first + " virtual share view.",
+		return storagePathResult{
+			target: share, relation: "within_share", resolution: "virtual_share",
+			evidence: model.Evidence{Source: "Unraid user share path", Detail: "Configured path uses the " + first + " virtual share view."},
 		}
 	}
 	volume, exists := volumes[first]
-	if !exists || !volume.mounted || !volumeOwnsMount(volume, name, mounts) {
-		return model.Node{}, "", "unresolved", unresolved
+	if !exists {
+		if !volumeInventoryComplete {
+			return storagePathResult{resolution: "unresolved", reason: model.StorageVolumeUnverified}
+		}
+		return storagePathResult{resolution: "unresolved", reason: model.StorageOutsideManaged}
 	}
-	switch inspectLocalPath(name, probe) {
-	case "missing":
-		return model.Node{}, "", "missing", unresolved
-	case "unresolved":
-		return model.Node{}, "", "unresolved", unresolved
+	if !volume.mounted {
+		return storagePathResult{resolution: "unresolved", reason: model.StorageVolumeUnverified}
 	}
-	return volume.node, "hosted_on", "verified", model.Evidence{
-		Source: "Unraid disks.ini and kernel mount table", Detail: "The local " + volume.filesystem + " mount at " + volume.mountPoint + " covers the configured path; no symlinks were found.",
+	if reason := volumeMountUnresolvedReason(volume, name, mounts); reason != "" {
+		return storagePathResult{resolution: "unresolved", reason: reason}
+	}
+	resolution, reason := inspectLocalPath(name, probe)
+	if resolution != "verified" {
+		return storagePathResult{resolution: resolution, reason: reason}
+	}
+	return storagePathResult{
+		target: volume.node, relation: "hosted_on", resolution: "verified",
+		evidence: model.Evidence{
+			Source: "Unraid disks.ini and kernel mount table", Detail: "The local " + volume.filesystem + " mount at " + volume.mountPoint + " covers the configured path; no symlinks were found.",
+		},
 	}
 }
 
@@ -316,7 +339,7 @@ func validPathPart(name string) bool {
 		!strings.ContainsAny(name, "/\\") && utf8.ValidString(name) && strings.IndexFunc(name, unicode.IsControl) == -1
 }
 
-func inspectLocalPath(name string, probe storageProbe) string {
+func inspectLocalPath(name string, probe storageProbe) (string, string) {
 	parent := ""
 	parts := strings.Split(strings.TrimPrefix(name, "/"), "/")
 	for i, part := range parts {
@@ -324,21 +347,28 @@ func inspectLocalPath(name string, probe storageProbe) string {
 		info, err := probe(parent)
 		switch {
 		case errors.Is(err, fs.ErrNotExist) && i >= 2:
-			return "missing"
-		case err != nil || info.Mode()&fs.ModeSymlink != 0:
-			return "unresolved"
+			return "missing", ""
+		case err != nil:
+			return "unresolved", model.StoragePathMetadataUnavailable
+		case info.Mode()&fs.ModeSymlink != 0:
+			return "unresolved", model.StorageSymlink
 		case i+1 < len(parts) && !info.IsDir():
-			return "unresolved"
+			return "unresolved", model.StoragePathMetadataUnavailable
 		}
 	}
-	return "verified"
+	return "verified", ""
 }
 
-func storagePathAttributes(previous map[string]string, resolution string) map[string]string {
-	attrs := make(map[string]string, len(previous)+1)
+func storagePathAttributes(previous map[string]string, resolution, reason string) map[string]string {
+	attrs := make(map[string]string, len(previous)+2)
 	for key, value := range previous {
 		attrs[key] = value
 	}
 	attrs["storage_resolution"] = resolution
+	if reason == "" {
+		delete(attrs, model.StorageUnresolvedReasonAttribute)
+	} else {
+		attrs[model.StorageUnresolvedReasonAttribute] = reason
+	}
 	return attrs
 }

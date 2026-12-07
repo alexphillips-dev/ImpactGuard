@@ -87,22 +87,23 @@ func TestCollectStorageProvesOwnershipAndRetainsAmbiguity(t *testing.T) {
 		return simpleStorageInfo{mode: fs.ModeDir}, nil
 	}
 	cases := []struct {
-		path, resolution, relation, target string
+		path, resolution, relation, target, reason string
 	}{
-		{"/mnt/cache_apps/appdata/plex", "verified", "hosted_on", "cache_apps"},
-		{"/mnt/cache_data/movie library/movie", "verified", "hosted_on", "cache_data"},
-		{"/mnt/disk1/media", "verified", "hosted_on", "disk1"},
-		{"/mnt/user/appdata/plex", "virtual_share", "within_share", "appdata"},
-		{"/mnt/user0/appdata/plex", "virtual_share", "within_share", "appdata"},
-		{"/mnt/user/domains/vm", "virtual_share", "within_share", "domains"},
-		{"/mnt/cache_apps/appdata/missing", "missing", "", ""},
-		{"/mnt/cache_apps/appdata/symlink/child", "unresolved", "", ""},
-		{"/mnt/cache_apps/appdata/unreadable", "unresolved", "", ""},
-		{"/mnt/cache_apps/remote/appdata", "unresolved", "", ""},
-		{"/mnt/cache_data/alien/appdata", "unresolved", "", ""},
-		{"/mnt/cache_appsuffix/apps", "unresolved", "", ""},
-		{"/mnt/offline/appdata", "unresolved", "", ""},
-		{"/mnt/cache_apps/../cache_data/moved", "unresolved", "", ""},
+		{"/mnt/cache_apps/appdata/plex", "verified", "hosted_on", "cache_apps", ""},
+		{"/mnt/cache_data/movie library/movie", "verified", "hosted_on", "cache_data", ""},
+		{"/mnt/disk1/media", "verified", "hosted_on", "disk1", ""},
+		{"/mnt/user/appdata/plex", "virtual_share", "within_share", "appdata", ""},
+		{"/mnt/user0/appdata/plex", "virtual_share", "within_share", "appdata", ""},
+		{"/mnt/user/domains/vm", "virtual_share", "within_share", "domains", ""},
+		{"/mnt/cache_apps/appdata/missing", "missing", "", "", ""},
+		{"/mnt/cache_apps/appdata/symlink/child", "unresolved", "", "", model.StorageSymlink},
+		{"/mnt/cache_apps/appdata/unreadable", "unresolved", "", "", model.StoragePathMetadataUnavailable},
+		{"/mnt/cache_apps/remote/appdata", "unresolved", "", "", model.StorageMountBackingMismatch},
+		{"/mnt/cache_data/alien/appdata", "unresolved", "", "", model.StorageMountBackingMismatch},
+		{"/mnt/cache_appsuffix/apps", "unresolved", "", "", model.StorageOutsideManaged},
+		{"/var/lib/docker/volumes/example/_data", "unresolved", "", "", model.StorageOutsideManaged},
+		{"/mnt/offline/appdata", "unresolved", "", "", model.StorageVolumeUnverified},
+		{"/mnt/cache_apps/../cache_data/moved", "unresolved", "", "", model.StorageInvalidPath},
 	}
 	paths := make([]model.Node, 0, len(cases))
 	for _, tc := range cases {
@@ -130,7 +131,8 @@ func TestCollectStorageProvesOwnershipAndRetainsAmbiguity(t *testing.T) {
 		t.Run(tc.path, func(t *testing.T) {
 			input := paths[i]
 			n := nodes[input.ID]
-			if n.Attributes["storage_resolution"] != tc.resolution || n.Attributes["mount_type"] != "bind" || input.Attributes["storage_resolution"] != "" {
+			if n.Attributes["storage_resolution"] != tc.resolution || n.Attributes[model.StorageUnresolvedReasonAttribute] != tc.reason ||
+				n.Attributes["mount_type"] != "bind" || input.Attributes["storage_resolution"] != "" {
 				t.Fatalf("unexpected path metadata: %+v", n)
 			}
 			e := edges[n.ID]
@@ -151,6 +153,74 @@ func TestCollectStorageProvesOwnershipAndRetainsAmbiguity(t *testing.T) {
 	data, err := json.Marshal(g)
 	if err != nil || strings.Contains(string(data), "private") {
 		t.Fatal("unexpected private source metadata captured")
+	}
+}
+
+func TestCollectStorageMatchesEncryptedArraySlotDevice(t *testing.T) {
+	path := model.Node{ID: "encrypted-path", Kind: "storage_path", Name: "/mnt/disk1/appdata"}
+	for _, tc := range []struct {
+		name, filesystem, source string
+		verified                 bool
+	}{
+		{"matching encrypted array slot", "luks:xfs", "/dev/mapper/md1p1", true},
+		{"mapper from different slot", "luks:xfs", "/dev/mapper/md2p1", false},
+		{"unverified device mapper alias", "luks:xfs", "/dev/dm-0", false},
+		{"encrypted inventory with raw source", "luks:xfs", "/dev/md1p1", false},
+		{"unencrypted inventory with mapper source", "xfs", "/dev/mapper/md1p1", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			disks := strings.Replace(storageTestDisks, `fsType="xfs"`, `fsType="`+tc.filesystem+`"`, 1)
+			mounts := strings.Replace(storageTestMounts, "/dev/md1p1", tc.source, 1)
+			g, err := collectStorage(context.Background(), []model.Node{path}, fixtureStorageReader(disks, storageTestShares, mounts), func(string) (fs.FileInfo, error) {
+				if !tc.verified {
+					t.Error("probed a path on an unverified device")
+				}
+				return simpleStorageInfo{mode: fs.ModeDir}, nil
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.verified {
+				if len(g.Edges) != 1 || g.Edges[0].Relation != "hosted_on" || g.Edges[0].To != model.StableID("disk", "disk1") {
+					t.Fatalf("expected proof of matching encrypted array slot: %+v", g.Edges)
+				}
+				return
+			}
+			for _, node := range g.Nodes {
+				if node.ID == path.ID && node.Attributes[model.StorageUnresolvedReasonAttribute] == model.StorageMountBackingMismatch && len(g.Edges) == 0 {
+					return
+				}
+			}
+			t.Fatalf("expected an unresolved path without physical proof: %+v", g)
+		})
+	}
+}
+
+func TestStoragePathReportsUnverifiedMountAndInventoryGates(t *testing.T) {
+	volume, ok := unraidVolume("disk1", map[string]string{"type": "Data", "fsType": "xfs", "fsStatus": "Mounted"})
+	if !ok || !volume.mounted {
+		t.Fatal("expected usable array disk fixture")
+	}
+	for _, tc := range []struct {
+		name, reason      string
+		inventoryComplete bool
+		volumes           map[string]storageVolume
+		mounts            []storageMount
+	}{
+		{name: "incomplete inventory", reason: model.StorageVolumeUnverified},
+		{name: "kernel table unavailable", reason: model.StorageMountTableUnavailable, inventoryComplete: true, volumes: map[string]storageVolume{"disk1": volume}},
+		{name: "array mount missing", reason: model.StorageMountNotFound, inventoryComplete: true, volumes: map[string]storageVolume{"disk1": volume}, mounts: []storageMount{{point: "/", root: "/"}}},
+		{name: "ambiguous parent mount", reason: model.StorageMountScopeUncertain, inventoryComplete: true, volumes: map[string]storageVolume{"disk1": volume}, mounts: []storageMount{{point: "/mnt", uncertain: true}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			result := storagePath("/mnt/disk1/appdata", tc.volumes, tc.inventoryComplete, nil, tc.mounts, func(string) (fs.FileInfo, error) {
+				t.Fatal("probed a path without physical mount evidence")
+				return nil, fs.ErrPermission
+			})
+			if result.resolution != "unresolved" || result.reason != tc.reason || result.relation != "" {
+				t.Fatalf("wrong failed-check reason: %+v", result)
+			}
+		})
 	}
 }
 

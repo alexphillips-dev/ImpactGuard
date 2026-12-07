@@ -9,6 +9,8 @@ import (
 	"path"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/alexphillips-dev/ImpactGuard/internal/model"
 )
 
 var diskStateFields = map[string]bool{
@@ -247,7 +249,10 @@ func decodeMountField(field string) (string, bool) {
 	return decoded.String(), true
 }
 
-func volumeOwnsMount(volume storageVolume, target string, mounts []storageMount) bool {
+func volumeMountUnresolvedReason(volume storageVolume, target string, mounts []storageMount) string {
+	if len(mounts) == 0 {
+		return model.StorageMountTableUnavailable
+	}
 	found := false
 	seen := map[string]bool{}
 	for _, m := range mounts {
@@ -255,7 +260,7 @@ func volumeOwnsMount(volume storageVolume, target string, mounts []storageMount)
 			continue
 		}
 		if m.uncertain || seen[m.point] {
-			return false
+			return model.StorageMountScopeUncertain
 		}
 		seen[m.point] = true
 		if m.point == "/" {
@@ -264,14 +269,14 @@ func volumeOwnsMount(volume storageVolume, target string, mounts []storageMount)
 		if m.point != volume.mountPoint && !strings.HasPrefix(m.point, volume.mountPoint+"/") {
 			// An intervening mount above the expected volume root could
 			// hide the recorded mount. Its visibility is unverified.
-			return false
+			return model.StorageMountScopeUncertain
 		}
 		if m.filesystem != volume.filesystem || m.root != "/" {
-			return false
+			return model.StorageMountBackingMismatch
 		}
 		if m.point == volume.mountPoint {
 			if !matchesVolumeSource(volume, m.source) {
-				return false
+				return model.StorageMountBackingMismatch
 			}
 			found = true
 			continue
@@ -280,10 +285,13 @@ func volumeOwnsMount(volume storageVolume, target string, mounts []storageMount)
 		// proven ZFS pool. A local or remote bind, an alien dataset, and
 		// an unrelated filesystem mounted below a volume are unresolved.
 		if m.filesystem != "zfs" || !strings.HasPrefix(m.source, volume.node.Name+"/") {
-			return false
+			return model.StorageMountBackingMismatch
 		}
 	}
-	return found
+	if !found {
+		return model.StorageMountNotFound
+	}
+	return ""
 }
 
 func matchesVolumeSource(volume storageVolume, source string) bool {
@@ -291,8 +299,11 @@ func matchesVolumeSource(volume storageVolume, source string) bool {
 		return source == volume.node.Name
 	}
 	if volume.node.Kind == "disk" {
-		md := "/dev/md" + strings.TrimPrefix(volume.node.Name, "disk")
-		return source == md+"p1"
+		partition := "md" + strings.TrimPrefix(volume.node.Name, "disk") + "p1"
+		if volume.encrypted && volume.filesystem == "xfs" {
+			return source == "/dev/mapper/"+partition
+		}
+		return source == "/dev/"+partition
 	}
 	for _, device := range volume.devices {
 		if unraidStorageName.MatchString(device) {
