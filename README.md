@@ -6,7 +6,7 @@ ImpactGuard shows which Unraid containers, VMs, paths, shares, networks, and ser
 
 1. Open **Plugins → Install Plugin** in the Unraid WebGUI.
 2. Paste `https://raw.githubusercontent.com/alexphillips-dev/ImpactGuard/dev/impactguard.plg`, then select **Install**.
-3. Open **Settings → Utilities → ImpactGuard** and select **Refresh**.
+3. Open **ImpactGuard** in Unraid’s main navigation and select **Refresh**.
 4. Select a component and scenario, then review collection coverage, impact paths, and preflight findings.
 5. Open **Diagnostics** to preview or download a sanitized support bundle. [Diagnostics guide](docs/testing/DIAGNOSTICS.md)
 

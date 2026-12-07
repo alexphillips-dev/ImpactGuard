@@ -13,7 +13,7 @@ named version and recorded host evidence.
 | IG-009–013 | Scenario mechanisms, typed findings, scoped coverage and uncertainty, and redacted exports | Analysis and Chromium regressions for unrelated and cross-source coverage gaps, grouped findings, missing versus unresolved paths, port overlap, and opt-in details |
 | IG-014–015 | Boot-local atomic history, optional directory, and semantic diff | Snapshot integrity, retention, concurrency, restart and conservative diff tests |
 | IG-017–018 | Manual recovery plan and exact-artifact checks with an operator catalog | Scope and digest mismatch, stale inventory and dependency-cycle regressions. A real restore drill remains pending. |
-| IG-019–020 | Native dev adapter, installer and privilege split | Versioned WebGUI source, isolated official Unraid 7.4.1 package lifecycle and PHP session/CSRF checks. Real host qualification remains pending. |
+| IG-019–020 | Native dev adapter, main navigation tab, installer and privilege split | WebGUI task registration verified in Unraid 7.2.9, 7.3.6 and 7.4.1. The package guard checks the matching launch route, and Chromium exercises Impact Explorer and Diagnostics at `/ImpactGuard`. Isolated official Unraid 7.4.1 package lifecycle and PHP session/CSRF checks supplement those tests. Live host qualification remains pending. |
 | IG-022 | Sanitized native diagnostic API, bounded capture journal, Diagnostics tab, and versioned JSON export | Hostile-input and degraded-inventory tests, native worker and history-mode tests, Chromium tabs/download/fallback checks, and closed diagnostic schemas |
 
 GraphQL capability negotiation (IG-007), incident correlation (IG-016), and the future Unraid 8 adapter (IG-021) are outside this preview.

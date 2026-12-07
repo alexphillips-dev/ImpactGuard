@@ -245,9 +245,9 @@ test('impact explorer works with Chromium and the native gateway contract', {tim
         response.writeHead(200, {'Content-Type': contentType});
         return response.end(await readFile(new URL(url.pathname.slice(1), assets)));
       }
-      if (['/native', '/', '/no-script'].includes(url.pathname)) {
+      if (['/ImpactGuard', '/', '/no-script'].includes(url.pathname)) {
         response.writeHead(200, {'Content-Type': 'text/html', 'Content-Security-Policy': "default-src 'self'; object-src 'none'"});
-        return response.end(url.pathname === '/native' ? gated : html);
+        return response.end(url.pathname === '/ImpactGuard' ? gated : html);
       }
       response.writeHead(404).end();
     } catch {
@@ -264,7 +264,7 @@ test('impact explorer works with Chromium and the native gateway contract', {tim
   const address = `http://127.0.0.1:${server.address().port}`;
   const state = expression => evaluate(`(() => ${expression})()`);
   const waitFor = (expression, explanation) => until(() => state(expression), explanation);
-  await cdp('Page.navigate', {url: `${address}/native`});
+  await cdp('Page.navigate', {url: `${address}/ImpactGuard`});
   await waitFor("document.querySelector('#selected-badge')?.textContent === 'Cache apps'", 'Initial analysis did not load');
   assert.match(await state("document.querySelector('#coverage-status').textContent"), /stale/i);
   assert.match(await state("document.querySelector('#coverage-list').textContent"), /partial/);
@@ -511,7 +511,7 @@ test('impact explorer works with Chromium and the native gateway contract', {tim
   assert.equal(await state("document.querySelector('#graph-empty').hidden"), false);
 
   failGraph = true;
-  await cdp('Page.navigate', {url: `${address}/native`});
+  await cdp('Page.navigate', {url: `${address}/ImpactGuard`});
   await waitFor("document.querySelector('#mode')?.textContent === 'Snapshot unavailable'", 'Failed explorer capture did not render');
   await evaluate("document.querySelector('#diagnostics-tab').click()");
   await waitFor("document.querySelector('#diagnostic-status').textContent.includes('ready')", 'Diagnostics depended on a successful Explorer capture');

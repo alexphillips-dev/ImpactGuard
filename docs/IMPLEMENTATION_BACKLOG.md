@@ -119,6 +119,7 @@
 ### IG-019 — Unraid 7 native adapter and packaging
 - [ ] Authenticated WebGUI integration, permissions, read-only backend isolation, CSRF posture, secure same-origin proxy.
 - [x] Dev package uses the native authenticated PHP gateway, fixed local worker, privilege drop and versioned browser assets.
+- [x] Register ImpactGuard in the native main navigation and use the same route for the plugin launch link.
 - [ ] `.plg` + package checksum/signature, safe upgrade/uninstall, boot/persistence, offline reinstall, lab verification.
 - [x] Dev manifest uses SHA-256 and has isolated vendor lifecycle coverage. Live host qualification remains pending.
 - **Accept:** fresh install/uninstall and upgrade tested across supported Unraid versions, no public unauthenticated listener.

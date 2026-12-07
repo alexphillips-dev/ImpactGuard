@@ -18,7 +18,7 @@ The package publishes the native page and PHP bridge to /usr/local/emhttp/plugin
 
 ## Installation, update, and removal
 
-Install the verified dev manifest from Plugins → Install Plugin. After installation, open Settings → User Utilities → ImpactGuard and use Refresh discovery for a read-only local capture. Capture results and diagnostics stay under /run/impactguard. Reboot clears that runtime state, so run discovery again when needed.
+Install the verified dev manifest from Plugins → Install Plugin. After installation, open ImpactGuard from Unraid’s main navigation and select Refresh for a read-only local capture. The earlier `/Settings/ImpactGuard` bookmark links to `/ImpactGuard`. Capture results and diagnostics stay under `/run/impactguard`. Reboot clears that runtime state, so run discovery again when needed.
 
 Unraid validates the versioned archive's SHA-256 before activating it. ImpactGuard repeats the integrity check before processing the package. The installer retains the verified current archive for boot and one previous verified archive for rollback. An upgrade with a missing or corrupted previous cache fails before modifying installed files. Successful upgrades preserve the latest runtime snapshot. If activation fails during an upgrade, the installer attempts to reinstall the verified previous archive.
 
@@ -26,10 +26,12 @@ Remove ImpactGuard through the Plugins page. Its removal script uses the exact i
 
 ## Source evidence and verification scope
 
-The dev manifest's launch route uses a WebGUI .page with Menu="Utilities". Unraid's PageBuilder parses the literal LF header separator and identifies pages by basename. The 7.4.1 template discovers plugin pages and resolves the route by basename. The native PHP dispatcher uses the local WebGUI session and native form CSRF behavior. Pinned sources follow.
+The WebGUI registers `ImpactGuard.page` in `Tasks:85`, which places it after Apps when Apps is present and before Tools. The Plugins page uses `launch="ImpactGuard"` to open the same `/ImpactGuard` route. Unraid 7.2.9, 7.3.6, and 7.4.1 use the same task registration and basename routing. The native PHP dispatcher uses the local WebGUI session and native form CSRF behavior.
 
 - [Unraid 7.4.1 page format and menu resolution](https://github.com/unraid/webgui/blob/6ed056248a1ffa5d99f1bf4339aab43d50bddd68/emhttp/plugins/dynamix/include/PageBuilder.php#L35-L81)
-- [Unraid 7.4.1 User Utilities group](https://github.com/unraid/webgui/blob/6ed056248a1ffa5d99f1bf4339aab43d50bddd68/emhttp/plugins/dynamix/Utilities.page)
+- [Unraid 7.4.1 main navigation renderer](https://github.com/unraid/webgui/blob/6ed056248a1ffa5d99f1bf4339aab43d50bddd68/emhttp/plugins/dynamix/include/DefaultPageLayout/Navigation/Main.php#L17-L27)
+- [Unraid 7.3.6 main navigation renderer](https://github.com/unraid/webgui/blob/1926760cbfc7fceffa71c2407a56703acec36440/emhttp/plugins/dynamix/include/DefaultPageLayout/Navigation/Main.php#L17-L27)
+- [Unraid 7.2.9 main navigation renderer](https://github.com/unraid/webgui/blob/5d7da3ddb3f084a1ae84e10672e10b28deea5c9c/emhttp/plugins/dynamix/include/DefaultPageLayout/Navigation/Main.php#L17-L27)
 - [Unraid 7.4.1 WebGUI template routing](https://github.com/unraid/webgui/blob/6ed056248a1ffa5d99f1bf4339aab43d50bddd68/emhttp/plugins/dynamix/template.php#L65-L95)
 - [Unraid 7.4.1 session authentication](https://github.com/unraid/webgui/blob/6ed056248a1ffa5d99f1bf4339aab43d50bddd68/emhttp/auth-request.php#L1-L15)
 - [Unraid 7.4.1 session and POST setup](https://github.com/unraid/webgui/blob/6ed056248a1ffa5d99f1bf4339aab43d50bddd68/emhttp/plugins/dynamix/include/local_prepend.php#L29-L58)

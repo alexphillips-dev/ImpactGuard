@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026.12.07.04 — ImpactGuard main navigation tab
+
+ImpactGuard opens from its own tab in the Unraid WebGUI. See the [release notes](docs/releases/2026.12.07.04.md).
+
 ## 2026.12.07.03 — Storage and VM discovery coverage
 
 See the [release notes](docs/releases/2026.12.07.03.md) for typed discovery reasons and scenario coverage.

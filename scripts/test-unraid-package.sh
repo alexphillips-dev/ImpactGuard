@@ -16,6 +16,7 @@ import subprocess
 import sys
 import tarfile
 import xml.etree.ElementTree as xml
+from configparser import ConfigParser
 from pathlib import Path
 
 output, root = map(Path, sys.argv[1:])
@@ -33,7 +34,7 @@ if manifest.tag != "PLUGIN" or any(
     manifest.get(key) != value
     for key, value in {
         "name": "impactguard",
-        "launch": "Settings/ImpactGuard",
+        "launch": "ImpactGuard",
         "min": "7.2.9",
         "pluginURL": f"{base}/impactguard.plg",
     }.items()
@@ -105,8 +106,14 @@ with tarfile.open(archive, "r:xz") as package:
             raise SystemExit(f"Packaged {name} differs from the reviewed source")
     page = package.extractfile(f"{web}/ImpactGuard.page").read()
     header, separator, _ = page.partition(b"\n---\n")
-    if not separator or b'Menu="Utilities"' not in header or b'Markdown="false"' not in header:
-        raise SystemExit("Native page does not use the WebGUI Settings/Utilities page format")
+    if not separator:
+        raise SystemExit("Native page is missing the WebGUI header separator")
+    metadata = ConfigParser(interpolation=None)
+    metadata.read_string("[page]\n" + header.decode("utf-8"))
+    if any(metadata["page"].get(key) != value for key, value in {
+        "Menu": '"Tasks:85"', "Name": '"ImpactGuard"', "Code": '"e97b"', "Markdown": '"false"',
+    }.items()):
+        raise SystemExit("Native page does not register ImpactGuard in the WebGUI top-level navigation")
     for asset in static.iterdir():
         if asset.suffix in {".js", ".css"} and package.extractfile(f"{assets_dir}/{asset.name}").read() != asset.read_bytes():
             raise SystemExit(f"Packaged asset {asset.name} differs from the reviewed source")

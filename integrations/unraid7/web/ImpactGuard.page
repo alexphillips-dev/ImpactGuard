@@ -1,7 +1,8 @@
-Menu="Utilities"
+Menu="Tasks:85"
+Name="ImpactGuard"
 Title="ImpactGuard"
 Type="xmenu"
-Icon="sitemap"
+Code="e97b"
 Markdown="false"
 ---
 <?php
@@ -9,6 +10,11 @@ require_once '/usr/local/emhttp/plugins/impactguard/bridge.php';
 
 if (!ig_has_webgui_session()) {
     echo '<p>Sign in to Unraid to access ImpactGuard.</p>';
+    return;
+}
+// The WebGUI resolves old bookmarks by basename even after the menu moves.
+if (($task ?? '') === 'Settings') {
+    echo '<p>ImpactGuard has moved. <a href="/ImpactGuard">Open the ImpactGuard tab</a>.</p>';
     return;
 }
 $igIndex = @file_get_contents(IG_INDEX, false, null, 0, 1048576);
