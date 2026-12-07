@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026.12.07.06 — Preserve storage coverage around unusual mount roots
+
+ImpactGuard can verify unaffected direct paths when Linux reports a deleted bind-mount root or a namespace-relative filesystem root. See the [release notes](docs/releases/2026.12.07.06.md).
+
 ## 2026.12.07.05 — Capture inventory when opening ImpactGuard
 
 The Unraid page requests one capture on load and updates Diagnostics after each capture. See the [release notes](docs/releases/2026.12.07.05.md).

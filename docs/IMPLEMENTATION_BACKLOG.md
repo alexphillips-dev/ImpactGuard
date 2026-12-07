@@ -35,6 +35,7 @@
 - [ ] Handle `/mnt/user`, `/mnt/user0`, `/mnt/<pool>`, `/mnt/diskN`, absent paths, symlinks, Btrfs/ZFS and unmounted pools.
 - [x] Emit `hosted_on` only with Unraid and kernel evidence. Keep virtual and unresolved paths separate.
 - [x] Parse long and escaped Linux mount records within fixed bounds. Report sanitized failure reasons and require unambiguous current evidence for direct paths.
+- [x] Keep physical verification available for unrelated mounts when a deleted or namespace-relative filesystem root has a trustworthy mount point.
 - **Accept:** test cache_apps and cache_data, multi-pool share, share with mover, symbolic link; no false pool attribution.
 
 ### IG-006 — Libvirt VM collector

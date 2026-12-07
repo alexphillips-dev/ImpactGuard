@@ -191,9 +191,9 @@ func mountCoverageDetail(reason string) string {
 	case "mountinfo_line_too_long":
 		return "A kernel mount table record exceeded the size limit."
 	case "mountinfo_partial":
-		return "Some kernel mount table records were malformed. Only unaffected paths could be checked."
+		return "Some mount records could not verify physical storage. ImpactGuard checked paths outside the affected mounts."
 	default:
-		return "The kernel mount table was malformed and could not establish physical ownership."
+		return "ImpactGuard could not verify physical storage from the kernel mount records."
 	}
 }
 

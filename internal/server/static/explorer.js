@@ -103,7 +103,7 @@ const reasonLabels = new Map([
   ['mountinfo_too_large', 'Kernel mount table exceeded the capture size limit'],
   ['mountinfo_empty', 'Kernel mount table was empty'],
   ['mountinfo_line_too_long', 'A kernel mount table entry exceeded the capture size limit'],
-  ['mountinfo_parse_failed', 'Kernel mount table entries could not be read as mount records'],
+  ['mountinfo_parse_failed', 'ImpactGuard could not interpret the kernel mount records'],
   ['mountinfo_partial', 'Some kernel mount table entries could not be used'],
   ['storage_inventory_unavailable', 'Storage inventory unavailable for path verification'],
   ['storage_path_limit', 'Storage path count exceeded the capture limit'],

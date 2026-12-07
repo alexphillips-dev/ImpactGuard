@@ -167,13 +167,18 @@ func parseMountRecord(line string, tooLong bool) storageMount {
 	if !mountNumber(major) || !mountNumber(minor) || !mountOptions(base[5]) {
 		return storageMount{}
 	}
-	root, rootOK := mountPath(base[3])
 	point, pointOK := mountPath(base[4])
-	if !rootOK || !pointOK {
+	if !pointOK {
 		return storageMount{}
 	}
 	m := storageMount{point: point, uncertain: true}
 	if tooLong || len(base) != 7 {
+		return m
+	}
+	// Linux can emit a namespace-relative or deleted filesystem root. The
+	// separate mount point still bounds the paths that this mount could cover.
+	root, rootOK := mountPath(base[3])
+	if !rootOK {
 		return m
 	}
 	// Unknown optional tags are permitted. Only the required fields on the
