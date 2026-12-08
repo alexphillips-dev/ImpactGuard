@@ -6,7 +6,7 @@ import {dateText, element, kindLabel} from './presentation.js';
 const snapshotID = /^[0-9a-f]{64}$/;
 const changeLabels = {added: t('Added'), removed: t('Removed'), modified: t('Changed')};
 
-export function createSnapshotComparison(root, {request, selectComponent}) {
+export function createSnapshotComparison(root, {request, selectComponent, detail}) {
   const toggle = root.querySelector('#comparison-toggle');
   const panel = root.querySelector('#snapshot-comparison');
   const base = root.querySelector('#comparison-base');
@@ -17,6 +17,15 @@ export function createSnapshotComparison(root, {request, selectComponent}) {
   const results = root.querySelector('#comparison-results');
   const native = Boolean(root.dataset.apiGateway);
   let activeRequest;
+  let diagnosticState = native ? 'idle' : 'standalone';
+  let unreadableCaptures = 0;
+  let comparisonCounts;
+
+  function publishDiagnostics(nextState = diagnosticState) {
+    diagnosticState = nextState;
+    detail?.comparison({open: !panel.hidden, state: nextState, snapshots: base.options.length,
+      unreadable: unreadableCaptures, ...comparisonCounts});
+  }
 
   function updateControls() {
     const hasPair = base.options.length >= 2;
@@ -25,12 +34,13 @@ export function createSnapshotComparison(root, {request, selectComponent}) {
     reload.disabled = Boolean(activeRequest) || !native;
   }
 
-  async function perform(message, operation) {
+  async function perform(kind, message, operation) {
     activeRequest?.abort();
     const current = new AbortController();
     activeRequest = current;
-    const timer = setTimeout(() => current.abort(), 12_000);
+    const timer = setTimeout(() => current.abort(new DOMException('Snapshot comparison timed out', 'TimeoutError')), 12_000);
     status.textContent = message;
+    publishDiagnostics(kind === 'history' ? 'loading_history' : 'comparing');
     panel.setAttribute('aria-busy', 'true');
     updateControls();
     try {
@@ -38,6 +48,9 @@ export function createSnapshotComparison(root, {request, selectComponent}) {
     } catch (error) {
       if (activeRequest === current) {
         results.replaceChildren();
+        comparisonCounts = undefined;
+        detail?.event(kind === 'history' ? 'history_failed' : 'comparison_failed');
+        publishDiagnostics(kind === 'history' ? 'history_failed' : 'failed');
         status.textContent = error.status === 401 || error.status === 403 ? t('Sign in to Unraid again to access snapshot history.')
           : error.status === 404 ? t('Snapshot history or one of the selected captures is unavailable. Reload the history.')
           : t('Could not load saved snapshot data. Reload the history to try again.');
@@ -54,10 +67,13 @@ export function createSnapshotComparison(root, {request, selectComponent}) {
 
   async function loadHistory() {
     if (panel.hidden || !native) return;
-    await perform(t('Loading saved snapshots…'), async (signal, isCurrent) => {
+    await perform('history', t('Loading saved snapshots…'), async (signal, isCurrent) => {
       const listing = await request('history', {}, signal);
       if (!isCurrent()) return;
-      if (!Array.isArray(listing?.snapshots)) throw new Error('Invalid snapshot listing');
+      if (!Array.isArray(listing?.snapshots)) {
+        detail?.validation('history', 'invalid_response');
+        throw new Error('Invalid snapshot listing');
+      }
       const before = base.value;
       const after = target.value;
       const entries = new Map(listing.snapshots.slice(0, 256)
@@ -74,19 +90,27 @@ export function createSnapshotComparison(root, {request, selectComponent}) {
       target.value = entries.has(after) ? after : target.options[0]?.value ?? '';
       base.value = entries.has(before) && before !== target.value ? before
         : [...base.options].find(option => option.value !== target.value)?.value ?? '';
-      if (before !== base.value || after !== target.value) results.replaceChildren();
+      if (before !== base.value || after !== target.value) {
+        results.replaceChildren();
+        comparisonCounts = undefined;
+      }
       const count = entries.size;
       const message = count >= 2 ? p('{count} capture available for comparison.', '{count} captures available for comparison.', count)
         : t('Compare two captures after this server has saved enough snapshot history.');
       const unavailable = Number.isInteger(listing.unavailable) && listing.unavailable > 0
         ? p('{count} stored capture could not be read.', '{count} stored captures could not be read.', listing.unavailable) : '';
       status.textContent = unavailable ? t('{message} {warning}', {message, warning: unavailable}) : message;
+      unreadableCaptures = listing.unavailable;
+      detail?.event('history_loaded');
+      publishDiagnostics(comparisonCounts ? 'ready' : 'history_ready');
     });
   }
 
   function setOpen(open) {
     panel.hidden = !open;
     toggle.setAttribute('aria-expanded', String(open));
+    detail?.event(open ? 'comparison_opened' : 'comparison_closed');
+    publishDiagnostics(!open && ['loading_history', 'comparing'].includes(diagnosticState) ? 'idle' : diagnosticState);
     if (open && native) void loadHistory();
     if (open && !native) status.textContent = t('Saved snapshot comparison is available in Unraid.');
     if (!open) {
@@ -161,6 +185,8 @@ export function createSnapshotComparison(root, {request, selectComponent}) {
   for (const select of [base, target]) {
     select.addEventListener('change', () => {
       results.replaceChildren();
+      comparisonCounts = undefined;
+      publishDiagnostics(base.value && target.value && base.value !== target.value ? 'pair_ready' : 'pair_invalid');
       status.textContent = base.value === target.value ? t('Choose two different snapshots.') : t('Ready to compare.');
       updateControls();
     });
@@ -169,16 +195,30 @@ export function createSnapshotComparison(root, {request, selectComponent}) {
     const pair = {base: base.value, target: target.value};
     if (!snapshotID.test(pair.base) || !snapshotID.test(pair.target) || pair.base === pair.target) return;
     results.replaceChildren();
-    void perform(t('Comparing snapshots…'), async (signal, isCurrent) => {
+    comparisonCounts = undefined;
+    void perform('compare', t('Comparing snapshots…'), async (signal, isCurrent) => {
       const report = await request('compare', pair, signal);
       if (!isCurrent()) return;
       if (report?.base_snapshot_id !== pair.base || report.snapshot_id !== pair.target ||
-          !Array.isArray(report.resources) || !Array.isArray(report.dependencies)) throw new Error('Invalid comparison report');
+          !Array.isArray(report.resources) || !Array.isArray(report.dependencies)) {
+        detail?.validation('compare', 'invalid_response');
+        throw new Error('Invalid comparison report');
+      }
       renderChanges(report);
       status.textContent = t('Snapshot comparison ready.');
+      comparisonCounts = {
+        resourceChanges: report.resource_change_count ?? report.resources.length,
+        relationshipChanges: report.dependency_change_count ?? report.dependencies.length,
+        suppressedResourceRemovals: report.suppressed_removed_resources,
+        suppressedRelationshipRemovals: report.suppressed_removed_dependencies,
+        detailsLimited: report.details_limited === true,
+      };
+      detail?.event('comparison_loaded');
+      publishDiagnostics('ready');
     });
   });
   updateControls();
+  publishDiagnostics();
 
   return {inventoryChanged: loadHistory};
 }

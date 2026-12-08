@@ -6,9 +6,11 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"math"
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -16,6 +18,7 @@ import (
 	"github.com/alexphillips-dev/ImpactGuard/internal/diagnostics"
 	"github.com/alexphillips-dev/ImpactGuard/internal/graph"
 	"github.com/alexphillips-dev/ImpactGuard/internal/history"
+	"github.com/alexphillips-dev/ImpactGuard/internal/hostevents"
 	"github.com/alexphillips-dev/ImpactGuard/internal/inventory"
 	"github.com/alexphillips-dev/ImpactGuard/internal/model"
 )
@@ -73,6 +76,10 @@ func diagnosticsInput(dir string) (diagnostics.Native, *os.File) {
 		UnraidVersion: readFixedVersion(unraidVersionFile, unraidRelease),
 	}
 	if err := runtimeDirectory(dir, false); err != nil {
+		state := runtimeReadState(err)
+		result.RuntimeDetail = &diagnostics.NativeRuntimeDetail{
+			ActivityFile: state, CaptureLock: state, WatcherLock: state, GenerationFile: state, RateLimitFile: state,
+		}
 		if errors.Is(err, os.ErrNotExist) {
 			result.RuntimeState, result.SnapshotState, result.CaptureJournalState, result.HistoryState = "absent", "absent", "absent", "absent"
 		} else {
@@ -81,6 +88,8 @@ func diagnosticsInput(dir string) (diagnostics.Native, *os.File) {
 		return result, nil
 	}
 	result.RuntimeState = "ready"
+	now := time.Now()
+	result.RuntimeDetail = runtimeDetails(dir, now)
 	file, err := openRuntimeFile(dir, "snapshot.json", syscall.O_RDONLY, graph.MaxBytes)
 	switch {
 	case errors.Is(err, os.ErrNotExist):
@@ -91,7 +100,7 @@ func diagnosticsInput(dir string) (diagnostics.Native, *os.File) {
 		result.SnapshotState = "available"
 	}
 	result.Captures, result.CaptureJournalState = readCaptureJournal(dir)
-	settleInterruptedCaptures(result.Captures, time.Now(), false)
+	settleInterruptedCaptures(result.Captures, now, false)
 	result.HistorySnapshots, result.HistoryUnavailable, err = history.NewStore(filepath.Join(dir, "history")).DiagnosticFileCounts()
 	switch {
 	case err == nil:
@@ -106,6 +115,75 @@ func diagnosticsInput(dir string) (diagnostics.Native, *os.File) {
 		result.HistoryState = "unavailable"
 	}
 	return result, file
+}
+
+func runtimeReadState(err error) string {
+	if errors.Is(err, os.ErrNotExist) {
+		return "absent"
+	}
+	return "rejected"
+}
+
+func diagnosticFileState(dir, name string, size int64) string {
+	file, err := openRuntimeFile(dir, name, syscall.O_RDONLY, size)
+	if err != nil {
+		return runtimeReadState(err)
+	}
+	file.Close()
+	return "available"
+}
+
+// Export state from fixed, cheap observations. The rate-limit marker and
+// activity record are the only diagnostic reads here that inspect contents.
+// The lock checks intentionally avoid acquiring a lock or creating a file.
+func runtimeDetails(dir string, now time.Time) *diagnostics.NativeRuntimeDetail {
+	latest, known := readActivityState(dir)
+	mover := hostevents.ReadMover()
+	watcher := latest.Watcher
+	if watcher != "active" && watcher != "stale" && watcher != "unavailable" {
+		watcher = "unknown"
+	}
+	events := make([]string, 0, diagnostics.MaxNativeEvents)
+	seen := map[string]bool{}
+	for _, event := range latest.Changes {
+		if diagnostics.NativeEventKnown(event) && !seen[event] {
+			events = append(events, event)
+			seen[event] = true
+		}
+	}
+	result := &diagnostics.NativeRuntimeDetail{
+		ActivityFile: known, WatcherState: watcher, MoverState: mover.State, MoverPhase: mover.Phase,
+		HeartbeatAt: diagnosticTimestamp(latest.UpdatedAt), LastChangeAt: diagnosticTimestamp(latest.LastChangeAt), Events: events,
+		StoragePending: latest.PendingStorage, Refreshing: latest.Refreshing,
+		CaptureLock:    diagnosticFileState(dir, "capture.lock", 0),
+		WatcherLock:    diagnosticFileState(dir, hostWatchLock, 0),
+		GenerationFile: diagnosticFileState(dir, "capture-generations.json", math.MaxInt64),
+	}
+	last, err := openRuntimeFile(dir, "last-attempt", syscall.O_RDONLY, 32)
+	if err != nil {
+		result.RateLimitFile = runtimeReadState(err)
+		return result
+	}
+	defer last.Close()
+	raw, err := io.ReadAll(io.LimitReader(last, 33))
+	seconds, parseErr := strconv.ParseInt(string(raw), 10, 64)
+	if err != nil || parseErr != nil || seconds <= 0 || strconv.FormatInt(seconds, 10) != string(raw) {
+		result.RateLimitFile = "invalid"
+		return result
+	}
+	result.RateLimitFile = "available"
+	result.LastAttemptAt = time.Unix(seconds, 0).UTC()
+	age := now.Sub(result.LastAttemptAt)
+	result.RateLimited = age >= 0 && age < minCaptureInterval
+	return result
+}
+
+func diagnosticTimestamp(value string) string {
+	parsed, err := time.Parse(time.RFC3339Nano, value)
+	if err != nil || len(value) > 36 {
+		return ""
+	}
+	return parsed.UTC().Format(time.RFC3339Nano)
 }
 
 type journalContents struct {
@@ -137,7 +215,7 @@ func readCaptureJournal(dir string) ([]diagnostics.Capture, string) {
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.DisallowUnknownFields()
 	var journal journalContents
-	if err := decoder.Decode(&journal); err != nil || journal.Version != 1 || !validCaptures(journal.Captures) {
+	if err := decoder.Decode(&journal); err != nil || journal.Version != 1 && journal.Version != 2 || !validCaptures(journal.Captures) {
 		return nil, "invalid"
 	}
 	if _, err := decoder.Token(); err != io.EOF {
@@ -151,7 +229,8 @@ func validCaptures(entries []diagnostics.Capture) bool {
 		return false
 	}
 	for _, capture := range entries {
-		if capture.At.IsZero() || capture.DurationMS < 0 || capture.DurationMS > maxCaptureDurationMS || len(capture.Sources) > 7 {
+		if capture.At.IsZero() || capture.DurationMS < 0 || capture.DurationMS > maxCaptureDurationMS ||
+			len(capture.Sources) > 7 || !validCaptureScope(capture.Scope) {
 			return false
 		}
 		switch capture.Outcome {
@@ -180,6 +259,11 @@ func validCaptures(entries []diagnostics.Capture) bool {
 			default:
 				return false
 			}
+			switch source.Mode {
+			case "", "observed", "targeted", "fallback_full", "reused", "deferred":
+			default:
+				return false
+			}
 		}
 	}
 	return true
@@ -189,15 +273,90 @@ func saveCaptureJournal(dir string, entries []diagnostics.Capture) {
 	if !validCaptures(entries) {
 		return
 	}
-	raw, err := json.Marshal(journalContents{Version: 1, Captures: entries})
-	if err == nil && len(raw) <= captureJournalBytes {
+	for len(entries) != 0 {
+		raw, err := json.Marshal(journalContents{Version: 2, Captures: entries})
+		if err != nil {
+			return
+		}
+		if len(raw) > captureJournalBytes {
+			entries = entries[1:]
+			continue
+		}
 		// Diagnostics recording is best effort. A journal failure must not
 		// interrupt capture or prevent publication of the inventory snapshot.
 		_ = inventory.WriteAtomic(dir, captureJournalName, raw)
+		return
 	}
 }
 
-func beginCaptureJournal(dir string, start time.Time) []diagnostics.Capture {
+func validCaptureEvents(events []string) bool {
+	if len(events) > diagnostics.MaxNativeEvents {
+		return false
+	}
+	seen := map[string]bool{}
+	for _, event := range events {
+		if seen[event] || !diagnostics.NativeEventKnown(event) {
+			return false
+		}
+		seen[event] = true
+	}
+	return true
+}
+
+func validCaptureScope(scope *diagnostics.CaptureScope) bool {
+	if scope == nil {
+		return true
+	}
+	if scope.Trigger != "unknown" && scope.Trigger != "webgui" && scope.Trigger != "watcher" ||
+		scope.Trigger != "watcher" && len(scope.EventKinds) != 0 || !validCaptureEvents(scope.EventKinds) {
+		return false
+	}
+	for _, workload := range [...]struct {
+		scope string
+		count int
+	}{{scope.Docker, scope.DockerTargets}, {scope.Libvirt, scope.LibvirtTargets}} {
+		switch workload.scope {
+		case "targeted":
+			if workload.count < 1 || workload.count > diagnostics.MaxCaptureTargets {
+				return false
+			}
+		case "full", "reuse_if_current":
+			if workload.count != 0 {
+				return false
+			}
+		default:
+			return false
+		}
+	}
+	return scope.Storage == "full" || scope.Storage == "reuse_if_current" || scope.Storage == "deferred"
+}
+
+func captureScopeDetail(request nativeCaptureRequest) *diagnostics.CaptureScope {
+	scope := &diagnostics.CaptureScope{Trigger: request.Trigger, Storage: "reuse_if_current", EventKinds: request.Events}
+	if scope.Trigger == "" {
+		scope.Trigger = "unknown"
+	}
+	describeWorkload := func(full bool, targets []string) (string, int) {
+		switch {
+		case full:
+			return "full", 0
+		case len(targets) != 0:
+			return "targeted", len(targets)
+		default:
+			return "reuse_if_current", 0
+		}
+	}
+	scope.Docker, scope.DockerTargets = describeWorkload(request.Docker, request.DockerIDs)
+	scope.Libvirt, scope.LibvirtTargets = describeWorkload(request.Libvirt, request.LibvirtNames)
+	if request.DeferStorage {
+		scope.Storage = "deferred"
+	} else if request.Storage {
+		scope.Storage = "full"
+	}
+	return scope
+}
+
+func beginCaptureJournal(dir string, start time.Time, scope *diagnostics.CaptureScope) []diagnostics.Capture {
 	entries, state := readCaptureJournal(dir)
 	if state == "rejected" {
 		return nil
@@ -208,7 +367,7 @@ func beginCaptureJournal(dir string, start time.Time) []diagnostics.Capture {
 	if len(entries) == captureJournalLimit {
 		entries = entries[1:]
 	}
-	entries = append(entries, diagnostics.Capture{At: start.UTC(), Outcome: "in_progress", HistoryOutcome: "unknown"})
+	entries = append(entries, diagnostics.Capture{At: start.UTC(), Outcome: "in_progress", HistoryOutcome: "unknown", Scope: scope})
 	saveCaptureJournal(dir, entries)
 	return entries
 }
@@ -232,7 +391,7 @@ func measuredDuration(start time.Time) int64 {
 	return min(max(time.Since(start).Milliseconds(), 0), maxCaptureDurationMS)
 }
 
-func observeProvider(ctx context.Context, name string, started time.Time, g model.Graph, err error) diagnostics.CaptureSource {
+func observeProvider(ctx context.Context, name, mode string, started time.Time, g model.Graph, err error) diagnostics.CaptureSource {
 	outcome := "unknown"
 	reason := ""
 	for _, source := range g.Coverage {
@@ -269,7 +428,49 @@ func observeProvider(ctx context.Context, name string, started time.Time, g mode
 	if !model.KnownCoverageReason(reason) {
 		reason = ""
 	}
-	return diagnostics.CaptureSource{Source: name, Outcome: outcome, DurationMS: measuredDuration(started), Reason: reason}
+	return diagnostics.CaptureSource{Source: name, Outcome: outcome, DurationMS: measuredDuration(started), Reason: reason, Mode: mode}
+}
+
+func completeCaptureMeasurements(sources []diagnostics.CaptureSource, scope inventory.Scope, coverage []model.Coverage) {
+	for i := range sources {
+		source := &sources[i]
+		if source.Source == "unraid-storage" && scope.DeferStorage {
+			source.Mode = "deferred"
+		}
+		for _, row := range coverage {
+			if row.Source != source.Source {
+				continue
+			}
+			source.Retained = row.Stale
+			if source.Mode == "" && row.Status == "complete" && !row.Stale {
+				source.Mode, source.Outcome = "reused", "complete"
+				for _, related := range coverage {
+					if !relatedCaptureCoverage(source.Source, related.Source) || related.Status == "complete" && !related.Stale {
+						continue
+					}
+					source.Outcome = "partial"
+					source.Retained = source.Retained || related.Stale
+					if source.Reason == "" && model.KnownCoverageReason(related.Reason) {
+						source.Reason = related.Reason
+					}
+				}
+			}
+			break
+		}
+	}
+}
+
+func relatedCaptureCoverage(source, candidate string) bool {
+	switch source {
+	case "docker":
+		return candidate == "docker-dependencies"
+	case "libvirt":
+		return candidate == "libvirt-dependencies"
+	case "unraid-storage":
+		return candidate == "unraid-shares" || candidate == "storage-path-resolution"
+	default:
+		return false
+	}
 }
 
 func instrumentCaptureProviders(providers inventory.Providers) (inventory.Providers, []diagnostics.CaptureSource) {
@@ -281,23 +482,29 @@ func instrumentCaptureProviders(providers inventory.Providers) (inventory.Provid
 	)
 	// The coordinator waits for both concurrent providers before returning.
 	// Each provider owns a separate array element for its measurement.
+	wrapWorkload := func(index int, name string, collect func(context.Context) (model.Graph, error)) func(context.Context) (model.Graph, error) {
+		return func(ctx context.Context) (model.Graph, error) {
+			started := time.Now()
+			g, err := collect(ctx)
+			step := observeProvider(ctx, name, "observed", started, g, err)
+			if previous := sources[index]; previous.Mode == "targeted" {
+				step.Mode = "fallback_full"
+				step.DurationMS = min(step.DurationMS+previous.DurationMS, maxCaptureDurationMS)
+			}
+			sources[index] = step
+			return g, err
+		}
+	}
 	result := inventory.Providers{
-		Docker: func(ctx context.Context) (model.Graph, error) {
-			started := time.Now()
-			g, err := providers.Docker(ctx)
-			sources[0] = observeProvider(ctx, "docker", started, g, err)
-			return g, err
-		},
-		Libvirt: func(ctx context.Context) (model.Graph, error) {
-			started := time.Now()
-			g, err := providers.Libvirt(ctx)
-			sources[1] = observeProvider(ctx, "libvirt", started, g, err)
-			return g, err
-		},
+		Docker:  wrapWorkload(0, "docker", providers.Docker),
+		Libvirt: wrapWorkload(1, "libvirt", providers.Libvirt),
 		Storage: func(ctx context.Context, paths []model.Node) (model.Graph, error) {
 			started := time.Now()
 			g, err := providers.Storage(ctx, paths)
-			sources[2] = observeProvider(ctx, "unraid-storage", started, g, err)
+			sources[2] = observeProvider(ctx, "unraid-storage", "observed", started, g, err)
+			if errors.Is(err, errStorageChanging) {
+				sources[2].Mode = "deferred"
+			}
 			return g, err
 		},
 	}
@@ -310,7 +517,7 @@ func instrumentCaptureProviders(providers inventory.Providers) (inventory.Provid
 		return func(ctx context.Context, docker model.Graph) (model.Graph, error) {
 			started := time.Now()
 			g, err := collect(ctx, docker)
-			sources[index] = observeProvider(ctx, name, started, g, err)
+			sources[index] = observeProvider(ctx, name, "observed", started, g, err)
 			return g, err
 		}
 	}
@@ -325,7 +532,7 @@ func instrumentCaptureProviders(providers inventory.Providers) (inventory.Provid
 		return func(ctx context.Context, baseline model.Graph, ids []string) (model.Graph, error) {
 			started := time.Now()
 			g, err := refresh(ctx, baseline, ids)
-			sources[index] = observeProvider(ctx, name, started, g, err)
+			sources[index] = observeProvider(ctx, name, "targeted", started, g, err)
 			return g, err
 		}
 	}

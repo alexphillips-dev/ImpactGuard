@@ -5,7 +5,7 @@
   "additionalProperties": false,
   "required": ["schema_version", "kind", "sanitized", "environment", "snapshot", "coverage", "inventory", "discovery", "history"],
   "properties": {
-    "schema_version": {"const": "1.0"},
+    "schema_version": {"enum": ["1.0", "2.0"]},
     "kind": {"const": "impactguard-diagnostics"},
     "sanitized": {"const": true},
     "environment": {"$ref": "#/$defs/environment"},
@@ -13,12 +13,26 @@
     "coverage": {
       "type": "array",
       "items": {"$ref": "#/$defs/coverageRow"},
-      "maxItems": 800
+      "maxItems": 1200
     },
     "inventory": {"$ref": "#/$defs/inventory"},
+    "inventory_detail": {"$ref": "./diagnostics-inventory-detail.schema.json"},
     "discovery": {"$ref": "#/$defs/discovery"},
-    "history": {"$ref": "#/$defs/history"}
+    "history": {"$ref": "#/$defs/history"},
+    "runtime_detail": {"$ref": "./diagnostics-runtime-detail.schema.json"}
   },
+  "allOf": [
+    {
+      "if": {"properties": {"schema_version": {"const": "2.0"}}},
+      "then": {
+        "required": ["inventory_detail"],
+        "properties": {
+          "snapshot": {"required": ["warning_types"]},
+          "coverage": {"items": {"required": ["reason_counts"]}}
+        }
+      }
+    }
+  ],
   "$defs": {
     "environment": {
       "type": "object",
@@ -61,7 +75,12 @@
         "size": {
           "enum": ["empty", "under_64kib", "64kib_to_1mib", "1mib_to_5mib", "5mib_and_over", "unknown"]
         },
-        "warning_count": {"type": "integer", "minimum": 0, "maximum": 1000000}
+        "warning_count": {"type": "integer", "minimum": 0, "maximum": 1000000},
+        "warning_types": {
+          "type": "object",
+          "propertyNames": {"enum": ["virtual_share_backing", "docker_inspection_omissions", "other"]},
+          "additionalProperties": {"$ref": "#/$defs/count"}
+        }
       }
     },
     "coverageRow": {
@@ -77,6 +96,23 @@
           "enum": ["complete", "partial", "unavailable", "demo", "unknown"]
         },
         "reason": {"anyOf": [{"$ref": "#/$defs/coverageReason"}, {"const": "multiple"}]},
+        "reason_counts": {
+          "type": "object",
+          "propertyNames": {"anyOf": [{"$ref": "#/$defs/coverageReason"}, {"const": "not_reported"}]},
+          "additionalProperties": {"$ref": "#/$defs/count"}
+        },
+        "source_findings": {
+          "type": "object",
+          "propertyNames": {"enum": [
+            "docker_namespace_unresolved", "docker_active_backing_saved_settings_unavailable", "docker_storage_settings_unavailable",
+            "docker_disabled", "docker_active_backing_unverified", "docker_templates_unreadable", "docker_templates_incomplete",
+            "vm_definitions_incomplete", "vm_backing_or_network_unresolved", "operator_catalog_unreadable", "operator_catalog_invalid",
+            "operator_workloads_unavailable", "proxy_catalog_unreadable", "proxy_routes_unmatched", "operator_workloads_unmatched",
+            "api_key_unavailable", "api_version_unsupported", "api_status_partial", "api_status_unavailable",
+            "retained_last_complete", "collector_unavailable"
+          ]},
+          "additionalProperties": {"$ref": "#/$defs/count"}
+        },
         "stale": {"type": "boolean"},
         "age": {
           "enum": ["under_1m", "1m_to_15m", "15m_to_1h", "1h_to_1d", "1d_to_7d", "over_7d", "future", "unknown"]
@@ -239,7 +275,8 @@
           "type": "array",
           "items": {"$ref": "#/$defs/sourceStep"},
           "maxItems": 7
-        }
+        },
+        "scope": {"$ref": "./diagnostics-runtime-detail.schema.json#/$defs/captureScope"}
       }
     },
     "sourceStep": {
@@ -254,7 +291,9 @@
         "outcome": {
           "enum": ["complete", "partial", "unavailable", "failed", "timed_out", "unknown"]
         },
-        "reason": {"$ref": "#/$defs/coverageReason"}
+        "reason": {"$ref": "#/$defs/coverageReason"},
+        "mode": {"$ref": "./diagnostics-runtime-detail.schema.json#/$defs/sourceMode"},
+        "retained": {"const": true}
       }
     },
     "history": {
@@ -278,6 +317,7 @@
         "vm_inventory_too_large", "vm_no_domains", "vm_client_unavailable", "vm_access_denied"
       ]
     },
+    "count": {"type": "integer", "minimum": 0, "maximum": 1000000},
     "duration": {
       "enum": ["under_100ms", "100ms_to_1s", "1s_to_5s", "5s_to_15s", "15s_to_30s", "over_30s", "unknown"]
     }

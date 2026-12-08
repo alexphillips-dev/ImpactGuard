@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026.12.08.39 — Detailed anonymous diagnostics
+
+The support file adds anonymous storage and workload evidence, scoped capture and watcher detail, and browser, Planner, comparison, and PDF workflow outcomes. See the [release notes](docs/releases/2026.12.08.39.md).
+
 ## 2026.12.08.38 — Dependency Map and Planner PDF export
 
 Download the current map or an active maintenance simulation as a PDF. See the [release notes](docs/releases/2026.12.08.38.md).

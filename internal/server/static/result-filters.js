@@ -75,7 +75,7 @@ export function createResultFilters(menu, onChange) {
       // Continue filtering in this page if session storage is unavailable.
     }
     renderCount();
-    onChange(activeRule());
+    onChange(activeRule(), [...rules]);
   }
 
   options.addEventListener('change', event => {
@@ -102,5 +102,5 @@ export function createResultFilters(menu, onChange) {
       if (menu.open && !menu.contains(event.target)) menu.open = false;
     });
   }
-  return {get isHidden() { return activeRule(); }, setKinds};
+  return {get isHidden() { return activeRule(); }, get rules() { return [...rules]; }, setKinds};
 }

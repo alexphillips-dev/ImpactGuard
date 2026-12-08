@@ -72,7 +72,7 @@ func TestSyntheticActivityPublishesScopedMoverAndManualTransitions(t *testing.T)
 	}
 	var moving atomic.Bool
 	listener := make(chan func(hostevents.Event), 1)
-	captures := make(chan inventory.Scope, 3)
+	captures := make(chan nativeCaptureRequest, 3)
 	surfaces := make(chan string, 8)
 	readyStatus := make(chan activityFile, 1)
 	done := make(chan struct{})
@@ -94,8 +94,8 @@ func TestSyntheticActivityPublishesScopedMoverAndManualTransitions(t *testing.T)
 				readyStatus <- readActivity(dir)
 				return nil
 			},
-			refresh: func(_ context.Context, scope inventory.Scope) int {
-				captures <- scope
+			refresh: func(_ context.Context, request nativeCaptureRequest) int {
+				captures <- request
 				if publish(start, "healthy") != nil {
 					return 503
 				}
@@ -149,7 +149,7 @@ func TestSyntheticActivityPublishesScopedMoverAndManualTransitions(t *testing.T)
 	moving.Store(false)
 	select {
 	case scope := <-captures:
-		if !scope.Storage || scope.Docker || scope.Libvirt {
+		if !scope.Storage || scope.Docker || scope.Libvirt || scope.Trigger != "watcher" || !slices.Contains(scope.Events, "mover") {
 			t.Fatalf("Mover transition was not storage-scoped: %+v", scope)
 		}
 	case <-time.After(2 * time.Second):

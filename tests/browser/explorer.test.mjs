@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
 import {once} from 'node:events';
-import {access, mkdtemp, readFile, rm} from 'node:fs/promises';
+import {access, mkdtemp, readFile, rm, writeFile} from 'node:fs/promises';
 import {createServer} from 'node:http';
 import {tmpdir} from 'node:os';
 import {dirname, join, resolve} from 'node:path';
@@ -119,14 +119,17 @@ const coverage = [{source: 'Docker', status: 'complete'}, storageLimit,
   {source: 'libvirt-dependencies', status: 'partial', stale: true}];
 const initialGraph = {schema_version: '1.0', origin: 'fixture', collected_at: capture, nodes: [first, second], edges: [edge], coverage};
 const diagnosticsSecret = 'PRIVATE_DIAGNOSTIC_SENTINEL';
+const diagnosticFixtureDir = process.env.IMPACTGUARD_DIAGNOSTICS_FIXTURES;
 const diagnosticSummary = {
-  schema_version: '1.0', kind: 'impactguard-diagnostics', sanitized: true, unexpected: diagnosticsSecret,
+  schema_version: '2.0', kind: 'impactguard-diagnostics', sanitized: true, unexpected: diagnosticsSecret,
   environment: {mode: 'unraid', plugin_version: '2026.12.07.01', unraid_version: '7.4.1', go_version: 'go1.26.8',
     os: 'linux', architecture: 'amd64', hostname: diagnosticsSecret},
   snapshot: {state: 'available', freshness: 'stale', capture_freshness: 'fresh', coverage_state: 'partial', age: 'under_1m', size: 'under_64kib', warning_count: 2,
-    snapshot_id: 'c'.repeat(64), collected_at: capture},
+    snapshot_id: 'c'.repeat(64), collected_at: capture, warning_types: {virtual_share_backing: 1, [diagnosticsSecret]: 7}},
   coverage: [
-    {source: 'docker', status: 'partial', stale: true, age: '1h_to_1d', count: 1, reason: 'multiple', detail: diagnosticsSecret},
+    {source: 'docker', status: 'partial', stale: true, age: '1h_to_1d', count: 3, reason: 'multiple', detail: diagnosticsSecret,
+      reason_counts: {mountinfo_partial: 1, storage_path_limit: 1, not_reported: 1, [diagnosticsSecret]: 6},
+      source_findings: {retained_last_complete: 1, [diagnosticsSecret]: 5}},
     {source: diagnosticsSecret, status: diagnosticsSecret, age: capture, count: 1, reason: diagnosticsSecret},
     {source: 'libvirt', status: 'unavailable', age: '1h_to_1d', count: 1, reason: 'vm_manager_disabled'},
     {source: 'storage-path-resolution', status: 'partial', age: '1h_to_1d', count: 1, reason: 'mountinfo_line_too_long'},
@@ -144,9 +147,19 @@ const diagnosticSummary = {
     storage_unresolved_reasons: {outside_managed_storage: 2, mount_scope_uncertain: 1, mount_not_found: diagnosticsSecret, [diagnosticsSecret]: 7},
     network_attachments: {none: 1}, vm_state: {},
   },
+  inventory_detail: {
+    available: true, graph: {incoming_degree: {one: 3, [diagnosticsSecret]: 2}},
+    storage_paths: {share_backing_reasons: {multiple_locations: 2, [diagnosticsSecret]: 4},
+      file_checks: {complete: 1, stale: 3, [diagnosticsSecret]: 8}},
+    storage_devices: {pool_health: {healthy: 2, degraded: 1, [diagnosticsSecret]: 9}},
+    workloads: {}, shares: {}, native_api: {}, raw_inventory: diagnosticsSecret,
+  },
   discovery: {runtime_state: 'ready', journal_state: 'available', attempts: [
     {age: '1h_to_1d', duration: '100ms_to_1s', outcome: 'partial', history_outcome: 'saved', error: diagnosticsSecret,
-      sources: [{source: 'docker', duration: 'under_100ms', outcome: 'partial', reason: {text: diagnosticsSecret}, stderr: diagnosticsSecret},
+      scope: {trigger: 'watcher', docker: 'targeted', libvirt: 'reuse_if_current', storage: 'deferred',
+        docker_targets: 4, libvirt_targets: 0, event_kinds: ['docker', 'mover', diagnosticsSecret], target_ids: [diagnosticsSecret]},
+      sources: [{source: 'docker', duration: 'under_100ms', outcome: 'partial', mode: 'targeted', retained: true,
+        reason: {text: diagnosticsSecret}, stderr: diagnosticsSecret},
         {source: 'libvirt', duration: '5s_to_15s', outcome: 'timed_out', reason: 'vm_discovery_timeout'},
         {source: 'unraid-storage', duration: 'under_100ms', outcome: 'partial', reason: 'multiple'},
         {source: 'docker-templates', duration: 'under_100ms', outcome: 'complete', name: diagnosticsSecret}]},
@@ -154,6 +167,13 @@ const diagnosticSummary = {
       sources: [{source: 'libvirt', duration: 'under_100ms', outcome: 'complete', reason: 'vm_no_domains'}]},
   ]},
   history: {state: 'available', snapshots: 3, unavailable: 0, path: '/private/snapshots'},
+  runtime_detail: {
+    watcher: {state: 'active', record_state: 'available', heartbeat_age: 'under_1m', last_change_age: '1m_to_15m',
+      mover_state: 'active', mover_phase: 'tracking', storage_pending: true, refreshing: false,
+      event_kinds: ['mover', 'configuration', diagnosticsSecret], pid: 41225, mount_digest: diagnosticsSecret},
+    files: {capture_lock_file: 'available', watcher_lock_file: 'available', source_generation_file: 'available',
+      rate_limit_file: 'available', last_accepted_capture_age: 'under_1m', rate_limited: true, path: diagnosticsSecret},
+  },
 };
 
 function json(response, data, status = 200, headers = {}) {
@@ -165,6 +185,7 @@ const browserAssets = new Set([
   '/app.js', '/explorer.js', '/presentation.js', '/diagnostics.js', '/map.js', '/map-model.js', '/map-viewport.js', '/map-evidence-facts.js',
   '/comparison.js', '/backend-text.js', '/i18n.js', '/result-filters.js', '/planner.js', '/styles.css', '/impactguard.png',
   '/native-activity.js', '/workspace-pdf.js', '/pdf-diagram.js', '/pdf-format.js',
+  '/diagnostics-browser.js', '/diagnostics-inventory.js', '/diagnostics-runtime.js',
 ]);
 const nativeShieldPath = '/plugins/impactguard/images/impactguard.png';
 const localeManifest = JSON.parse(await readFile(new URL('locales/manifest.json', assets), 'utf8'));
@@ -364,8 +385,17 @@ test('native activity refreshes new captures without changing a pinned plan and 
   assert.equal(queuedCaptures, 2);
   await click('#diagnostics-tab');
   await until(async () => (await text('diagnostic-status')).includes('ready'), 'Diagnostics did not reload after refresh');
-  const refreshOperations = JSON.parse(await text('diagnostic-preview')).browser.operations.filter(item => item.operation === 'refresh');
+  const nativeSupport = JSON.parse(await text('diagnostic-preview'));
+  const refreshOperations = nativeSupport.browser.operations.filter(item => item.operation === 'refresh');
   assert.deepEqual(refreshOperations.map(({outcome, http_status: status}) => [outcome, status]), [['ok', 200], ['warning', 200], ['http_error', 429]]);
+  const browserDetail = nativeSupport.browser.detail;
+  assert.equal(browserDetail.planner.last_preview.storage_assessment, 'pool_expected_unavailable');
+  assert.equal(browserDetail.planner.last_preview.component_states.partial, 2);
+  assert.equal(browserDetail.planner.last_preview.file_verification.paths, 1);
+  assert.equal(browserDetail.last_capture.method, 'task_tray');
+  assert.equal(browserDetail.last_capture.outcome, 'busy');
+  assert.equal(browserDetail.native_activity.transport, 'connected');
+  assert.doesNotMatch(JSON.stringify(browserDetail), /Fixture app|Fixture pool member|\/mnt\/user|123456789abcd|[b-c]{64}/);
 
   await click('#explorer-tab');
   const focusOn = (selector) => evaluate(`{
@@ -479,7 +509,11 @@ test('PDF downloads preserve the visible map view and a failed-disk simulation',
     const destination = join(downloads, filename);
     await rm(destination, {force: true});
     await click(selector);
-    const file = await until(() => readFile(destination), `Missing PDF download ${filename}`);
+    const file = await until(async () => {
+      const bytes = await readFile(destination);
+      // Chromium can create the destination before its contents are finalized.
+      return /%%EOF\s*$/.test(bytes.subarray(-30).toString()) && bytes;
+    }, `Missing or incomplete PDF download ${filename}`);
     assert.ok(file.subarray(0, 8).toString().startsWith('%PDF-1.'));
     assert.ok(file.includes(Buffer.from('/Filter /DCTDecode')));
     assert.match(file.subarray(-30).toString(), /%%EOF\s*$/);
@@ -539,6 +573,13 @@ test('PDF downloads preserve the visible map view and a failed-disk simulation',
   await until(() => evaluate(`${query('#planner-map-pdf-status')}.textContent.includes('Could not create the PDF') &&
     !${query('#planner-map-download-pdf')}.disabled`), 'A failed PDF export should show a retryable error');
   assert.equal(previewRequests, 1);
+  await click('#diagnostics-tab');
+  await until(() => evaluate(`Boolean(${query('#diagnostic-preview')}.textContent)`), 'Browser-only PDF diagnostics did not load');
+  const exportedDiagnostics = JSON.parse(await evaluate(`${query('#diagnostic-preview')}.textContent`));
+  assert.equal(exportedDiagnostics.server_status, 'unavailable');
+  assert.equal(exportedDiagnostics.browser.detail.event_counts.map_pdf_download_started, 3);
+  assert.equal(exportedDiagnostics.browser.detail.event_counts.planner_pdf_download_started, 1);
+  assert.equal(exportedDiagnostics.browser.detail.event_counts.planner_pdf_failed, 1);
   assert.deepEqual(runtimeErrors, []);
 });
 
@@ -1040,6 +1081,7 @@ test('impact explorer works with Chromium and the native gateway contract', {tim
           diagnosticReads += 1;
           if (diagnosticMode === 'failure') return json(response, {error: diagnosticsSecret}, 503);
           if (diagnosticMode === 'invalid') return json(response, {...diagnosticSummary, sanitized: false});
+          if (diagnosticMode === 'legacy') return json(response, {...diagnosticSummary, schema_version: '1.0'});
           if (diagnosticMode === 'invalid-backing') return json(response, {
             ...diagnosticSummary,
             inventory: {...diagnosticSummary.inventory, storage_possible_backing: diagnosticsSecret},
@@ -1047,6 +1089,7 @@ test('impact explorer works with Chromium and the native gateway contract', {tim
           if (diagnosticMode === 'no-capture') return json(response, {...diagnosticSummary, coverage: [],
             snapshot: {state: 'absent'},
             inventory: {node_count: 0, edge_count: 0},
+            inventory_detail: {...diagnosticSummary.inventory_detail, available: false},
           });
           const summary = refreshCount < 2 ? diagnosticSummary : {
             ...diagnosticSummary,
@@ -1234,7 +1277,10 @@ test('impact explorer works with Chromium and the native gateway contract', {tim
   const support = JSON.parse(supportText);
   assert.equal(support.kind, 'impactguard-support-bundle');
   assert.equal(support.sanitized, true);
+  assert.equal(support.schema_version, '2.0');
+  assert.equal(support.privacy.profile, 'anonymous_aggregate');
   assert.equal(support.server_status, 'available');
+  assert.ok(support.checks.includes('retained_observations_present'));
   assert.equal(support.server.inventory.evidence_sources.storage_virtual_share, 1);
   assert.equal(support.server.inventory.evidence_sources.operator_dependencies, 1);
   assert.equal(support.server.inventory.storage_possible_backing, 1);
@@ -1246,11 +1292,21 @@ test('impact explorer works with Chromium and the native gateway contract', {tim
   assert.equal(support.server.snapshot.coverage_state, 'partial');
   assert.equal(support.server.snapshot.capture_freshness, 'fresh');
   assert.equal(support.server.coverage[0].reason, 'multiple');
+  assert.deepEqual(support.server.coverage[0].reason_counts, {mountinfo_partial: 1, storage_path_limit: 1, not_reported: 1});
+  assert.deepEqual(support.server.coverage[0].source_findings, {retained_last_complete: 1});
+  assert.deepEqual(support.server.snapshot.warning_types, {virtual_share_backing: 1});
+  assert.deepEqual(support.server.inventory_detail.storage_paths.file_checks, {complete: 1, stale: 3});
+  assert.deepEqual(support.server.inventory_detail.storage_devices.pool_health, {healthy: 2, degraded: 1});
+  assert.equal(support.server.runtime_detail.watcher.mover_phase, 'tracking');
+  assert.deepEqual(support.server.runtime_detail.watcher.event_kinds, ['configuration', 'mover']);
   assert.equal(support.server.coverage[1].source, 'unknown');
   assert.equal(Object.hasOwn(support.server.coverage[1], 'reason'), false);
   assert.equal(support.server.coverage[2].reason, 'vm_manager_disabled');
   assert.equal(Object.hasOwn(support.server.discovery.attempts[0].sources[0], 'reason'), false);
   assert.equal(support.server.discovery.attempts[0].duration, '100ms_to_1s');
+  assert.equal(support.server.discovery.attempts[0].scope.docker_targets, 4);
+  assert.deepEqual(support.server.discovery.attempts[0].scope.event_kinds, ['docker', 'mover']);
+  assert.equal(support.server.discovery.attempts[0].sources[0].retained, true);
   assert.equal(support.server.discovery.attempts[0].sources[1].reason, 'vm_discovery_timeout');
   assert.equal(Object.hasOwn(support.server.discovery.attempts[0].sources[2], 'reason'), false);
   assert.equal(support.server.discovery.attempts[0].sources[3].source, 'docker-templates');
@@ -1258,11 +1314,15 @@ test('impact explorer works with Chromium and the native gateway contract', {tim
   assert.match(support.browser.environment.browser_family, /^(chromium|edge)$/);
   assert.deepEqual(support.browser.scenario.findings_by_rule, {'IG-STORAGE-002': 1});
   assert.deepEqual(support.browser.scenario.findings_by_severity, {warning: 1});
+  assert.deepEqual(support.browser.scenario.findings_by_check_status, {unknown: 1});
+  assert.equal(support.browser.scenario.recovery.ordered_components, 1);
   assert.ok(['fresh', 'stale'].includes(support.browser.scenario.capture_freshness));
   assert.ok(support.browser.operations.some(event => event.operation === 'graph' && event.outcome === 'ok'));
   assert.doesNotMatch(supportText, new RegExp(diagnosticsSecret));
   assert.doesNotMatch(supportText, /Fixture local collector detail/);
   assert.doesNotMatch(supportText, /host\.internal|\/mnt\/user|\/private\/snapshots|fixture-csrf-token|container:db|pool:cache_apps|<img|<svg|[a-c]{64}|[0-9]{4}-[0-9]{2}-[0-9]{2}T/);
+  assert.doesNotMatch(supportText, /private-scope|target_ids|mount_digest|41225/);
+  if (diagnosticFixtureDir) await writeFile(join(diagnosticFixtureDir, 'support-full.json'), supportText);
 
   diagnosticMode = 'failure';
   await evaluate("document.querySelector('#diagnostic-reload').click()");
@@ -1279,6 +1339,8 @@ test('impact explorer works with Chromium and the native gateway contract', {tim
   assert.match(await state("document.querySelector('#coverage-list').textContent"), /Fixture local collector detail/);
   assert.ok(fallback.browser.operations.some(event => event.operation === 'diagnostics' && event.outcome === 'http_error' && event.http_status === 503));
   assert.doesNotMatch(JSON.stringify(fallback), new RegExp(diagnosticsSecret));
+  assert.deepEqual(fallback.checks, ['server_diagnostics_unavailable']);
+  if (diagnosticFixtureDir) await writeFile(join(diagnosticFixtureDir, 'support-browser-only.json'), JSON.stringify(fallback));
 
   diagnosticMode = 'invalid';
   await evaluate("document.querySelector('#diagnostic-reload').click()");
@@ -1289,6 +1351,12 @@ test('impact explorer works with Chromium and the native gateway contract', {tim
   const invalidBacking = JSON.parse(await state("document.querySelector('#diagnostic-preview').textContent"));
   assert.equal(Object.hasOwn(invalidBacking.server.inventory, 'storage_possible_backing'), false);
   assert.doesNotMatch(await state("document.querySelector('#diagnostic-summary').textContent"), /with possible backing/);
+  diagnosticMode = 'legacy';
+  await evaluate("document.querySelector('#diagnostic-reload').click()");
+  await waitFor("document.querySelector('#diagnostic-status').textContent.includes('ready')", 'Diagnostics rejected the previous server format');
+  const legacy = JSON.parse(await state("document.querySelector('#diagnostic-preview').textContent"));
+  assert.equal(legacy.server.schema_version, '1.0');
+  assert.equal(legacy.server.inventory_detail, undefined);
   diagnosticMode = 'available';
   coverageMode = 'failure';
   await evaluate("document.querySelector('#diagnostic-reload').click()");

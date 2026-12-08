@@ -195,3 +195,4 @@
 - [x] Show detailed data coverage in Diagnostics with a grouped system summary and a local snapshot status fallback.
 - [x] Allowlisted runtime and inventory summaries, bounded refresh evidence, and recent browser operation outcomes.
 - [x] Validate hostile inputs, empty and partial inventories, authentication boundaries, and real download redaction.
+- [x] Export version 2 aggregate storage, topology, source, watcher, capture-scope, Planner, and browser workflow evidence with a locally validated privacy schema.

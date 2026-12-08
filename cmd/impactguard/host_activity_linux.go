@@ -20,6 +20,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/alexphillips-dev/ImpactGuard/internal/diagnostics"
 	"github.com/alexphillips-dev/ImpactGuard/internal/graph"
 	"github.com/alexphillips-dev/ImpactGuard/internal/history"
 	"github.com/alexphillips-dev/ImpactGuard/internal/hostevents"
@@ -36,7 +37,7 @@ const (
 	activityLimit             = 8192
 	activityHeartbeatInterval = 8 * time.Second
 	activityHeartbeatLimit    = 30 * time.Second
-	maxActivityTargets        = 24
+	maxActivityTargets        = diagnostics.MaxCaptureTargets
 	watcherStartLimit         = 5 * time.Second
 	watcherReadyByte          = 'R'
 )
@@ -84,28 +85,34 @@ func activityTime() string {
 }
 
 func readActivity(dir string) activityFile {
+	activity, _ := readActivityState(dir)
+	return activity
+}
+
+func readActivityState(dir string) (activityFile, string) {
 	empty := activityFile{activityStatus: activityStatus{
 		Mover: "unknown", MoverPhase: "unknown", Changes: []string{}, Watcher: "unavailable",
 	}}
-	if runtimeDirectory(dir, false) != nil {
-		return empty
+	if err := runtimeDirectory(dir, false); err != nil {
+		return empty, runtimeReadState(err)
 	}
 	file, err := openRuntimeFile(dir, hostActivityLog, syscall.O_RDONLY, activityLimit)
 	if err != nil {
-		return empty
+		return empty, runtimeReadState(err)
 	}
 	defer file.Close()
-	var latest activityFile
-	if json.NewDecoder(io.LimitReader(file, activityLimit)).Decode(&latest) != nil {
-		return empty
+	var latest *activityFile
+	decoder := json.NewDecoder(io.LimitReader(file, activityLimit))
+	if err := decoder.Decode(&latest); err != nil || latest == nil || decoder.Decode(new(any)) != io.EOF {
+		return empty, "invalid"
 	}
 	if latest.Changes == nil {
 		latest.Changes = []string{}
 	}
-	if activityExpired(latest, time.Now()) {
+	if activityExpired(*latest, time.Now()) {
 		latest.Watcher, latest.Refreshing = "stale", false
 	}
-	return latest
+	return *latest, "available"
 }
 
 func activityExpired(latest activityFile, now time.Time) bool {
@@ -292,8 +299,8 @@ func hostWatch(args []string) error {
 	defer signalStop()
 	return observeHostActivity(ctx, hostStateDir, activityRuntime{
 		observe: hostevents.Observe, mover: hostevents.ReadMover, mount: hostevents.MountGeneration,
-		refresh: func(ctx context.Context, scope inventory.Scope) int {
-			status, _ := superviseHostCapture(ctx, scope)
+		refresh: func(ctx context.Context, request nativeCaptureRequest) int {
+			status, _ := superviseHostCapture(ctx, request)
 			return status
 		},
 		surface: runActivitySurface, ready: ready, interval: time.Second, settle: 2 * time.Second,
@@ -418,7 +425,7 @@ type activityRuntime struct {
 	observe  func(context.Context, func(hostevents.Event)) func()
 	mover    func() hostevents.Mover
 	mount    func() ([32]byte, bool)
-	refresh  func(context.Context, inventory.Scope) int
+	refresh  func(context.Context, nativeCaptureRequest) int
 	surface  func(context.Context, string, ...string)
 	ready    func() error
 	interval time.Duration
@@ -604,9 +611,10 @@ func observeHostActivity(ctx context.Context, dir string, runtime activityRuntim
 					pending.apply(hostevents.Event{Kind: "mover"})
 				}
 				refreshing, changed = true, true
-				go func(scope inventory.Scope) {
-					completion <- runtime.refresh(ctx, scope)
-				}(inflight.scope)
+				request := nativeCaptureRequest{Scope: inflight.scope, Trigger: "watcher", Events: inflight.labels()}
+				go func() {
+					completion <- runtime.refresh(ctx, request)
+				}()
 			} else if !pending.needsCapture() && len(pending.change) != 0 {
 				lastChanges, pending = pending.labels(), pendingActivity{}
 			}

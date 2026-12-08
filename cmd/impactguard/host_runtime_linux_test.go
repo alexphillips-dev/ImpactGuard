@@ -114,15 +114,18 @@ func TestRuntimeRefreshRejectsSymlinkSnapshot(t *testing.T) {
 
 func TestCaptureWorkerScopeFrame(t *testing.T) {
 	scope := inventory.Scope{Storage: true, DockerIDs: []string{strings.Repeat("a", 64)}, LibvirtNames: []string{"fixture VM"}}
-	wire, err := json.Marshal(scope)
+	request := nativeCaptureRequest{Scope: scope, Trigger: "watcher", Events: []string{"docker", "storage"}}
+	wire, err := json.Marshal(request)
 	if err != nil {
 		t.Fatal(err)
 	}
 	got, err := readCaptureScope(strings.NewReader(string(wire)))
-	if err != nil || !reflect.DeepEqual(got, scope) {
+	if err != nil || !reflect.DeepEqual(got, request) {
 		t.Fatalf("scope did not round-trip: %+v, %v", got, err)
 	}
-	for _, raw := range []string{`null`, `{"Path":"/tmp"}`, `{} {}`, `{"LibvirtNames":[""]}`, strings.Repeat(" ", captureScopeLimit+1)} {
+	for _, raw := range []string{`null`, `{"Path":"/tmp"}`, `{} {}`, `{"LibvirtNames":[""]}`,
+		`{"trigger":"watcher","events":["private-host"]}`, `{"trigger":"webgui","events":["storage"]}`,
+		`{"trigger":"watcher","events":["mover","mover"]}`, strings.Repeat(" ", captureScopeLimit+1)} {
 		if _, err := readCaptureScope(strings.NewReader(raw)); err == nil {
 			t.Fatal("accepted an invalid scope frame")
 		}
@@ -151,7 +154,7 @@ func TestCaptureWorkerPreservesFixedResponse(t *testing.T) {
 	} {
 		path := writeProcessFixture(t, "cat >/dev/null\nprintf '%b' "+fmt.Sprintf("%q", tc.wire))
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-		status, body := runCaptureProcess(ctx, path, fullCaptureScope())
+		status, body := runCaptureProcess(ctx, path, nativeCaptureRequest{Scope: fullCaptureScope()})
 		cancel()
 		if status != tc.status || body != tc.body {
 			t.Errorf("capture response = %d %s, want %d %s", status, body, tc.status, tc.body)
@@ -168,7 +171,7 @@ func TestCaptureProcessCancellationReleasesWorkerLock(t *testing.T) {
 	defer cancel()
 	done := make(chan int, 1)
 	go func() {
-		status, _ := runCaptureProcess(ctx, path, fullCaptureScope())
+		status, _ := runCaptureProcess(ctx, path, nativeCaptureRequest{Scope: fullCaptureScope()})
 		done <- status
 	}()
 	waitForCaptureProcess(t, func() bool {

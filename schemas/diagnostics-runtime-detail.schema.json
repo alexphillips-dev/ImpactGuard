@@ -1,0 +1,67 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ImpactGuard anonymous native runtime observations",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["watcher", "files"],
+  "properties": {
+    "watcher": {"$ref": "#/$defs/watcher"},
+    "files": {"$ref": "#/$defs/files"}
+  },
+  "$defs": {
+    "age": {"enum": ["under_1m", "1m_to_15m", "15m_to_1h", "1h_to_1d", "1d_to_7d", "over_7d", "future", "unknown"]},
+    "fileState": {"enum": ["available", "absent", "rejected", "invalid", "unknown"]},
+    "events": {
+      "type": "array",
+      "maxItems": 9,
+      "uniqueItems": true,
+      "items": {"enum": ["array-log", "configuration", "docker", "hardware", "libvirt", "mover", "network", "storage", "storage-log"]}
+    },
+    "watcher": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["state", "record_state", "heartbeat_age", "last_change_age", "mover_state", "mover_phase", "storage_pending", "refreshing", "event_kinds"],
+      "properties": {
+        "state": {"enum": ["active", "stale", "unavailable", "unknown"]},
+        "record_state": {"$ref": "#/$defs/fileState"},
+        "heartbeat_age": {"$ref": "#/$defs/age"},
+        "last_change_age": {"$ref": "#/$defs/age"},
+        "mover_state": {"enum": ["idle", "active", "unknown"]},
+        "mover_phase": {"enum": ["idle", "running", "tracking", "unknown"]},
+        "storage_pending": {"type": "boolean"},
+        "refreshing": {"type": "boolean"},
+        "event_kinds": {"$ref": "#/$defs/events"}
+      }
+    },
+    "files": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["capture_lock_file", "watcher_lock_file", "source_generation_file", "rate_limit_file", "last_accepted_capture_age", "rate_limited"],
+      "properties": {
+        "capture_lock_file": {"$ref": "#/$defs/fileState"},
+        "watcher_lock_file": {"$ref": "#/$defs/fileState"},
+        "source_generation_file": {"$ref": "#/$defs/fileState"},
+        "rate_limit_file": {"$ref": "#/$defs/fileState"},
+        "last_accepted_capture_age": {"$ref": "#/$defs/age"},
+        "rate_limited": {"type": "boolean"}
+      }
+    },
+    "captureScope": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["trigger", "docker", "libvirt", "storage", "docker_targets", "libvirt_targets", "event_kinds"],
+      "properties": {
+        "trigger": {"enum": ["webgui", "watcher", "unknown"]},
+        "docker": {"$ref": "#/$defs/workloadScope"},
+        "libvirt": {"$ref": "#/$defs/workloadScope"},
+        "storage": {"enum": ["full", "reuse_if_current", "deferred", "unknown"]},
+        "docker_targets": {"$ref": "#/$defs/targetCount"},
+        "libvirt_targets": {"$ref": "#/$defs/targetCount"},
+        "event_kinds": {"$ref": "#/$defs/events"}
+      }
+    },
+    "workloadScope": {"enum": ["full", "targeted", "reuse_if_current", "unknown"]},
+    "targetCount": {"type": "integer", "minimum": 0, "maximum": 24},
+    "sourceMode": {"enum": ["observed", "targeted", "fallback_full", "reused", "deferred"]}
+  }
+}

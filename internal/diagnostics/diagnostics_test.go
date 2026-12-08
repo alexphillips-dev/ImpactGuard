@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -94,10 +95,10 @@ func TestSupportBundleUsesNamedSectionsAndAllowlistedFacts(t *testing.T) {
 	raw := diagnosticJSON(t, Build(g, &n, len(graphBefore), now))
 	bundle := diagnosticObject(t, raw)
 	if string(bundle["kind"]) != "\"impactguard-diagnostics\"" ||
-		string(bundle["schema_version"]) != "\"1.0\"" || string(bundle["sanitized"]) != "true" {
+		string(bundle["schema_version"]) != "\"2.0\"" || string(bundle["sanitized"]) != "true" {
 		t.Fatalf("unexpected diagnostic format: %s", raw)
 	}
-	for _, key := range []string{"environment", "snapshot", "coverage", "inventory", "discovery", "history"} {
+	for _, key := range []string{"environment", "snapshot", "coverage", "inventory", "inventory_detail", "discovery", "history"} {
 		if len(bundle[key]) == 0 || string(bundle[key]) == "null" {
 			t.Errorf("required diagnostic section %q is missing or null", key)
 		}
@@ -157,7 +158,9 @@ func TestSupportBundleBucketsEvidenceFreshnessAndCaptureTimings(t *testing.T) {
 		bundle.Snapshot.Size != "under_64kib" || bundle.Snapshot.Freshness != "stale" || bundle.Snapshot.CaptureFreshness != "fresh" || bundle.Snapshot.WarningCount != 2 {
 		t.Fatalf("environment or snapshot diagnostics lost useful aggregate facts: %+v %+v", bundle.Environment, bundle.Snapshot)
 	}
-	if len(bundle.Coverage) != 2 || bundle.Coverage[0] != (Coverage{Source: "docker", Status: "partial", Stale: true, Age: "15m_to_1h", Count: 1}) {
+	wantCoverage := Coverage{Source: "docker", Status: "partial", Stale: true, Age: "15m_to_1h", Count: 1,
+		ReasonCounts: map[string]int{"not_reported": 1}, SourceFindings: map[string]int{}}
+	if len(bundle.Coverage) != 2 || !reflect.DeepEqual(bundle.Coverage[0], wantCoverage) {
 		t.Fatalf("retained Docker coverage was not reported accurately: %+v", bundle.Coverage)
 	}
 	if i := bundle.Inventory; i.NodeCount != 4 || i.EdgeCount != 2 || i.ResourceKinds["other"] != 1 ||
@@ -208,11 +211,58 @@ func TestSupportBundleReportsFreshPartialCaptureAndClosedReasons(t *testing.T) {
 	if rows := bundle.Coverage; len(rows) != 3 || rows[0].Reason != "" || rows[1].Reason != "vm_manager_disabled" || rows[2].Reason != "multiple" || rows[2].Count != 2 {
 		t.Fatalf("sanitized reasons were omitted or incorrectly grouped: %+v", rows)
 	}
+	if reasons := bundle.Coverage[2].ReasonCounts; !reflect.DeepEqual(reasons, map[string]int{"mountinfo_partial": 1, "storage_path_limit": 1}) {
+		t.Fatalf("distinct known reasons were lost in the grouped summary: %+v", reasons)
+	}
 	if steps := bundle.Discovery.Attempts[0].Sources; len(steps) != 2 || steps[0].Reason != "vm_manager_disabled" || steps[1].Reason != "" {
 		t.Fatalf("attempt reason was omitted or unsafe: %+v", steps)
 	}
 	if bytes.Contains(diagnosticJSON(t, bundle), []byte("ig-export-secret")) {
 		t.Fatal("sanitized bundle contains a raw category")
+	}
+}
+
+func TestRecognizedCoverageAndWarningCategoriesRequireExactInputs(t *testing.T) {
+	const settings = "Docker engine storage settings were unavailable or invalid."
+	const partial = "The native Unraid API status query was incomplete."
+	now := time.Date(2026, 12, 7, 10, 0, 0, 0, time.UTC)
+	g, n := diagnosticFixture("legacy-details", now)
+	g.Coverage = []model.Coverage{
+		{Source: "unraid-api", Status: "partial", Detail: partial},
+		{Source: "docker-engine", Status: "unavailable", Detail: settings},
+		{Source: "docker-engine", Status: "unavailable", Detail: settings + " private details"},
+		{Source: "docker", Status: "partial", Detail: settings},
+	}
+	g.Warnings = []string{
+		model.VirtualShareBackingWarning, "3 Docker inventory entries could not be inspected within the capture limits.",
+		"private details",
+	}
+	bundle := Build(g, &n, 4096, now)
+	if !reflect.DeepEqual(bundle.Snapshot.WarningTypes, map[string]int{
+		"virtual_share_backing": 1, "docker_inspection_omissions": 1, "other": 1,
+	}) {
+		t.Fatalf("warning categories were not recognized: %+v", bundle.Snapshot)
+	}
+	if !reflect.DeepEqual(bundle.Coverage[1].SourceFindings, map[string]int{"docker_storage_settings_unavailable": 1}) ||
+		!reflect.DeepEqual(bundle.Coverage[2].SourceFindings, map[string]int{"api_status_partial": 1}) ||
+		len(bundle.Coverage[0].SourceFindings) != 0 {
+		t.Fatalf("fixed collector findings were misclassified: %+v", bundle.Coverage)
+	}
+	raw := diagnosticJSON(t, bundle)
+	for _, value := range []string{settings, partial, "private details"} {
+		if bytes.Contains(raw, []byte(value)) {
+			t.Fatalf("raw diagnostic detail escaped projection: %q", value)
+		}
+	}
+}
+
+func TestSupportBundleBoundsRepeatedWarnings(t *testing.T) {
+	now := time.Date(2026, 12, 7, 10, 0, 0, 0, time.UTC)
+	g, n := diagnosticFixture("warning-limit", now)
+	g.Warnings = make([]string, maxDiagnosticCount+1)
+	bundle := Build(g, &n, 4096, now)
+	if bundle.Snapshot.WarningCount != maxDiagnosticCount || bundle.Snapshot.WarningTypes["other"] != maxDiagnosticCount {
+		t.Fatalf("warning counts exceeded the diagnostic contract: %+v", bundle.Snapshot)
 	}
 }
 

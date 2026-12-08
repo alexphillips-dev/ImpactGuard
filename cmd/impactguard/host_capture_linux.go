@@ -35,6 +35,14 @@ const (
 	captureUnavailable   = `{"error":"Unable to publish inventory. Check plugin state and try again."}`
 )
 
+var errStorageChanging = errors.New("storage verification deferred during native activity")
+
+type nativeCaptureRequest struct {
+	inventory.Scope
+	Trigger string   `json:"trigger,omitempty"`
+	Events  []string `json:"events,omitempty"`
+}
+
 func runtimeDirectory(path string, create bool) error {
 	if create {
 		if err := os.Mkdir(path, 0700); err != nil && !errors.Is(err, os.ErrExist) {
@@ -87,7 +95,7 @@ func captureHost(args []string) error {
 	if len(args) != 0 || os.Geteuid() != 0 {
 		return errors.New("native collection requires the Unraid WebGUI worker")
 	}
-	status, body := superviseHostCapture(context.Background(), fullCaptureScope())
+	status, body := superviseHostCapture(context.Background(), nativeCaptureRequest{Scope: fullCaptureScope(), Trigger: "webgui"})
 	return writeCaptureResult(os.Stdout, status, body)
 }
 
@@ -100,59 +108,63 @@ func hostCaptureWorker(args []string) error {
 	if len(args) != 0 || os.Geteuid() != 0 {
 		return errors.New("invalid native collection request")
 	}
-	scope, err := readCaptureScope(os.Stdin)
+	request, err := readCaptureScope(os.Stdin)
 	if err != nil {
 		return err
 	}
-	status, body := refreshInventoryScoped(context.Background(), hostStateDir, hostInventoryProviders(), scope)
+	status, body := refreshInventoryScoped(context.Background(), hostStateDir, hostInventoryProviders(), request)
 	return writeCaptureResult(os.Stdout, status, body)
 }
 
-func readCaptureScope(input io.Reader) (inventory.Scope, error) {
+func readCaptureScope(input io.Reader) (nativeCaptureRequest, error) {
 	invalid := errors.New("invalid native capture scope")
-	var scope *inventory.Scope
+	var scope *nativeCaptureRequest
 	raw, err := io.ReadAll(io.LimitReader(input, captureScopeLimit+1))
 	if err != nil || len(raw) > captureScopeLimit {
-		return inventory.Scope{}, invalid
+		return nativeCaptureRequest{}, invalid
 	}
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&scope); err != nil || scope == nil || decoder.Decode(new(any)) != io.EOF ||
-		len(scope.DockerIDs) > maxActivityTargets || len(scope.LibvirtNames) > maxActivityTargets {
-		return inventory.Scope{}, invalid
+		len(scope.DockerIDs) > maxActivityTargets || len(scope.LibvirtNames) > maxActivityTargets || !validCaptureEvents(scope.Events) {
+		return nativeCaptureRequest{}, invalid
+	}
+	if scope.Trigger != "" && scope.Trigger != "watcher" && scope.Trigger != "webgui" ||
+		scope.Trigger != "watcher" && len(scope.Events) != 0 {
+		return nativeCaptureRequest{}, invalid
 	}
 	for _, targets := range [][]string{scope.DockerIDs, scope.LibvirtNames} {
 		for _, target := range targets {
 			if target == "" || len(target) > 256 || strings.ContainsAny(target, "\x00\r\n") {
-				return inventory.Scope{}, invalid
+				return nativeCaptureRequest{}, invalid
 			}
 		}
 	}
 	return *scope, nil
 }
 
-func superviseHostCapture(parent context.Context, scope inventory.Scope) (int, string) {
+func superviseHostCapture(parent context.Context, request nativeCaptureRequest) (int, string) {
 	binary, err := os.Executable()
 	if err != nil {
 		return 503, captureUnavailable
 	}
 	ctx, cancel := context.WithTimeout(parent, captureWorkerLimit)
 	defer cancel()
-	return runCaptureProcess(ctx, binary, scope)
+	return runCaptureProcess(ctx, binary, request)
 }
 
 // A mounted filesystem can keep a metadata syscall blocked after cancellation.
 // Keep the deadline outside that worker. Any kernel-blocked worker keeps the
 // capture lock until it exits, preventing a second writer from taking over.
-func runCaptureProcess(ctx context.Context, binary string, scope inventory.Scope) (int, string) {
-	request, err := json.Marshal(scope)
-	if err != nil || len(request) > captureScopeLimit {
+func runCaptureProcess(ctx context.Context, binary string, request nativeCaptureRequest) (int, string) {
+	wire, err := json.Marshal(request)
+	if err != nil || len(wire) > captureScopeLimit {
 		return 503, captureUnavailable
 	}
 	cmd := exec.CommandContext(ctx, binary, "host-capture-worker")
 	cmd.Dir = "/"
 	cmd.Env = []string{"PATH=/usr/sbin:/usr/bin:/sbin:/bin", "LANG=C", "TZ=UTC", "GOMEMLIMIT=192MiB"}
-	cmd.Stdin = bytes.NewReader(request)
+	cmd.Stdin = bytes.NewReader(wire)
 	var output bytes.Buffer
 	cmd.Stdout = &output
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true, Pdeathsig: syscall.SIGKILL}
@@ -207,26 +219,25 @@ func hostInventoryProviders() inventory.Providers {
 func captureStableStorage(ctx context.Context, paths []model.Node, readMover func() hostevents.Mover,
 	collect func(context.Context, []model.Node) (model.Graph, error),
 ) (model.Graph, error) {
-	unstable := errors.New("storage verification deferred during native activity")
 	if readMover().State != "idle" {
-		return model.Graph{}, unstable
+		return model.Graph{}, errStorageChanging
 	}
 	snapshot, err := collect(ctx, paths)
 	if err == nil && readMover().State != "idle" {
-		return model.Graph{}, unstable
+		return model.Graph{}, errStorageChanging
 	}
 	return snapshot, err
 }
 
 func refreshInventory(dir string, providers inventory.Providers) (int, string) {
-	return refreshInventoryScoped(context.Background(), dir, providers, fullCaptureScope())
+	return refreshInventoryScoped(context.Background(), dir, providers, nativeCaptureRequest{Scope: fullCaptureScope(), Trigger: "webgui"})
 }
 
 func fullCaptureScope() inventory.Scope {
 	return inventory.Scope{Docker: true, Libvirt: true, Storage: true}
 }
 
-func refreshInventoryScoped(parent context.Context, dir string, providers inventory.Providers, scope inventory.Scope) (int, string) {
+func refreshInventoryScoped(parent context.Context, dir string, providers inventory.Providers, request nativeCaptureRequest) (int, string) {
 	if err := runtimeDirectory(dir, true); err != nil {
 		return 503, captureUnavailable
 	}
@@ -256,10 +267,11 @@ func refreshInventoryScoped(parent context.Context, dir string, providers invent
 		return 503, captureUnavailable
 	}
 
-	entries := beginCaptureJournal(dir, now)
+	scope := request.Scope
+	entries := beginCaptureJournal(dir, now, captureScopeDetail(request))
 	outcome, historyOutcome := "failed", "skipped"
+	var measurements []diagnostics.CaptureSource
 	if len(entries) != 0 {
-		var measurements []diagnostics.CaptureSource
 		providers, measurements = instrumentCaptureProviders(providers)
 		defer func() {
 			record := &entries[len(entries)-1]
@@ -282,6 +294,7 @@ func refreshInventoryScoped(parent context.Context, dir string, providers invent
 		return 503, captureUnavailable
 	}
 	outcome = snapshotOutcome(snapshot)
+	completeCaptureMeasurements(measurements, scope, snapshot.Coverage)
 	if _, err := history.NewStore(filepath.Join(dir, "history")).Save(snapshot); err != nil {
 		historyOutcome = "failed"
 		return 200, `{"status":"ok","warning":"Inventory refreshed. The history copy could not be saved."}`

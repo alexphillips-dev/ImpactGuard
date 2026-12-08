@@ -31,15 +31,18 @@ const state = {
 const diagnostics = createDiagnostics(root, async (route, signal) => {
   return (await fetchJSON(apiURL(route), {signal}, route)).value;
 });
+const {detail} = diagnostics;
 const containerIconURL = root.dataset.apiGateway ? name => apiURL('container-icon', {name}) : null;
 const planner = createPlanner(root, {
   request: (parameters, signal) => fetchJSON(apiURL('planner', parameters), {signal}, 'planner'),
   reloadSnapshot: () => loadSnapshot({keepPreviousReport: true}),
   containerIconURL,
+  detail,
 });
 const dependencyMap = createDependencyMap(root, {
   selectComponent: chooseFromGraph,
   containerIconURL,
+  detail,
   pdf: {
     title: t('Dependency Map'),
     filename: 'impactguard-dependency-map.pdf',
@@ -47,22 +50,35 @@ const dependencyMap = createDependencyMap(root, {
     sections: [elements.results],
   },
 });
-const resultFilters = createResultFilters(root.querySelector('#result-filters'), isHidden => {
+const resultFilters = createResultFilters(root.querySelector('#result-filters'), (isHidden, rules) => {
+  detail.event('result_exclusions_changed');
+  detail.resultExclusions(rules);
   dependencyMap.setResultExclusions(isHidden);
   state.updateAffected?.(isHidden);
 });
+detail.resultExclusions(resultFilters.rules);
 if (resultFilters.isHidden) dependencyMap.setResultExclusions(resultFilters.isHidden);
 const comparison = createSnapshotComparison(root, {
   request: async (route, parameters, signal) => (await fetchJSON(apiURL(route, parameters), {signal}, route)).value,
+  detail,
   selectComponent: {
     available: id => state.index?.nodes.has(id),
     open: dependencyMap.focusComponent,
   },
 });
 bindWorkspaceTabs(root, {
-  'explorer-tab': () => dependencyMap.setSelection(state.selected),
-  'planner-tab': () => planner.open(state.selected),
-  'diagnostics-tab': diagnostics.open,
+  'explorer-tab': () => {
+    detail.workspace('dependency_map');
+    dependencyMap.setSelection(state.selected);
+  },
+  'planner-tab': () => {
+    detail.workspace('planner');
+    planner.open(state.selected);
+  },
+  'diagnostics-tab': () => {
+    detail.workspace('diagnostics');
+    diagnostics.open();
+  },
 });
 
 function apiURL(route, parameters) {
@@ -98,6 +114,7 @@ async function fetchJSON(url, options, operation) {
     throw error;
   } finally {
     const duration = performance.now() - started;
+    detail.request(operation, outcome, duration, httpStatus);
     if (operation !== 'refresh-task') diagnostics.record(operation, outcome, duration, httpStatus);
     else if (outcome !== 'ok' || ['ok', 'done'].includes(responseState)) diagnostics.record('refresh', outcome, duration, httpStatus);
   }
@@ -138,6 +155,8 @@ function syncSelection(force = false, restoreFocus) {
       : node ? t('Run an impact analysis for the selected component.') : t('No component is available to analyze.'));
   }
   dependencyMap.setSelection(state.selected, restoreFocus);
+  detail.selection({resourceFilter: elements.kind.value, searchActive: Boolean(elements.search.value.trim()),
+    choices: elements.component.value ? elements.component.options.length : 0, scenario: elements.scenario.value});
 }
 
 function updateOptions(preferred = state.selected, restoreFocus) {
@@ -170,10 +189,12 @@ function summarize(graph) {
 
 function installGraph(graph, status, snapshotID) {
   if (!graph || (graph.nodes !== null && !Array.isArray(graph.nodes)) || (graph.edges !== null && !Array.isArray(graph.edges))) {
+    detail.validation('graph', 'invalid_response');
     diagnostics.record('graph', 'invalid_response');
     throw new Error('Unexpected graph response.');
   }
   if (snapshotID && graph.snapshot_id && snapshotID !== graph.snapshot_id) {
+    detail.validation('graph', 'snapshot_changed');
     throw new Error('Unexpected capture identifier.');
   }
   graph = {...graph, nodes: graph.nodes ?? [], edges: graph.edges ?? [], snapshot_id: snapshotID ?? graph.snapshot_id};
@@ -223,11 +244,13 @@ async function analyze() {
     const {value: report, snapshotID} = await fetchJSON(apiURL('impact', {node: id, scenario: elements.scenario.value}), {signal: request.signal}, 'impact');
     if (state.analysisRequest !== request) return;
     if (state.snapshotID && [snapshotID, report?.snapshot_id].some(value => value && value !== state.snapshotID)) {
+      detail.validation('impact', 'snapshot_changed');
       diagnostics.record('impact', 'snapshot_changed');
       resetReport(t('The snapshot changed during analysis. Reload the page or refresh the snapshot to review updated results.'));
       return;
     }
     if (report?.selected?.id !== id || (report.scenario && report.scenario !== elements.scenario.value)) {
+      detail.validation('impact', 'invalid_response');
       throw new TypeError('Unexpected impact selection');
     }
     const sameCapture = state.snapshotID && [snapshotID, report.snapshot_id].includes(state.snapshotID);
@@ -313,9 +336,12 @@ async function refreshSnapshot(useTask = false) {
   if (elements.refresh.disabled) return;
   elements.refresh.disabled = true;
   elements.refresh.textContent = t('Refreshing…');
+  const trigger = useTask ? 'manual' : 'automatic';
+  const taskRoute = useTask && root.dataset.refreshTask;
+  const method = taskRoute ? 'task_tray' : 'direct';
+  detail.capture(trigger, method, 'started');
   try {
     const signal = AbortSignal.timeout(45_000);
-    const taskRoute = useTask && root.dataset.refreshTask;
     const options = {method: 'POST', body: new URLSearchParams({csrf_token: root.dataset.csrfToken}), signal};
     const result = await (async () => {
       if (!taskRoute) {
@@ -326,11 +352,13 @@ async function refreshSnapshot(useTask = false) {
       if (value?.status === 'queued') showRefreshNotice(t('Inventory refresh is queued in the Unraid task tray.'));
       return finishNativeCapture(value, async (task, requestSignal) => (
         await fetchJSON(apiURL('refresh-task', {task}), {signal: requestSignal}, 'refresh-task')
-      ).value, signal);
+      ).value, signal, detail.task);
     })();
     const reloaded = await loadSnapshot();
+    const warn = typeof result.warning === 'string' && result.warning.trim();
+    detail.capture(trigger, method, reloaded ? warn ? 'warning' : 'ok' : 'reload_failed');
     if (!reloaded) diagnostics.inventoryChanged();
-    if (reloaded && typeof result.warning === 'string' && result.warning.trim()) {
+    if (reloaded && warn) {
       const warning = result.warning === historyCopyWarning
         ? t(historyCopyWarning)
         : t('Inventory refreshed with a warning.');
@@ -339,6 +367,7 @@ async function refreshSnapshot(useTask = false) {
   } catch (error) {
     const beforeReload = state.snapshotID;
     if (error.status === 429) {
+      detail.capture(trigger, method, 'busy');
       const hadSavedCapture = Boolean(state.graph && state.graph.origin !== 'unavailable');
       const reloaded = await loadSnapshot({keepPreviousReport: hadSavedCapture});
       if (beforeReload === state.snapshotID) diagnostics.inventoryChanged();
@@ -349,6 +378,7 @@ async function refreshSnapshot(useTask = false) {
       }
       return;
     }
+    detail.capture(trigger, method, error.name === 'TimeoutError' ? 'timed_out' : 'failed');
     if (!state.graph) await loadSnapshot();
     if (beforeReload === state.snapshotID) diagnostics.inventoryChanged();
     const saved = state.graph && state.graph.origin !== 'unavailable';
@@ -374,6 +404,7 @@ function updateNativeActivity(activity) {
   if (!activity || typeof activity !== 'object') return;
   const moverActive = activity.mover === 'active';
   const storageChanging = moverActive || activity.pending_storage === true;
+  detail.activity(activity, storageChanging);
   const changes = Array.isArray(activity.changes)
     ? [...new Set(activity.changes.map(source => activitySources.get(source)).filter(Boolean))]
     : [];
@@ -391,6 +422,7 @@ function updateNativeActivity(activity) {
   planner.setStorageChanging(storageChanging);
   if (typeof activity.snapshot_id === 'string' && /^[0-9a-f]{64}$/.test(activity.snapshot_id) &&
       activity.snapshot_id !== state.snapshotID && !state.snapshotRequest && !elements.refresh.disabled) {
+    detail.event('snapshot_activity_updated');
     void loadSnapshot({keepPreviousReport: true, quiet: true});
   }
 }
@@ -409,6 +441,7 @@ if (root.dataset.refreshAction && root.dataset.csrfToken) {
       eventURL: root.dataset.refreshEvents,
       request: async signal => (await fetchJSON(apiURL('activity'), {signal}, 'activity')).value,
       update: updateNativeActivity,
+      detail,
     });
   }
   void refreshSnapshot();

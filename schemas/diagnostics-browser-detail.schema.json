@@ -1,0 +1,296 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ImpactGuard anonymous browser workflow details",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["session", "maps", "native_activity", "requests", "recent_request_issues", "recent_events", "event_counts"],
+  "properties": {
+    "session": {"$ref": "#/$defs/session"},
+    "selection": {"$ref": "#/$defs/selection"},
+    "result_exclusions": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["rules_by_kind", "unknown_rule_count"],
+      "properties": {
+        "rules_by_kind": {
+          "type": "object",
+          "propertyNames": {"$ref": "#/$defs/kind"},
+          "additionalProperties": {
+            "type": "object",
+            "propertyNames": {"enum": ["observed", "inferred"]},
+            "additionalProperties": {"const": true},
+            "minProperties": 1
+          }
+        },
+        "unknown_rule_count": {"type": "integer", "minimum": 0, "maximum": 300}
+      }
+    },
+    "maps": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "dependency_map": {"$ref": "#/$defs/map"},
+        "planner": {"$ref": "#/$defs/map"}
+      }
+    },
+    "planner": {"$ref": "#/$defs/planner"},
+    "comparison": {"$ref": "#/$defs/comparison"},
+    "last_capture": {"$ref": "#/$defs/capture"},
+    "native_activity": {"$ref": "#/$defs/nativeActivity"},
+    "requests": {
+      "type": "object",
+      "propertyNames": {"$ref": "#/$defs/operation"},
+      "additionalProperties": {"$ref": "#/$defs/requestSummary"}
+    },
+    "recent_request_issues": {
+      "type": "array",
+      "maxItems": 16,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["operation", "outcome", "duration", "response", "age"],
+        "properties": {
+          "operation": {"$ref": "#/$defs/operation"},
+          "outcome": {"enum": ["warning", "http_error", "network_error", "invalid_response", "aborted", "timed_out", "snapshot_changed"]},
+          "duration": {"$ref": "#/$defs/duration"},
+          "response": {"$ref": "#/$defs/response"},
+          "age": {"$ref": "#/$defs/age"}
+        }
+      }
+    },
+    "recent_events": {
+      "type": "array",
+      "maxItems": 32,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "age"],
+        "properties": {
+          "name": {"$ref": "#/$defs/event"},
+          "age": {"$ref": "#/$defs/age"}
+        }
+      }
+    },
+    "event_counts": {
+      "type": "object",
+      "propertyNames": {"$ref": "#/$defs/event"},
+      "additionalProperties": {"$ref": "#/$defs/count"}
+    }
+  },
+  "$defs": {
+    "count": {"type": "integer", "minimum": 0, "maximum": 1000000},
+    "operation": {"enum": ["graph", "status", "impact", "planner", "refresh", "diagnostics", "history", "compare", "activity", "refresh_task"]},
+    "age": {"enum": ["under_1m", "1m_to_15m", "15m_to_1h", "1h_to_1d", "over_1d", "unknown"]},
+    "kind": {
+      "enum": ["backup", "container", "device", "disk", "docker_template", "filesystem", "host",
+        "network", "pool", "service", "share", "storage_path", "vm", "other"]
+    },
+    "kindFilter": {
+      "anyOf": [{"$ref": "#/$defs/kind"}, {"const": "all"}]
+    },
+    "selectedKind": {
+      "anyOf": [{"$ref": "#/$defs/kind"}, {"const": "none"}]
+    },
+    "action": {"enum": ["stop_container", "remove_container", "offline_pool", "fail_disk", "remove_disk", "unknown"]},
+    "event": {
+      "enum": [
+        "open_dependency_map", "open_planner", "open_diagnostics", "map_view_changed", "planner_view_changed",
+        "map_filter_changed", "planner_filter_changed", "result_exclusions_changed", "map_trace_focused", "planner_trace_focused",
+        "map_evidence_selected", "planner_evidence_selected", "planner_preview_started", "planner_preview_applied",
+        "planner_preview_storage_recheck", "planner_snapshot_changed", "planner_preview_auth", "planner_preview_invalid",
+        "planner_preview_timeout", "planner_preview_failed", "planner_undo", "planner_reset", "planner_rebase",
+        "planner_rebase_failed", "planner_retry", "comparison_opened", "comparison_closed", "history_loaded", "history_failed",
+        "comparison_loaded", "comparison_failed", "automatic_capture_started", "manual_capture_started", "capture_ok",
+        "capture_warning", "capture_busy", "capture_failed", "capture_timed_out", "capture_reload_failed", "snapshot_activity_updated",
+        "sse_connected", "sse_retrying", "sse_notification", "native_task_queued", "native_task_running",
+        "native_task_done", "native_task_warning", "native_task_error", "native_task_invalid",
+        "map_pdf_download_started", "map_pdf_failed", "planner_pdf_download_started", "planner_pdf_failed"
+      ]
+    },
+    "session": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["workspace", "age", "text_direction", "browser_features", "event_limit"],
+      "properties": {
+        "workspace": {"enum": ["dependency_map", "planner", "diagnostics"]},
+        "age": {"$ref": "#/$defs/age"},
+        "text_direction": {"enum": ["ltr", "rtl"]},
+        "browser_features": {
+          "type": "object",
+          "propertyNames": {"enum": ["event_source", "resize_observer", "canvas_blob", "blob_url", "intl_segmenter"]},
+          "required": ["event_source", "resize_observer", "canvas_blob", "blob_url", "intl_segmenter"],
+          "additionalProperties": {"type": "boolean"}
+        },
+        "event_limit": {"const": 32}
+      }
+    },
+    "selection": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind_filter", "search_active", "matches", "scenario"],
+      "properties": {
+        "kind_filter": {"$ref": "#/$defs/kindFilter"},
+        "search_active": {"type": "boolean"},
+        "matches": {"$ref": "#/$defs/count"},
+        "scenario": {"enum": ["failure", "remove", "update", "migration", "path_change", "network_change", "unknown"]}
+      }
+    },
+    "map": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["view", "view_selection", "selected_kind", "confidence_filter", "relation_filter", "overview_kind_filter",
+        "overview_search_active", "overview_matches", "result_exclusions_active", "visible_components", "visible_relationships",
+        "excluded_components", "moved_cards", "inspected", "trace_active", "zoom"],
+      "properties": {
+        "view": {"enum": ["diagram", "list", "overview", "unknown"]},
+        "view_selection": {"enum": ["automatic", "explicit"]},
+        "selected_kind": {"$ref": "#/$defs/selectedKind"},
+        "confidence_filter": {"enum": ["all", "observed", "inferred", "other"]},
+        "relation_filter": {
+          "enum": ["all", "attached_to", "configured_for", "disk_on", "hosted_on", "mounts", "pool_member",
+            "protected_by", "reads_from", "requires", "routes_to", "shares_network_namespace", "within_share", "other"]
+        },
+        "overview_kind_filter": {"$ref": "#/$defs/kindFilter"},
+        "overview_search_active": {"type": "boolean"},
+        "overview_matches": {"$ref": "#/$defs/count"},
+        "result_exclusions_active": {"type": "boolean"},
+        "visible_components": {"$ref": "#/$defs/count"},
+        "visible_relationships": {"$ref": "#/$defs/count"},
+        "excluded_components": {"$ref": "#/$defs/count"},
+        "moved_cards": {"$ref": "#/$defs/count"},
+        "inspected": {"enum": ["none", "node", "edge", "impact"]},
+        "trace_active": {"type": "boolean"},
+        "zoom": {"enum": ["under_50_percent", "50_to_99_percent", "100_to_149_percent", "150_to_199_percent",
+          "200_percent_or_higher", "unknown"]}
+      }
+    },
+    "planner": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["status", "resource_kind", "filter", "choices", "action", "pin", "undo_depth", "storage_rechecking"],
+      "properties": {
+        "status": {"enum": ["awaiting_capture", "no_target", "awaiting_action", "pending", "ready", "storage_recheck",
+          "snapshot_changed", "unauthorized", "invalid_response", "timed_out", "failed", "unknown"]},
+        "resource_kind": {"$ref": "#/$defs/selectedKind"},
+        "filter": {"$ref": "#/$defs/kindFilter"},
+        "choices": {"$ref": "#/$defs/count"},
+        "action": {"anyOf": [{"$ref": "#/$defs/action"}, {"const": "none"}]},
+        "pin": {"enum": ["none", "current", "update_available", "conflict", "rebasing", "unknown"]},
+        "undo_depth": {"type": "integer", "minimum": 0, "maximum": 32},
+        "storage_rechecking": {"type": "boolean"},
+        "last_preview": {"$ref": "#/$defs/preview"}
+      }
+    },
+    "preview": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["action", "resource_kind", "capture_freshness", "coverage", "details_limited", "storage_changing",
+        "storage_outcome_unknown", "storage_assessment", "component_states", "relationship_states", "aggregation_limited", "file_verification"],
+      "properties": {
+        "action": {"$ref": "#/$defs/action"},
+        "resource_kind": {"anyOf": [{"$ref": "#/$defs/kind"}, {"const": "unknown"}]},
+        "capture_freshness": {"enum": ["demo", "fresh", "stale", "unknown"]},
+        "coverage": {"enum": ["complete", "partial", "unknown"]},
+        "details_limited": {"type": "boolean"},
+        "storage_changing": {"type": "boolean"},
+        "storage_outcome_unknown": {"type": "boolean"},
+        "storage_assessment": {"enum": ["none", "suppressed", "pool_expected_available", "pool_expected_unavailable",
+          "pool_outcome_unknown", "array_slot_emulated"]},
+        "component_states": {
+          "type": "object",
+          "propertyNames": {"enum": ["affected", "uncertain", "partial", "unknown"]},
+          "additionalProperties": {"$ref": "#/$defs/count"}
+        },
+        "relationship_states": {
+          "type": "object",
+          "propertyNames": {"enum": ["affected", "uncertain", "partial", "broken", "unknown"]},
+          "additionalProperties": {"$ref": "#/$defs/count"}
+        },
+        "aggregation_limited": {"type": "boolean"},
+        "file_verification": {
+          "type": "object",
+          "propertyNames": {"enum": ["paths", "complete_paths", "files_on_pool", "files_elsewhere", "multiple_locations", "unverified"]},
+          "required": ["paths", "complete_paths", "files_on_pool", "files_elsewhere", "multiple_locations", "unverified"],
+          "additionalProperties": {"$ref": "#/$defs/count"}
+        }
+      }
+    },
+    "comparison": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["open", "state", "snapshots", "unreadable", "resource_changes", "relationship_changes",
+        "suppressed_resource_removals", "suppressed_relationship_removals", "details_limited"],
+      "properties": {
+        "open": {"type": "boolean"},
+        "state": {"enum": ["standalone", "idle", "loading_history", "history_ready", "history_failed",
+          "pair_ready", "pair_invalid", "comparing", "ready", "failed", "unknown"]},
+        "snapshots": {"$ref": "#/$defs/count"},
+        "unreadable": {"$ref": "#/$defs/count"},
+        "resource_changes": {"$ref": "#/$defs/count"},
+        "relationship_changes": {"$ref": "#/$defs/count"},
+        "suppressed_resource_removals": {"$ref": "#/$defs/count"},
+        "suppressed_relationship_removals": {"$ref": "#/$defs/count"},
+        "details_limited": {"type": "boolean"}
+      }
+    },
+    "capture": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["trigger", "method", "outcome", "last_task_state"],
+      "properties": {
+        "trigger": {"enum": ["automatic", "manual"]},
+        "method": {"enum": ["direct", "task_tray"]},
+        "outcome": {"enum": ["started", "ok", "warning", "busy", "failed", "timed_out", "reload_failed"]},
+        "last_task_state": {"enum": ["none", "queued", "running", "done", "warning", "error", "invalid"]}
+      }
+    },
+    "nativeActivity": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["transport"],
+      "properties": {
+        "transport": {"enum": ["disabled", "polling", "connecting", "connected", "retrying", "paused"]},
+        "reported": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["watcher", "mover", "mover_phase", "pending_storage", "refreshing", "change_classes"],
+          "properties": {
+            "watcher": {"enum": ["active", "stale", "unavailable", "unknown"]},
+            "mover": {"enum": ["idle", "active", "unknown"]},
+            "mover_phase": {"enum": ["idle", "running", "tracking", "unknown"]},
+            "pending_storage": {"type": "boolean"},
+            "refreshing": {"type": "boolean"},
+            "change_classes": {
+              "type": "array", "maxItems": 9, "uniqueItems": true,
+              "items": {"enum": ["mover", "storage", "hardware", "docker", "libvirt", "network", "configuration", "array-log", "storage-log"]}
+            }
+          }
+        }
+      }
+    },
+    "outcome": {"enum": ["ok", "warning", "http_error", "network_error", "invalid_response", "aborted", "timed_out", "snapshot_changed"]},
+    "duration": {"enum": ["under_100ms", "100ms_to_1s", "1s_to_5s", "5s_to_15s", "15s_to_30s", "over_30s", "unknown"]},
+    "response": {"enum": ["200", "202", "400", "401", "403", "404", "409", "413", "429", "500", "502", "503", "504", "other", "none"]},
+    "requestSummary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["outcomes", "durations", "responses"],
+      "properties": {
+        "outcomes": {"type": "object", "propertyNames": {"$ref": "#/$defs/outcome"}, "additionalProperties": {"$ref": "#/$defs/count"}},
+        "durations": {"type": "object", "propertyNames": {"$ref": "#/$defs/duration"}, "additionalProperties": {"$ref": "#/$defs/count"}},
+        "responses": {"type": "object", "propertyNames": {"$ref": "#/$defs/response"}, "additionalProperties": {"$ref": "#/$defs/count"}},
+        "validation": {
+          "type": "object",
+          "propertyNames": {"enum": ["invalid_response", "snapshot_changed"]},
+          "additionalProperties": {"$ref": "#/$defs/count"}
+        },
+        "last": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["outcome", "duration", "response"],
+          "properties": {"outcome": {"$ref": "#/$defs/outcome"}, "duration": {"$ref": "#/$defs/duration"}, "response": {"$ref": "#/$defs/response"}}
+        }
+      }
+    }
+  }
+}

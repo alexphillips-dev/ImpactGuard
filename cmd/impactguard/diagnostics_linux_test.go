@@ -2,9 +2,11 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -85,7 +87,7 @@ func TestDiagnosticsInputDoesNotCreateState(t *testing.T) {
 		meta.HistoryState != "rejected" || meta.CaptureJournalState != "rejected" {
 		t.Fatalf("unsafe state was accepted: %+v", meta)
 	}
-	if entries := beginCaptureJournal(dir, time.Now()); entries != nil {
+	if entries := beginCaptureJournal(dir, time.Now(), nil); entries != nil {
 		t.Fatal("accepted an unsafe journal for replacement")
 	}
 	if data, err := os.ReadFile(outside); err != nil || string(data) != "private" {
@@ -180,7 +182,7 @@ func TestCaptureJournalRetentionAndMalformedInput(t *testing.T) {
 	dir := t.TempDir()
 	now := time.Now()
 	for i := 0; i < captureJournalLimit+4; i++ {
-		beginCaptureJournal(dir, now.Add(time.Duration(i)*time.Second))
+		beginCaptureJournal(dir, now.Add(time.Duration(i)*time.Second), nil)
 	}
 	entries, state := readCaptureJournal(dir)
 	if state != "available" || len(entries) != captureJournalLimit || !entries[0].At.Equal(now.Add(4*time.Second)) ||
@@ -198,6 +200,145 @@ func TestCaptureJournalRetentionAndMalformedInput(t *testing.T) {
 	}
 	if entries, state := readCaptureJournal(dir); state != "invalid" || len(entries) != 0 {
 		t.Fatal("journal allowed an arbitrary collector reason")
+	}
+}
+
+func TestDiagnosticRuntimeObservesSafeFilesWithoutOpeningTheirContents(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "state")
+	if err := runtimeDirectory(dir, true); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	put := func(name, data string) {
+		t.Helper()
+		if err := inventory.WriteAtomic(dir, name, []byte(data)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	heartbeat := now.Add(-time.Minute).Format(time.RFC3339Nano)
+	put(hostActivityLog, `{"watcher":"active","updated_at":"`+heartbeat+
+		`","last_change_at":"private-fixture","pending_storage":true,"refreshing":true,"changes":["docker","private-fixture","docker"]}`)
+	put("capture.lock", "")
+	put("capture-generations.json", "private-fixture")
+	put("last-attempt", strconv.FormatInt(now.Unix(), 10))
+	if err := os.Symlink(filepath.Join(dir, "capture.lock"), filepath.Join(dir, hostWatchLock)); err != nil {
+		t.Fatal(err)
+	}
+	raw := runtimeDetails(dir, now)
+	if raw.ActivityFile != "available" || raw.WatcherState != "stale" || raw.HeartbeatAt != heartbeat ||
+		raw.LastChangeAt != "" || raw.Refreshing || !raw.StoragePending || strings.Join(raw.Events, ",") != "docker" ||
+		raw.CaptureLock != "available" || raw.WatcherLock != "rejected" || raw.GenerationFile != "available" ||
+		raw.RateLimitFile != "available" || !raw.RateLimited {
+		t.Fatalf("unexpected diagnostics metadata: %+v", raw)
+	}
+	put(hostActivityLog, `{} {}`)
+	put("last-attempt", "private-fixture")
+	raw = runtimeDetails(dir, now)
+	if raw.ActivityFile != "invalid" || raw.RateLimitFile != "invalid" || raw.RateLimited {
+		t.Fatalf("malformed runtime files were not reported safely: %+v", raw)
+	}
+}
+
+func TestCaptureJournalKeepsScopeCountsAndPublishedSourceDisposition(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "state")
+	fallback := false
+	source := func(name string) model.Graph {
+		return model.Graph{SchemaVersion: "1.0", Origin: name, CollectedAt: time.Now().UTC().Format(time.RFC3339Nano),
+			Coverage: []model.Coverage{{Source: name, Status: "complete"}}}
+	}
+	providers := inventory.Providers{
+		Docker:  func(context.Context) (model.Graph, error) { return source("docker"), nil },
+		Libvirt: func(context.Context) (model.Graph, error) { return source("libvirt"), nil },
+		Storage: func(context.Context, []model.Node) (model.Graph, error) {
+			if fallback {
+				return model.Graph{}, errStorageChanging
+			}
+			return source("unraid-storage"), nil
+		},
+		RefreshDocker: func(_ context.Context, cached model.Graph, _ []string) (model.Graph, error) {
+			if fallback {
+				return model.Graph{}, errors.New("targeted fixture failed")
+			}
+			return cached, nil
+		},
+	}
+	if status, _ := refreshInventory(dir, providers); status != 200 {
+		t.Fatalf("first capture returned %d", status)
+	}
+	old := strconv.FormatInt(time.Now().Add(-time.Minute).Unix(), 10)
+	if err := inventory.WriteAtomic(dir, "last-attempt", []byte(old)); err != nil {
+		t.Fatal(err)
+	}
+	request := nativeCaptureRequest{
+		Scope:   inventory.Scope{DockerIDs: []string{"private-container-target"}, DeferStorage: true},
+		Trigger: "watcher", Events: []string{"docker", "mover"},
+	}
+	if status, _ := refreshInventoryScoped(context.Background(), dir, providers, request); status != 200 {
+		t.Fatalf("scoped capture returned %d", status)
+	}
+	if err := inventory.WriteAtomic(dir, "last-attempt", []byte(old)); err != nil {
+		t.Fatal(err)
+	}
+	fallback = true
+	request.DeferStorage, request.Storage = false, true
+	if status, _ := refreshInventoryScoped(context.Background(), dir, providers, request); status != 200 {
+		t.Fatalf("fallback capture returned %d", status)
+	}
+	entries, state := readCaptureJournal(dir)
+	if state != "available" || len(entries) != 3 {
+		t.Fatalf("missing journal: %s", state)
+	}
+	first, second, third := entries[0], entries[1], entries[2]
+	if first.Scope == nil || first.Scope.Trigger != "webgui" || first.Scope.Docker != "full" || first.Sources[0].Mode != "observed" ||
+		second.Scope == nil || second.Scope.Trigger != "watcher" || second.Scope.DockerTargets != 1 || second.Scope.Docker != "targeted" ||
+		second.Scope.Libvirt != "reuse_if_current" || second.Scope.Storage != "deferred" ||
+		second.Sources[0].Mode != "targeted" || second.Sources[1].Mode != "reused" ||
+		second.Sources[2].Mode != "deferred" || !second.Sources[2].Retained {
+		t.Fatalf("unexpected collection provenance: %+v %+v", first, second)
+	}
+	if third.Sources[0].Mode != "fallback_full" || third.Sources[0].Outcome != "complete" ||
+		third.Sources[2].Mode != "deferred" || !third.Sources[2].Retained {
+		t.Fatalf("fallback or runtime deferral provenance missing: %+v", third.Sources)
+	}
+	raw, err := os.ReadFile(filepath.Join(dir, captureJournalName))
+	if err != nil || strings.Contains(string(raw), "private-container-target") {
+		t.Fatal("journal contains a targeted workload identity or is missing")
+	}
+}
+
+func TestCaptureJournalReadsLegacyAndKeepsDetailedFrameWithinLimit(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "state")
+	if err := runtimeDirectory(dir, true); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Date(2026, time.December, 7, 12, 30, 0, 0, time.UTC)
+	legacy := `{"version":1,"captures":[{"At":"2026-12-07T12:30:00Z","DurationMS":1,"Outcome":"partial","HistoryOutcome":"saved","Sources":[]}]}`
+	if err := inventory.WriteAtomic(dir, captureJournalName, []byte(legacy)); err != nil {
+		t.Fatal(err)
+	}
+	entries, state := readCaptureJournal(dir)
+	if state != "available" || len(entries) != 1 || entries[0].Scope != nil {
+		t.Fatal("legacy capture journal was incompatible")
+	}
+	scope := &diagnostics.CaptureScope{Trigger: "watcher", Docker: "targeted", DockerTargets: 24, Libvirt: "targeted",
+		LibvirtTargets: 24, Storage: "reuse_if_current",
+		EventKinds: []string{"array-log", "configuration", "docker", "hardware", "libvirt", "mover", "network", "storage", "storage-log"}}
+	sources := []diagnostics.CaptureSource{}
+	for _, source := range []string{"docker", "libvirt", "unraid-storage", "docker-templates", "docker-engine", "operator-dependencies", "unraid-api"} {
+		sources = append(sources, diagnostics.CaptureSource{Source: source, Mode: "targeted", Retained: true, Outcome: "unavailable",
+			Reason: "storage_backing_unresolved", DurationMS: maxCaptureDurationMS})
+	}
+	measurements := make([]diagnostics.Capture, captureJournalLimit)
+	for i := range measurements {
+		measurements[i] = diagnostics.Capture{At: now.Add(time.Duration(i) * time.Second), Scope: scope, Outcome: "partial",
+			HistoryOutcome: "saved", DurationMS: maxCaptureDurationMS, Sources: sources}
+	}
+	saveCaptureJournal(dir, measurements)
+	native, _ := diagnosticsInput(dir)
+	raw, err := json.Marshal(native)
+	if err != nil || len(raw) > nativeDiagnosticsMax || native.CaptureJournalState != "available" || len(native.Captures) < 12 ||
+		!native.Captures[len(native.Captures)-1].At.Equal(measurements[len(measurements)-1].At) {
+		t.Fatalf("detailed journal did not preserve bounded recent captures: bytes=%d entries=%d state=%s", len(raw), len(native.Captures), native.CaptureJournalState)
 	}
 }
 
@@ -219,7 +360,7 @@ func TestInterruptedCaptureJournalSettlesWithoutSpeculatingAboutHistory(t *testi
 	if entries[0].Outcome != "in_progress" {
 		t.Fatal("diagnostics changed the on-disk capture journal")
 	}
-	beginCaptureJournal(dir, now)
+	beginCaptureJournal(dir, now, nil)
 	entries, _ = readCaptureJournal(dir)
 	if len(entries) != 3 || entries[0].Outcome != "timed_out" || entries[0].DurationMS != captureWorkerLimit.Milliseconds() ||
 		entries[1].Outcome != "failed" || entries[1].DurationMS != 0 || entries[2].Outcome != "in_progress" {
@@ -286,5 +427,25 @@ func TestDiagnosticReadsSeeAnInFlightCapture(t *testing.T) {
 	entries, state := readCaptureJournal(dir)
 	if state != "available" || len(entries) != 1 || entries[0].Outcome != "succeeded" {
 		t.Fatalf("running journal entry was not finalized: %s %#v", state, entries)
+	}
+}
+
+func TestReusedCaptureMeasurementsPreserveRelatedCoverageGaps(t *testing.T) {
+	steps := []diagnostics.CaptureSource{{Source: "docker"}, {Source: "libvirt"}, {Source: "unraid-storage"}}
+	completeCaptureMeasurements(steps, inventory.Scope{}, []model.Coverage{
+		{Source: "docker", Status: "complete"},
+		{Source: "libvirt", Status: "complete"},
+		{Source: "libvirt-dependencies", Status: "partial"},
+		{Source: "unraid-storage", Status: "complete"},
+		{Source: "unraid-shares", Status: "partial", Stale: true},
+		{Source: "storage-path-resolution", Status: "partial", Reason: "mountinfo_partial"},
+	})
+	want := []diagnostics.CaptureSource{
+		{Source: "docker", Mode: "reused", Outcome: "complete"},
+		{Source: "libvirt", Mode: "reused", Outcome: "partial"},
+		{Source: "unraid-storage", Mode: "reused", Outcome: "partial", Reason: "mountinfo_partial", Retained: true},
+	}
+	if !slices.Equal(steps, want) {
+		t.Fatalf("reused steps lost related coverage: %+v", steps)
 	}
 }

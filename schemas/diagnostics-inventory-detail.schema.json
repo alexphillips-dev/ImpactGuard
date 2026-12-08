@@ -1,0 +1,300 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ImpactGuard anonymous inventory detail",
+  "description": "Whole-capture categorical distributions. File placement totals are grouped into count ranges.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "available",
+    "graph",
+    "storage_paths",
+    "storage_devices",
+    "workloads",
+    "shares",
+    "native_api"
+  ],
+  "properties": {
+    "available": {
+      "type": "boolean"
+    },
+    "graph": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "criticality": {
+          "type": "object",
+          "propertyNames": {"enum": ["low", "normal", "high", "other", "unknown"]},
+          "additionalProperties": {"$ref": "#/$defs/count"}
+        },
+        "incoming_degree": {
+          "type": "object",
+          "propertyNames": {"$ref": "#/$defs/countRange"},
+          "additionalProperties": {"$ref": "#/$defs/count"}
+        },
+        "outgoing_degree": {
+          "type": "object",
+          "propertyNames": {"$ref": "#/$defs/countRange"},
+          "additionalProperties": {"$ref": "#/$defs/count"}
+        },
+        "evidence_per_link": {
+          "type": "object",
+          "propertyNames": {"$ref": "#/$defs/countRange"},
+          "additionalProperties": {"$ref": "#/$defs/count"}
+        },
+        "relations_by_confidence": {
+          "type": "object",
+          "propertyNames": {"enum": ["observed", "inferred", "unknown"]},
+          "additionalProperties": {
+            "type": "object",
+            "propertyNames": {"enum": ["mounts", "disk_on", "hosted_on", "within_share", "attached_to", "configured_for", "shares_network_namespace", "requires", "routes_to", "protected_by", "reads_from", "pool_member", "other", "unknown"]},
+            "additionalProperties": {"$ref": "#/$defs/count"}
+          }
+        }
+      }
+    },
+    "storage_paths": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "share_backing_reasons": {
+          "type": "object",
+          "propertyNames": {"enum": ["aggregate_share_view", "array_only_share_view", "path_missing", "unsupported_entry_type", "location_missing", "location_unreadable", "multiple_locations", "location_check_limit", "location_invalid", "location_unknown", "backing_path_missing", "backing_path_type_mismatch", "exclusive_alias_unverified", "symlink", "path_metadata_unavailable", "mount_table_unavailable", "mount_not_found", "mount_scope_uncertain", "mount_backing_mismatch", "volume_unverified", "other", "unknown"]},
+          "additionalProperties": {"$ref": "#/$defs/count"}
+        },
+        "candidate_results": {
+          "type": "object",
+          "propertyNames": {"enum": ["unreported", "malformed", "matched_none", "matched_all", "matched_some"]},
+          "additionalProperties": {"$ref": "#/$defs/count"}
+        },
+        "path_signals": {
+          "type": "object",
+          "propertyNames": {"enum": ["existing_parent", "missing_suffix", "resolved_alias", "covering_mount"]},
+          "additionalProperties": {"$ref": "#/$defs/count"}
+        },
+        "backing_evidence": {
+          "type": "object",
+          "propertyNames": {"enum": ["direct_mount", "exclusive_alias", "share_reference", "share_entry_location", "other"]},
+          "additionalProperties": {"$ref": "#/$defs/count"}
+        },
+        "file_checks": {
+          "type": "object",
+          "propertyNames": {"enum": ["stale", "future", "coverage_unknown", "different_observation", "malformed", "not_captured", "complete", "incomplete", "no_pool_candidate"]},
+          "additionalProperties": {"$ref": "#/$defs/count"}
+        },
+        "entries_per_file_check": {
+          "type": "object",
+          "propertyNames": {"$ref": "#/$defs/countRange"},
+          "additionalProperties": {"$ref": "#/$defs/count"}
+        },
+        "file_placements": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "unique_on_pools": {"$ref": "#/$defs/countRange"},
+            "unique_elsewhere": {"$ref": "#/$defs/countRange"},
+            "multiple": {"$ref": "#/$defs/countRange"},
+            "unverified": {"$ref": "#/$defs/countRange"}
+          },
+          "required": [
+            "unique_on_pools",
+            "unique_elsewhere",
+            "multiple",
+            "unverified"
+          ]
+        }
+      }
+    },
+    "storage_devices": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "pool_health": {
+          "type": "object",
+          "propertyNames": {"enum": ["healthy", "degraded", "unavailable", "warning", "standby", "other", "unknown"]},
+          "additionalProperties": {"$ref": "#/$defs/count"}
+        },
+        "pool_redundancy": {
+          "type": "object",
+          "propertyNames": {"enum": ["single", "mirror", "mixed", "raidz1", "raidz2", "raidz3", "raid0", "raid1", "raid1c3", "raid1c4", "raid10", "dup", "raid5", "raid6", "other", "unknown"]},
+          "additionalProperties": {"$ref": "#/$defs/count"}
+        },
+        "pool_member_counts": {
+          "type": "object",
+          "propertyNames": {"$ref": "#/$defs/countRange"},
+          "additionalProperties": {"$ref": "#/$defs/count"}
+        },
+        "pool_census": {
+          "type": "object",
+          "propertyNames": {"enum": ["current", "stale", "future", "coverage_unknown", "different_observation", "malformed", "not_captured"]},
+          "additionalProperties": {"$ref": "#/$defs/count"}
+        },
+        "pool_member_outcomes": {
+          "type": "object",
+          "propertyNames": {"enum": ["available", "unavailable", "other", "unknown"]},
+          "additionalProperties": {"$ref": "#/$defs/count"}
+        },
+        "outcome_observation": {
+          "type": "object",
+          "propertyNames": {"enum": ["current", "stale", "future", "coverage_unknown", "different_observation", "malformed", "not_captured"]},
+          "additionalProperties": {"$ref": "#/$defs/count"}
+        },
+        "mount_state": {
+          "type": "object",
+          "propertyNames": {"enum": ["mounted", "unmounted", "other", "unknown"]},
+          "additionalProperties": {"$ref": "#/$defs/count"}
+        },
+        "array_access": {
+          "type": "object",
+          "propertyNames": {"enum": ["direct", "emulated", "other", "unknown"]},
+          "additionalProperties": {"$ref": "#/$defs/count"}
+        },
+        "smart_status": {
+          "type": "object",
+          "propertyNames": {"enum": ["passed", "warning", "attributes_only", "other", "unknown"]},
+          "additionalProperties": {"$ref": "#/$defs/count"}
+        },
+        "smart_observation": {
+          "type": "object",
+          "propertyNames": {"enum": ["current", "stale", "future", "malformed", "not_captured"]},
+          "additionalProperties": {"$ref": "#/$defs/count"}
+        }
+      }
+    },
+    "workloads": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "docker_network_mode": {
+          "type": "object",
+          "propertyNames": {"enum": ["bridge", "default", "host", "none", "container_namespace", "other", "unknown"]},
+          "additionalProperties": {"$ref": "#/$defs/count"}
+        },
+        "docker_mount_links": {
+          "type": "object",
+          "propertyNames": {"$ref": "#/$defs/countRange"},
+          "additionalProperties": {"$ref": "#/$defs/count"}
+        },
+        "docker_mount_resolution": {
+          "type": "object",
+          "propertyNames": {"enum": ["verified", "virtual_share", "missing", "unresolved", "other", "unknown"]},
+          "additionalProperties": {"$ref": "#/$defs/count"}
+        },
+        "docker_port_evidence": {
+          "type": "object",
+          "propertyNames": {"enum": ["configured_and_live", "configured_only", "live_only", "not_recorded"]},
+          "additionalProperties": {"$ref": "#/$defs/count"}
+        },
+        "docker_engine_state": {
+          "type": "object",
+          "propertyNames": {"enum": ["active", "configured", "disabled", "other", "unknown"]},
+          "additionalProperties": {"$ref": "#/$defs/count"}
+        },
+        "docker_engine_format": {
+          "type": "object",
+          "propertyNames": {"enum": ["directory", "image", "other", "unknown"]},
+          "additionalProperties": {"$ref": "#/$defs/count"}
+        },
+        "template_drift": {
+          "type": "object",
+          "propertyNames": {"enum": ["network", "paths", "ports", "other", "unknown"]},
+          "additionalProperties": {"$ref": "#/$defs/count"}
+        },
+        "vm_autostart": {
+          "type": "object",
+          "propertyNames": {"enum": ["enable", "disable", "other", "unknown"]},
+          "additionalProperties": {"$ref": "#/$defs/count"}
+        },
+        "vm_storage_links": {
+          "type": "object",
+          "propertyNames": {"$ref": "#/$defs/countRange"},
+          "additionalProperties": {"$ref": "#/$defs/count"}
+        },
+        "vm_disk_resolution": {
+          "type": "object",
+          "propertyNames": {"enum": ["verified", "virtual_share", "missing", "unresolved", "other", "unknown"]},
+          "additionalProperties": {"$ref": "#/$defs/count"}
+        },
+        "vm_network_type": {
+          "type": "object",
+          "propertyNames": {"enum": ["bridge", "network", "other", "unknown"]},
+          "additionalProperties": {"$ref": "#/$defs/count"}
+        },
+        "network_evidence": {
+          "type": "object",
+          "propertyNames": {"enum": ["active_endpoint", "configured_assignment", "shared_namespace"]},
+          "additionalProperties": {"$ref": "#/$defs/count"}
+        }
+      }
+    },
+    "shares": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "inventory": {
+          "type": "object",
+          "propertyNames": {"enum": ["listed", "reference_only", "other", "unknown"]},
+          "additionalProperties": {"$ref": "#/$defs/count"}
+        },
+        "exclusive": {
+          "type": "object",
+          "propertyNames": {"enum": ["yes", "other", "unknown"]},
+          "additionalProperties": {"$ref": "#/$defs/count"}
+        },
+        "primary": {
+          "type": "object",
+          "propertyNames": {"enum": ["pool", "array", "other", "unknown"]},
+          "additionalProperties": {"$ref": "#/$defs/count"}
+        },
+        "secondary": {
+          "type": "object",
+          "propertyNames": {"enum": ["pool", "array", "none", "other", "unknown"]},
+          "additionalProperties": {"$ref": "#/$defs/count"}
+        },
+        "mover": {
+          "type": "object",
+          "propertyNames": {"enum": ["primary_to_secondary", "secondary_to_primary", "none", "other", "unknown"]},
+          "additionalProperties": {"$ref": "#/$defs/count"}
+        },
+        "placement_mode": {
+          "type": "object",
+          "propertyNames": {"enum": ["yes", "no", "only", "prefer", "other", "unknown"]},
+          "additionalProperties": {"$ref": "#/$defs/count"}
+        }
+      }
+    },
+    "native_api": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "array": {
+          "type": "object",
+          "propertyNames": {"enum": ["started", "stopped", "new_array", "recon_disk", "disable_disk", "swap_dsbl", "invalid_expansion", "parity_not_biggest", "too_many_missing_disks", "new_disk_too_small", "no_data_disks", "other", "unknown"]},
+          "additionalProperties": {"$ref": "#/$defs/count"}
+        },
+        "disks": {
+          "type": "object",
+          "propertyNames": {"enum": ["disk_ok", "disk_np", "disk_np_missing", "disk_invalid", "disk_wrong", "disk_dsbl", "disk_np_dsbl", "disk_dsbl_new", "disk_new", "other", "unknown"]},
+          "additionalProperties": {"$ref": "#/$defs/count"}
+        },
+        "docker": {
+          "type": "object",
+          "propertyNames": {"enum": ["running", "paused", "exited", "other", "unknown"]},
+          "additionalProperties": {"$ref": "#/$defs/count"}
+        },
+        "vms": {
+          "type": "object",
+          "propertyNames": {"enum": ["nostate", "running", "idle", "paused", "shutdown", "shutoff", "crashed", "pmsuspended", "other", "unknown"]},
+          "additionalProperties": {"$ref": "#/$defs/count"}
+        }
+      }
+    }
+  },
+  "$defs": {
+    "count": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 1000000
+    },
+    "countRange": {"enum": ["none", "one", "2_to_4", "5_to_16", "17_to_64", "65_to_256", "257_to_1024", "over_1024", "unknown"]}
+  }
+}

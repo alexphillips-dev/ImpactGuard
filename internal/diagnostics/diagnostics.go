@@ -14,6 +14,7 @@ import (
 )
 
 const MaxCaptures = 24
+const maxDiagnosticCount = 1_000_000
 
 // Native is an internal handoff from the privileged, fixed-route worker.
 // Even these values are projected into allowlists before reaching the API.
@@ -22,6 +23,7 @@ type Native struct {
 	CaptureJournalState, HistoryState                         string
 	HistorySnapshots, HistoryUnavailable                      int
 	Captures                                                  []Capture
+	RuntimeDetail                                             *NativeRuntimeDetail
 }
 
 type Capture struct {
@@ -29,24 +31,29 @@ type Capture struct {
 	DurationMS              int64
 	Outcome, HistoryOutcome string
 	Sources                 []CaptureSource
+	Scope                   *CaptureScope `json:",omitempty"`
 }
 
 type CaptureSource struct {
 	Source, Outcome string
 	DurationMS      int64
 	Reason          string `json:",omitempty"`
+	Mode            string `json:",omitempty"`
+	Retained        bool   `json:",omitempty"`
 }
 
 type Bundle struct {
-	SchemaVersion string      `json:"schema_version"`
-	Kind          string      `json:"kind"`
-	Sanitized     bool        `json:"sanitized"`
-	Environment   Environment `json:"environment"`
-	Snapshot      Snapshot    `json:"snapshot"`
-	Coverage      []Coverage  `json:"coverage"`
-	Inventory     Inventory   `json:"inventory"`
-	Discovery     Discovery   `json:"discovery"`
-	History       History     `json:"history"`
+	SchemaVersion   string          `json:"schema_version"`
+	Kind            string          `json:"kind"`
+	Sanitized       bool            `json:"sanitized"`
+	Environment     Environment     `json:"environment"`
+	Snapshot        Snapshot        `json:"snapshot"`
+	Coverage        []Coverage      `json:"coverage"`
+	Inventory       Inventory       `json:"inventory"`
+	InventoryDetail InventoryDetail `json:"inventory_detail"`
+	Discovery       Discovery       `json:"discovery"`
+	History         History         `json:"history"`
+	RuntimeDetail   *RuntimeDetail  `json:"runtime_detail,omitempty"`
 }
 
 type Environment struct {
@@ -59,22 +66,25 @@ type Environment struct {
 }
 
 type Snapshot struct {
-	State            string `json:"state"`
-	Freshness        string `json:"freshness"`
-	CaptureFreshness string `json:"capture_freshness"`
-	CoverageState    string `json:"coverage_state"`
-	Age              string `json:"age"`
-	Size             string `json:"size"`
-	WarningCount     int    `json:"warning_count"`
+	State            string         `json:"state"`
+	Freshness        string         `json:"freshness"`
+	CaptureFreshness string         `json:"capture_freshness"`
+	CoverageState    string         `json:"coverage_state"`
+	Age              string         `json:"age"`
+	Size             string         `json:"size"`
+	WarningCount     int            `json:"warning_count"`
+	WarningTypes     map[string]int `json:"warning_types"`
 }
 
 type Coverage struct {
-	Source string `json:"source"`
-	Status string `json:"status"`
-	Reason string `json:"reason,omitempty"`
-	Stale  bool   `json:"stale"`
-	Age    string `json:"age"`
-	Count  int    `json:"count"`
+	Source         string         `json:"source"`
+	Status         string         `json:"status"`
+	Reason         string         `json:"reason,omitempty"`
+	Stale          bool           `json:"stale"`
+	Age            string         `json:"age"`
+	Count          int            `json:"count"`
+	ReasonCounts   map[string]int `json:"reason_counts"`
+	SourceFindings map[string]int `json:"source_findings,omitempty"`
 }
 
 type Inventory struct {
@@ -114,11 +124,12 @@ type Discovery struct {
 }
 
 type Attempt struct {
-	Age            string       `json:"age"`
-	Duration       string       `json:"duration"`
-	Outcome        string       `json:"outcome"`
-	HistoryOutcome string       `json:"history_outcome"`
-	Sources        []SourceStep `json:"sources"`
+	Age            string        `json:"age"`
+	Duration       string        `json:"duration"`
+	Outcome        string        `json:"outcome"`
+	HistoryOutcome string        `json:"history_outcome"`
+	Sources        []SourceStep  `json:"sources"`
+	Scope          *CaptureScope `json:"scope,omitempty"`
 }
 
 type SourceStep struct {
@@ -126,6 +137,8 @@ type SourceStep struct {
 	Duration string `json:"duration"`
 	Outcome  string `json:"outcome"`
 	Reason   string `json:"reason,omitempty"`
+	Mode     string `json:"mode,omitempty"`
+	Retained bool   `json:"retained,omitempty"`
 }
 
 type History struct {
@@ -197,26 +210,29 @@ func Build(g model.Graph, native *Native, snapshotSize int, now time.Time) Bundl
 			history.Unavailable = min(max(native.HistoryUnavailable, 0), 256)
 		}
 	}
-	snapshot := Snapshot{State: snapshotState, Age: "unknown", Size: "unknown", Freshness: "unknown", CaptureFreshness: "unknown", CoverageState: "unknown"}
+	snapshot := Snapshot{State: snapshotState, Age: "unknown", Size: "unknown", Freshness: "unknown", CaptureFreshness: "unknown", CoverageState: "unknown", WarningTypes: map[string]int{}}
 	summary := emptyInventory()
+	detail := emptyInventoryDetail()
 	if snapshotState == "available" {
 		snapshot = describeSnapshot(g, env.Mode, snapshotSize, now)
 		summary = describeInventory(g, now)
+		detail = describeInventoryDetail(g, now)
 	} else if snapshotState != "absent" {
 		// A rejected or malformed native snapshot has no trustworthy coverage.
 		g.Coverage = nil
 	}
 	return Bundle{
-		SchemaVersion: "1.0", Kind: "impactguard-diagnostics", Sanitized: true, Environment: env,
-		Snapshot: snapshot, Coverage: describeCoverage(g.Coverage, now), Inventory: summary,
-		Discovery: discovery, History: history,
+		SchemaVersion: "2.0", Kind: "impactguard-diagnostics", Sanitized: true, Environment: env,
+		Snapshot: snapshot, Coverage: describeCoverage(g.Coverage, now), Inventory: summary, InventoryDetail: detail,
+		Discovery: discovery, History: history, RuntimeDetail: describeRuntime(native, now),
 	}
 }
 
 func describeSnapshot(g model.Graph, mode string, size int, now time.Time) Snapshot {
 	snapshot := Snapshot{
 		State: "available", Freshness: "unknown", CaptureFreshness: "unknown", Age: timestampAge(g.CollectedAt, now),
-		Size: sizeBand(size), WarningCount: len(g.Warnings), CoverageState: snapshotCoverageState(g.Coverage, mode),
+		Size: sizeBand(size), WarningCount: min(len(g.Warnings), maxDiagnosticCount), WarningTypes: warningTypes(g.Warnings),
+		CoverageState: snapshotCoverageState(g.Coverage, mode),
 	}
 	if mode == "demo" {
 		snapshot.Freshness = "demo"
@@ -288,11 +304,20 @@ func describeCoverage(records []model.Coverage, now time.Time) []Coverage {
 		row, exists := groups[key]
 		reason := coverageReason(record.Reason)
 		if !exists {
-			row = Coverage{Source: key.source, Status: key.status, Age: key.age, Stale: key.stale, Reason: reason}
+			row = Coverage{Source: key.source, Status: key.status, Age: key.age, Stale: key.stale, Reason: reason,
+				ReasonCounts: map[string]int{}, SourceFindings: map[string]int{}}
 		} else if reason != "" && row.Reason == "" {
 			row.Reason = reason
 		} else if reason != "" && row.Reason != reason {
 			row.Reason = "multiple"
+		}
+		if reason != "" {
+			row.ReasonCounts[reason]++
+		} else {
+			row.ReasonCounts["not_reported"]++
+		}
+		if finding := sourceFinding(record.Source, record.Detail); finding != "" {
+			row.SourceFindings[finding]++
 		}
 		row.Count++
 		groups[key] = row
@@ -336,6 +361,7 @@ func recentAttempts(captures []Capture, now time.Time) []Attempt {
 			Age: ageBand(capture.At, now), Outcome: outcome, Duration: duration,
 			HistoryOutcome: category(capture.HistoryOutcome, "unknown", "saved", "failed", "skipped"),
 			Sources:        []SourceStep{},
+			Scope:          projectCaptureScope(capture.Scope),
 		}
 		seen := map[string]bool{}
 		for _, step := range capture.Sources[:min(8, len(capture.Sources))] {
@@ -344,10 +370,15 @@ func recentAttempts(captures []Capture, now time.Time) []Attempt {
 				continue
 			}
 			seen[name] = true
+			mode := sourceMode(step.Mode)
+			duration := durationBand(step.DurationMS)
+			if mode == "reused" || mode == "deferred" || (mode == "" && step.Outcome == "unknown") {
+				duration = "unknown"
+			}
 			attempt.Sources = append(attempt.Sources, SourceStep{
-				Source: name, Duration: durationBand(step.DurationMS),
+				Source: name, Duration: duration,
 				Outcome: category(step.Outcome, "unknown", "complete", "partial", "unavailable", "failed", "timed_out"),
-				Reason:  coverageReason(step.Reason),
+				Reason:  coverageReason(step.Reason), Mode: mode, Retained: step.Retained,
 			})
 		}
 		attempts = append(attempts, attempt)

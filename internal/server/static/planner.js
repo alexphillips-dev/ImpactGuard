@@ -36,7 +36,7 @@ function cloneMap(source) {
   return map;
 }
 
-export function createPlanner(root, {request, reloadSnapshot, containerIconURL}) {
+export function createPlanner(root, {request, reloadSnapshot, containerIconURL, detail}) {
   const workspace = cloneMap(root.querySelector('#map-workspace'));
   const find = id => root.querySelector('#planner-' + id);
   const resourceType = find('kind');
@@ -61,6 +61,17 @@ export function createPlanner(root, {request, reloadSnapshot, containerIconURL})
   let conflicted = false;
   let rebasing = false;
   let storageChanging = false;
+  let diagnosticStatus = 'awaiting_capture';
+
+  function publishDiagnostics(nextStatus = diagnosticStatus, preview) {
+    diagnosticStatus = nextStatus;
+    detail?.planner({
+      status: nextStatus, preview, action: plan.action, resourceKind: baseline?.index.nodes.get(plan.node)?.kind,
+      resourceFilter: plan.kind, choices: target.value ? target.options.length : 0, undoDepth: previousPlans.length,
+      storageChanging, pin: rebasing ? 'rebasing' : conflicted ? 'conflict'
+        : hasNewSnapshot() ? 'update_available' : baseline ? 'current' : 'none',
+    });
+  }
 
   function availableActions(node) {
     return Object.entries(operations).filter(([, action]) => action.kind === node?.kind);
@@ -107,6 +118,7 @@ export function createPlanner(root, {request, reloadSnapshot, containerIconURL})
     reset.disabled = (!plan.action && !previousPlans.length) || rebasing;
     rebase.hidden = !stale;
     rebase.disabled = rebasing;
+    publishDiagnostics();
   }
 
   function stopRequest() {
@@ -172,14 +184,17 @@ export function createPlanner(root, {request, reloadSnapshot, containerIconURL})
     showSummary(null);
     if (hasNewSnapshot()) {
       status.textContent = t('A newer snapshot is available. Use it to continue this plan.');
+      publishDiagnostics('snapshot_changed');
       return;
     }
     if (!plan.node) {
       status.textContent = t('No captured containers, pools or disks are available to simulate.');
+      publishDiagnostics('no_target');
       return;
     }
     if (!plan.action) {
       status.textContent = t('Choose an action to preview its impact on this snapshot.');
+      publishDiagnostics('awaiting_action');
       return;
     }
 
@@ -188,13 +203,18 @@ export function createPlanner(root, {request, reloadSnapshot, containerIconURL})
     const {node, action} = plan;
     const {id} = baseline;
     status.textContent = t('Updating simulation…');
+    detail?.event('planner_preview_started');
+    publishDiagnostics('pending');
     delay = setTimeout(async () => {
       const timeout = setTimeout(() => controller.abort(new DOMException('Preview timed out', 'TimeoutError')), 15_000);
+      let invalidResponse = false;
       try {
         const {value, snapshotID} = await request({node, action, snapshot: id}, controller.signal);
         if (pending !== controller || controller.signal.aborted) return;
         if (snapshotID !== id || value?.snapshot_id !== id || value.action !== action || value.report?.selected?.id !== node
           || !Array.isArray(value.components) || !Array.isArray(value.relationships)) {
+          invalidResponse = true;
+          detail?.validation('planner', 'invalid_response');
           throw new TypeError('Unexpected simulation response.');
         }
         const refreshPlacement = storageActions.has(action) && (storageChanging || value.storage_changing === true);
@@ -209,17 +229,33 @@ export function createPlanner(root, {request, reloadSnapshot, containerIconURL})
         showCapture(preview.capture_freshness);
         showSummary(preview);
         status.textContent = refreshPlacement ? t('Storage evidence needs rechecking.') : t('Simulation updated.');
+        detail?.event(refreshPlacement ? 'planner_preview_storage_recheck' : 'planner_preview_applied');
+        publishDiagnostics(refreshPlacement ? 'storage_recheck' : 'ready', preview);
       } catch (error) {
         if (pending !== controller) return;
         if (error.status === 409) {
           conflicted = true;
           status.textContent = t('A newer snapshot is available. Use it to continue this plan.');
+          detail?.event('planner_snapshot_changed');
+          publishDiagnostics('snapshot_changed');
           renderControls();
         } else if (error.status === 401 || error.status === 403) {
           status.textContent = t('Your session may have expired. Sign in to Unraid and reload the page.');
+          detail?.event('planner_preview_auth');
+          publishDiagnostics('unauthorized');
         } else {
           status.textContent = t('The simulation could not be updated.');
           retry.hidden = false;
+          if (error.name === 'TimeoutError') {
+            detail?.event('planner_preview_timeout');
+            publishDiagnostics('timed_out');
+          } else if (invalidResponse) {
+            detail?.event('planner_preview_invalid');
+            publishDiagnostics('invalid_response');
+          } else {
+            detail?.event('planner_preview_failed');
+            publishDiagnostics('failed');
+          }
         }
       } finally {
         clearTimeout(timeout);
@@ -292,20 +328,24 @@ export function createPlanner(root, {request, reloadSnapshot, containerIconURL})
   target.addEventListener('change', () => chooseTarget(target.value));
   undo.addEventListener('click', () => {
     if (!previousPlans.length) return;
+    detail?.event('planner_undo');
     setPlan(previousPlans.pop());
     restoreControlFocus(undo);
   });
   reset.addEventListener('click', () => {
+    detail?.event('planner_reset');
     previousPlans = [];
     setPlan({...plan, action: ''});
     restoreControlFocus(reset);
   });
   retry.addEventListener('click', () => {
+    detail?.event('planner_retry');
     startPreview();
     restoreControlFocus(retry);
   });
   rebase.addEventListener('click', async () => {
     if (rebasing) return;
+    detail?.event('planner_rebase');
     if (conflicted && latest?.id === baseline?.id) {
       rebasing = true;
       renderControls();
@@ -314,6 +354,7 @@ export function createPlanner(root, {request, reloadSnapshot, containerIconURL})
       if (!reloaded || latest?.id === baseline?.id) {
         renderControls();
         status.textContent = t('Could not load the latest snapshot for this plan.');
+        detail?.event('planner_rebase_failed');
         return;
       }
     }
@@ -330,6 +371,7 @@ export function createPlanner(root, {request, reloadSnapshot, containerIconURL})
     find('map').replaceChildren(workspace);
     map = createDependencyMap(workspace, {
       idPrefix: 'planner-', selectComponent: chooseTarget, containerIconURL,
+      detail,
       canFocusComponent: node => supportedKinds.has(node.kind),
       focusLabel: t('Choose for simulation'),
       pdf: {
@@ -340,13 +382,19 @@ export function createPlanner(root, {request, reloadSnapshot, containerIconURL})
       },
     });
     if (latest) installBaseline(preferred);
-    else status.textContent = t('Waiting for snapshot');
+    else {
+      status.textContent = t('Waiting for snapshot');
+      publishDiagnostics('awaiting_capture');
+    }
   }
 
   function setLatest(graph, index, facts) {
     const id = graph.snapshot_id;
     if (!id || graph.origin === 'unavailable') {
-      if (map && !baseline) status.textContent = t('No captured containers, pools or disks are available to simulate.');
+      if (map && !baseline) {
+        status.textContent = t('No captured containers, pools or disks are available to simulate.');
+        publishDiagnostics('no_target');
+      }
       return;
     }
     latest = {id, graph, index, facts};
@@ -356,6 +404,8 @@ export function createPlanner(root, {request, reloadSnapshot, containerIconURL})
       stopRequest();
       retry.hidden = true;
       status.textContent = t('A newer snapshot is available. Use it to continue this plan.');
+      if (diagnosticStatus !== 'snapshot_changed') detail?.event('planner_snapshot_changed');
+      publishDiagnostics('snapshot_changed');
       renderControls();
     } else {
       showCapture(facts.captureState);
@@ -366,6 +416,7 @@ export function createPlanner(root, {request, reloadSnapshot, containerIconURL})
     if (storageChanging === value) return;
     storageChanging = value;
     if (map && storageActions.has(plan.action)) startPreview();
+    else if (map) publishDiagnostics();
   }
 
   return {open, setLatest, setStorageChanging};

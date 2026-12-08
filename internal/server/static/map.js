@@ -215,7 +215,7 @@ function simulationBadge(state) {
 }
 
 export function createDependencyMap(root, {
-  selectComponent, containerIconURL, pdf, idPrefix = '', canFocusComponent = () => true, focusLabel = t('Focus component'),
+  selectComponent, containerIconURL, pdf, detail, idPrefix = '', canFocusComponent = () => true, focusLabel = t('Focus component'),
 }) {
   const find = id => root.querySelector(`#${idPrefix}${id}`);
   const topology = find('map-topology');
@@ -258,6 +258,7 @@ export function createDependencyMap(root, {
   let overviewNodes = [];
   let overviewKind = '';
   let overviewStart = 0;
+  let overviewMatches = 0;
   let facts = {coverage: []};
   let coverage = new Map();
   let selection = '';
@@ -277,8 +278,30 @@ export function createDependencyMap(root, {
   let layout;
   let mode;
   let display = media.matches ? 'list' : 'diagram';
+  let zoom;
   const viewport = createMapViewport(diagram, svg, plot, {moveNode, onScale: updateZoomControls});
-  const setPDFReady = bindWorkspacePDF(find('map-download-pdf'), find('map-pdf-status'), capturePDF, pdf.filename);
+  const diagnosticScope = idPrefix ? 'planner' : 'dependency_map';
+  const diagnosticEvent = idPrefix ? 'planner' : 'map';
+  const setPDFReady = bindWorkspacePDF(find('map-download-pdf'), find('map-pdf-status'), capturePDF, pdf.filename,
+    outcome => detail?.event(`${diagnosticEvent}_pdf_${outcome}`));
+
+  function publishDiagnostics() {
+    if (!detail) return;
+    const view = mode ?? display;
+    const overviewOpen = view === 'overview';
+    detail.map(diagnosticScope, {
+      view, explicit: Boolean(mode), selectedKind: overviewOpen ? undefined : index.nodes.get(selection)?.kind,
+      confidence: confidence.value, relation: relation.value, overviewKind,
+      overviewSearchActive: Boolean(overviewSearch.value.trim()), overviewMatches,
+      exclusionsActive: Boolean(isResultHidden),
+      visibleComponents: overviewOpen ? overviewRows.children.length : projection?.nodes.size,
+      visibleRelationships: overviewOpen ? 0 : projection?.edges.length,
+      hiddenComponents: overviewOpen ? 0 : projection?.hidden.size,
+      movedCards: movedCards.size, inspectType: overviewOpen ? undefined : inspection?.type,
+      traceActive: !overviewOpen && Boolean(trace),
+      zoom: view === 'diagram' && !diagram.hidden ? zoom : undefined,
+    });
+  }
 
   function capturePDF() {
     const showingOverview = !overview.hidden;
@@ -409,6 +432,8 @@ export function createDependencyMap(root, {
     inspection = {type, key, listRow};
     syncInspection();
     renderEvidence();
+    detail?.event(`${diagnosticEvent}_evidence_selected`);
+    publishDiagnostics();
     if (moveFocus) evidenceHeading.focus();
   }
 
@@ -514,9 +539,11 @@ export function createDependencyMap(root, {
     if (!position) return;
     position.x += dx;
     position.y += dy;
+    const firstMove = !movedCards.has(id);
     movedCards.set(id, {x: position.x, y: position.y});
     positionCard(diagramCards.get(id), position);
     for (const update of diagramConnections.get(id) ?? []) update();
+    if (firstMove) publishDiagnostics();
   }
 
   function diagramBounds() {
@@ -1073,6 +1100,7 @@ export function createDependencyMap(root, {
 
   function renderOverviewRows() {
     const matches = filterNodes(overviewNodes, overviewSearch.value, overviewKind);
+    overviewMatches = matches.length;
     const end = Math.min(overviewStart + overviewPageSize, matches.length);
     overviewRows.replaceChildren(...matches.slice(overviewStart, end).map(overviewRow));
     overviewResults.hidden = !matches.length;
@@ -1085,6 +1113,7 @@ export function createDependencyMap(root, {
     overviewCount.textContent = paginate
       ? t('{start}–{limit} of {total}', {start: overviewStart + 1, limit: end, total: matches.length})
       : p('{count} component', '{count} components', matches.length);
+    publishDiagnostics();
   }
 
   function changeOverviewPage(step) {
@@ -1112,11 +1141,13 @@ export function createDependencyMap(root, {
 
 
   function updateZoomControls(scale, minimumScale) {
+    zoom = scale;
     zoomStatus.textContent = number(scale, scale >= 0.01
       ? {style: 'percent', maximumFractionDigits: 0}
       : {style: 'percent', maximumSignificantDigits: 2});
     zoomOut.disabled = !selection || scale <= minimumScale;
     zoomIn.disabled = !selection || scale >= maxMapScale;
+    publishDiagnostics();
   }
 
   function renderTopology({reflow = false} = {}) {
@@ -1165,6 +1196,7 @@ export function createDependencyMap(root, {
     renderEvidence();
     renderImpacts();
     restoreMapControl(focused);
+    publishDiagnostics();
   }
 
   function updateCoverage() {
@@ -1283,6 +1315,7 @@ export function createDependencyMap(root, {
     trace = selectedImpact;
     inspection = {type: 'impact', key: id};
     if (mode === 'overview') mode = display;
+    detail?.event(`${diagnosticEvent}_trace_focused`);
     renderTopology();
     evidenceHeading.focus();
     return true;
@@ -1299,6 +1332,7 @@ export function createDependencyMap(root, {
 
   for (const control of modeButtons) {
     control.addEventListener('click', () => {
+      if (mode !== control.dataset.mapMode) detail?.event(`${diagnosticEvent}_view_changed`);
       mode = control.dataset.mapMode;
       if (mode !== 'overview') display = mode;
       renderTopology();
@@ -1316,7 +1350,10 @@ export function createDependencyMap(root, {
   });
   overviewPrevious.addEventListener('click', () => changeOverviewPage(-1));
   overviewNext.addEventListener('click', () => changeOverviewPage(1));
-  for (const input of [confidence, relation]) input.addEventListener('change', () => renderTopology({reflow: true}));
+  for (const input of [confidence, relation]) input.addEventListener('change', () => {
+    detail?.event(`${diagnosticEvent}_filter_changed`);
+    renderTopology({reflow: true});
+  });
   zoomOut.addEventListener('click', () => viewport.zoomBy(0.8));
   zoomIn.addEventListener('click', () => viewport.zoomBy(1.25));
   find('map-fit').addEventListener('click', () => {

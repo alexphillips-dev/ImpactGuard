@@ -31,15 +31,7 @@ jobs:
           schema_python="$RUNNER_TEMP/impactguard-schema/bin/python"
           "$schema_python" -m pip install 'jsonschema==4.26.0' 'rfc3339-validator==0.1.4'
           "$schema_python" scripts/check-graph-schema.py
-          go run ./cmd/impactguard web-query diagnostics "" < fixtures/homelab.json | "$schema_python" -c '
-          import json, sys
-          from jsonschema import Draft202012Validator
-          with open("schemas/diagnostics.schema.json", encoding="utf-8") as handle:
-              schema = json.load(handle)
-          Draft202012Validator.check_schema(schema)
-          assert sys.stdin.readline() == "200\n" and sys.stdin.readline() == "\n"
-          Draft202012Validator(schema).validate(json.load(sys.stdin))
-          '
+          go run ./cmd/impactguard web-query diagnostics "" < fixtures/homelab.json | "$schema_python" scripts/check-diagnostics-schema.py --wire
       - name: Static JS syntax
         run: node --check internal/server/static/app.js
       - uses: actions/setup-node@v4
@@ -48,7 +40,12 @@ jobs:
       - name: Check bundled translations and plural forms
         run: node scripts/localize.mjs --check
       - name: Browser workflows
-        run: node --test tests/browser/explorer.test.mjs tests/browser/native-dashboard.test.mjs
+        env:
+          IMPACTGUARD_DIAGNOSTICS_FIXTURES: ${{ runner.temp }}/impactguard-schema
+        run: |
+          node --test tests/browser/explorer.test.mjs tests/browser/native-dashboard.test.mjs tests/browser/diagnostics-*.test.mjs
+          "$RUNNER_TEMP/impactguard-schema/bin/python" scripts/check-diagnostics-schema.py \
+            "$IMPACTGUARD_DIAGNOSTICS_FIXTURES/support-full.json" "$IMPACTGUARD_DIAGNOSTICS_FIXTURES/support-browser-only.json"
       - name: HTTP smoke
         run: bash scripts/smoke.sh
       - name: Native syntax, package integrity, and Go vulnerability scans

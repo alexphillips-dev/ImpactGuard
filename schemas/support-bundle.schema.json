@@ -3,11 +3,32 @@
   "title": "ImpactGuard downloadable support bundle",
   "type": "object",
   "additionalProperties": false,
-  "required": ["schema_version", "kind", "sanitized", "server_status", "server", "browser"],
+  "required": ["schema_version", "kind", "sanitized", "privacy", "server_status", "checks", "server", "browser"],
   "properties": {
-    "schema_version": {"const": "1.0"},
+    "schema_version": {"const": "2.0"},
     "kind": {"const": "impactguard-support-bundle"},
     "sanitized": {"const": true},
+    "privacy": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["profile", "identifier_policy", "timestamps", "browser_scope"],
+      "properties": {
+        "profile": {"const": "anonymous_aggregate"},
+        "identifier_policy": {"const": "omitted"},
+        "timestamps": {"const": "relative_bands"},
+        "browser_scope": {"const": "current_page"}
+      }
+    },
+    "checks": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {"enum": [
+        "server_diagnostics_unavailable", "snapshot_unavailable", "capture_or_source_stale", "coverage_incomplete",
+        "retained_observations_present", "storage_path_coverage_incomplete", "unresolved_storage_paths_present",
+        "recent_capture_failures", "history_entries_unavailable", "watcher_stale", "storage_revalidation_pending"
+      ]},
+      "maxItems": 11
+    },
     "server_status": {
       "enum": ["available", "unavailable"]
     },
@@ -42,7 +63,7 @@
     "browser": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["environment", "operations"],
+      "required": ["environment", "operations", "detail"],
       "properties": {
         "environment": {
           "type": "object",
@@ -75,7 +96,9 @@
           "items": {"$ref": "#/$defs/operation"},
           "maxItems": 32
         },
-        "scenario": {"$ref": "#/$defs/scenario"}
+        "scenario": {"$ref": "#/$defs/scenario"},
+        "last_scenario": {"$ref": "#/$defs/scenario"},
+        "detail": {"$ref": "./diagnostics-browser-detail.schema.json"}
       }
     },
     "operation": {
@@ -98,11 +121,16 @@
     "scenario": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["scenario", "freshness", "risk", "observed_count", "inferred_count", "finding_count", "findings_by_rule", "findings_by_severity", "details_limited"],
+      "required": [
+        "scenario", "resource_kind", "freshness", "risk", "observed_count", "inferred_count",
+        "affected_by_kind", "warning_count", "coverage_limit_sources", "coverage_limit_reasons", "finding_count",
+        "findings_by_rule", "findings_by_severity", "findings_by_check_status", "details_limited"
+      ],
       "properties": {
         "scenario": {
           "enum": ["failure", "remove", "update", "migration", "path_change", "network_change", "unknown"]
         },
+        "resource_kind": {"$ref": "#/$defs/resourceKind"},
         "freshness": {
           "enum": ["demo", "fresh", "stale", "unknown"]
         },
@@ -111,8 +139,25 @@
         "risk": {
           "enum": ["low", "moderate", "high", "critical", "unknown"]
         },
+        "risk_score": {"type": "integer", "minimum": 0, "maximum": 100},
         "observed_count": {"type": "integer", "minimum": 0, "maximum": 1000000},
         "inferred_count": {"type": "integer", "minimum": 0, "maximum": 1000000},
+        "affected_by_kind": {
+          "type": "object",
+          "propertyNames": {"$ref": "#/$defs/resourceKind"},
+          "additionalProperties": {"$ref": "#/$defs/count"}
+        },
+        "warning_count": {"$ref": "#/$defs/count"},
+        "coverage_limit_sources": {
+          "type": "object",
+          "propertyNames": {"$ref": "./diagnostics.schema.json#/$defs/coverageRow/properties/source"},
+          "additionalProperties": {"$ref": "#/$defs/count"}
+        },
+        "coverage_limit_reasons": {
+          "type": "object",
+          "propertyNames": {"anyOf": [{"$ref": "./diagnostics.schema.json#/$defs/coverageReason"}, {"const": "not_reported"}]},
+          "additionalProperties": {"$ref": "#/$defs/count"}
+        },
         "finding_count": {"type": "integer", "minimum": 0, "maximum": 1000000},
         "findings_by_rule": {
           "type": "object",
@@ -128,8 +173,27 @@
           },
           "additionalProperties": {"type": "integer", "minimum": 0, "maximum": 1000000}
         },
-        "details_limited": {"type": "boolean"}
+        "findings_by_check_status": {
+          "type": "object",
+          "propertyNames": {"enum": ["observed", "inferred", "unknown"]},
+          "additionalProperties": {"$ref": "#/$defs/count"}
+        },
+        "details_limited": {"type": "boolean"},
+        "recovery": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["readiness", "ordered_components", "unresolved_components", "external_prerequisites", "checks"],
+          "properties": {
+            "readiness": {"enum": ["unknown", "backup_present_unverified", "verified_restore"]},
+            "ordered_components": {"$ref": "#/$defs/count"},
+            "unresolved_components": {"$ref": "#/$defs/count"},
+            "external_prerequisites": {"$ref": "#/$defs/count"},
+            "checks": {"$ref": "#/$defs/count"}
+          }
+        }
       }
-    }
+    },
+    "resourceKind": {"enum": ["pool", "disk", "share", "storage_path", "container", "docker_template", "vm", "network", "service", "backup", "device", "other", "unknown"]},
+    "count": {"type": "integer", "minimum": 0, "maximum": 1000000}
   }
 }

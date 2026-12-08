@@ -1,8 +1,11 @@
 import {element, renderCoverage} from './presentation.js';
 import {
-  safeCoverageReason, safeFindingRule, snapshotFacts,
+  coverageReasonCodes, safeCoverageReason, safeFindingRule, snapshotFacts,
 } from './explorer.js';
 import {msg, number, p, t} from './i18n.js';
+import {createBrowserDiagnostics} from './diagnostics-browser.js';
+import {projectInventoryDetail} from './diagnostics-inventory.js';
+import {projectAttemptScope, projectRuntimeDetail, projectSourceMode} from './diagnostics-runtime.js';
 
 const maxOperations = 32;
 const supportFilename = 'impactguard-diagnostics.json';
@@ -36,6 +39,18 @@ const inventoryFields = {
   network_attachments: ['none', 'one', 'multiple'],
 };
 const qualityFields = ['isolated_nodes', 'duplicate_name_groups', 'edges_with_mixed_confidence', 'unknown_relations', 'missing_evidence_times'];
+const warningTypes = ['virtual_share_backing', 'docker_inspection_omissions', 'other'];
+const unavailableInventory = {
+  available: false, graph: {}, storage_paths: {}, storage_devices: {}, workloads: {}, shares: {}, native_api: {},
+};
+const sourceFindings = [
+  'docker_namespace_unresolved', 'docker_active_backing_saved_settings_unavailable', 'docker_storage_settings_unavailable',
+  'docker_disabled', 'docker_active_backing_unverified', 'docker_templates_unreadable', 'docker_templates_incomplete',
+  'vm_definitions_incomplete', 'vm_backing_or_network_unresolved', 'operator_catalog_unreadable', 'operator_catalog_invalid',
+  'operator_workloads_unavailable', 'proxy_catalog_unreadable', 'proxy_routes_unmatched', 'operator_workloads_unmatched',
+  'api_key_unavailable', 'api_version_unsupported', 'api_status_partial', 'api_status_unavailable',
+  'retained_last_complete', 'collector_unavailable',
+];
 const storageReasonLabels = new Map([
   ['invalid_path', msg('Invalid path')],
   ['outside_managed_storage', msg('Outside managed storage')],
@@ -86,10 +101,15 @@ function reasonField(row, aggregated = false) {
   return reason ? {reason} : {};
 }
 
+function reasonCounts(value) {
+  return histogram(value, ['not_reported', ...coverageReasonCodes]);
+}
+
 // No source object is serialized directly. Unknown fields are ignored even if
 // the gateway supplies them, and dynamic values must belong to known categories.
 export function projectDiagnosticSummary(value) {
-  if (!asRecord(value) || value.schema_version !== '1.0' || value.kind !== 'impactguard-diagnostics' || value.sanitized !== true) return null;
+  if (!asRecord(value) || !['1.0', '2.0'].includes(value.schema_version) ||
+      value.kind !== 'impactguard-diagnostics' || value.sanitized !== true) return null;
   const {environment, snapshot, inventory, discovery, history} = value;
   if (![environment, snapshot, inventory, discovery, history].every(asRecord) || !Array.isArray(value.coverage)) return null;
   if (!environmentModes.includes(environment.mode)) return null;
@@ -97,8 +117,11 @@ export function projectDiagnosticSummary(value) {
   const multipleBacking = inventory.storage_multiple_backing;
   const storageReasons = Object.entries(histogram(inventory.storage_unresolved_reasons, [...storageReasonLabels.keys()]))
     .filter(([, total]) => total > 0);
+  const extended = value.schema_version === '2.0';
+  const inventoryDetail = extended ? projectInventoryDetail(value.inventory_detail) : undefined;
+  const runtimeDetail = extended ? projectRuntimeDetail(value.runtime_detail) : undefined;
   return {
-    schema_version: '1.0',
+    schema_version: value.schema_version,
     kind: 'impactguard-diagnostics',
     sanitized: true,
     environment: {
@@ -117,6 +140,7 @@ export function projectDiagnosticSummary(value) {
       age: allowed(snapshot.age, ages),
       size: allowed(snapshot.size, ['empty', 'under_64kib', '64kib_to_1mib', '1mib_to_5mib', '5mib_and_over', 'unknown']),
       warning_count: count(snapshot.warning_count),
+      ...(extended ? {warning_types: histogram(snapshot.warning_types, warningTypes)} : {}),
     },
     coverage: asList(value.coverage, sources.length * coverageStates.length * ages.length * 2).map(row => ({
       source: allowed(row.source, sources),
@@ -125,6 +149,8 @@ export function projectDiagnosticSummary(value) {
       age: allowed(row.age, ages),
       count: count(row.count),
       ...reasonField(row, true),
+      ...(extended ? {reason_counts: reasonCounts(row.reason_counts)} : {}),
+      ...(extended && asRecord(row.source_findings) ? {source_findings: histogram(row.source_findings, sourceFindings)} : {}),
     })),
     inventory: {
       node_count: count(inventory.node_count),
@@ -136,6 +162,7 @@ export function projectDiagnosticSummary(value) {
       ...(storageReasons.length ? {storage_unresolved_reasons: Object.fromEntries(storageReasons)} : {}),
       quality: Object.fromEntries(qualityFields.map(field => [field, count(inventory.quality?.[field])])),
     },
+    ...(extended ? {inventory_detail: inventoryDetail ?? unavailableInventory} : {}),
     discovery: {
       runtime_state: allowed(discovery.runtime_state, ['ready', 'absent', 'rejected', 'unknown']),
       journal_state: allowed(discovery.journal_state, ['available', 'absent', 'rejected', 'invalid', 'unknown']),
@@ -144,11 +171,13 @@ export function projectDiagnosticSummary(value) {
         duration: allowed(attempt.duration, durations),
         outcome: allowed(attempt.outcome, ['succeeded', 'partial', 'unavailable', 'failed', 'timed_out', 'in_progress', 'unknown']),
         history_outcome: allowed(attempt.history_outcome, ['saved', 'failed', 'skipped', 'unknown']),
+        ...(extended ? projectAttemptScope(attempt.scope) : {}),
         sources: asList(attempt.sources, discoverySources.length).map(row => ({
           source: allowed(row.source, discoverySources),
           duration: allowed(row.duration, durations),
           outcome: allowed(row.outcome, ['complete', 'partial', 'unavailable', 'failed', 'timed_out', 'unknown']),
           ...reasonField(row),
+          ...(extended ? projectSourceMode(row) : {}),
         })),
       })),
     },
@@ -157,7 +186,27 @@ export function projectDiagnosticSummary(value) {
       snapshots: count(history.snapshots),
       unavailable: count(history.unavailable),
     },
+    ...(runtimeDetail ? {runtime_detail: runtimeDetail} : {}),
   };
+}
+
+function supportChecks(server) {
+  if (!server) return ['server_diagnostics_unavailable'];
+  const checks = [];
+  const snapshot = server.snapshot;
+  if (snapshot.state !== 'available') checks.push('snapshot_unavailable');
+  else if (snapshot.freshness === 'stale') checks.push('capture_or_source_stale');
+  if (snapshot.coverage_state === 'partial') checks.push('coverage_incomplete');
+  if (server.coverage.some(row => row.stale)) checks.push('retained_observations_present');
+  if (server.coverage.some(row => row.source === 'storage-path-resolution' &&
+      ['partial', 'unavailable'].includes(row.status))) checks.push('storage_path_coverage_incomplete');
+  if ((server.inventory.storage_resolution.unresolved ?? 0) > 0) checks.push('unresolved_storage_paths_present');
+  if (server.discovery.attempts.some(attempt => ['failed', 'timed_out'].includes(attempt.outcome))) checks.push('recent_capture_failures');
+  if (server.history.unavailable > 0) checks.push('history_entries_unavailable');
+  const watcher = server.runtime_detail?.watcher;
+  if (watcher?.state === 'stale') checks.push('watcher_stale');
+  if (watcher?.storage_pending || watcher?.mover_state === 'active') checks.push('storage_revalidation_pending');
+  return checks;
 }
 
 function durationBand(milliseconds) {
@@ -169,24 +218,51 @@ function scenarioSummary(report) {
   if (!asRecord(report)) return null;
   const findingsByRule = {};
   const findingsBySeverity = {};
+  const findingsByStatus = {};
   for (const row of asList(report.findings, 1_000)) {
     const rule = safeFindingRule(row.rule_id);
     const severity = allowed(row.severity, ['info', 'warning', 'blocker']);
+    const status = allowed(row.check_status, ['observed', 'inferred', 'unknown']);
     findingsByRule[rule] = (findingsByRule[rule] ?? 0) + 1;
     findingsBySeverity[severity] = (findingsBySeverity[severity] ?? 0) + 1;
+    findingsByStatus[status] = (findingsByStatus[status] ?? 0) + 1;
   }
+  const coverageLimitSources = {};
+  const coverageLimitReasons = {};
+  for (const row of asList(report.coverage_limits, 1_000)) {
+    const source = allowed(row.source, sources);
+    const reason = safeCoverageReason(row.reason) ?? 'not_reported';
+    coverageLimitSources[source] = (coverageLimitSources[source] ?? 0) + 1;
+    coverageLimitReasons[reason] = (coverageLimitReasons[reason] ?? 0) + 1;
+  }
+  const recovery = report.recovery;
+  const size = value => Array.isArray(value) ? count(value.length) : 0;
   return {
     scenario: allowed(report.scenario, scenarios),
+    resource_kind: allowed(report.selected?.kind, inventoryFields.resource_kinds),
     freshness: allowed(report.freshness, freshness),
     ...(freshness.includes(report.capture_freshness) ? {capture_freshness: report.capture_freshness} : {}),
     ...(completeness.includes(report.coverage_state) ? {coverage_state: report.coverage_state} : {}),
     risk: allowed(report.risk, ['low', 'moderate', 'high', 'critical', 'unknown']),
+    ...(Number.isInteger(report.risk_score) && report.risk_score >= 0 && report.risk_score <= 100 ? {risk_score: report.risk_score} : {}),
     observed_count: count(report.observed_count),
     inferred_count: count(report.inferred_count),
-    finding_count: Array.isArray(report.findings) ? count(report.findings.length) : 0,
+    finding_count: size(report.findings),
+    affected_by_kind: histogram(report.by_kind, inventoryFields.resource_kinds),
+    warning_count: size(report.warnings),
+    coverage_limit_sources: coverageLimitSources,
+    coverage_limit_reasons: coverageLimitReasons,
     findings_by_rule: findingsByRule,
     findings_by_severity: findingsBySeverity,
+    findings_by_check_status: findingsByStatus,
     details_limited: report.details_limited === true,
+    ...(asRecord(recovery) ? {recovery: {
+      readiness: allowed(recovery.readiness, ['unknown', 'backup_present_unverified', 'verified_restore']),
+      ordered_components: size(recovery.restore_order),
+      unresolved_components: size(recovery.unresolved_order),
+      external_prerequisites: size(recovery.external_prerequisites),
+      checks: size(recovery.checks),
+    }} : {}),
   };
 }
 
@@ -291,24 +367,30 @@ export function createDiagnostics(root, request) {
   const storageUnresolved = lookup('diagnostic-storage-unresolved');
   const storageReasons = lookup('diagnostic-storage-reasons');
   const recentOperations = [];
+  const detail = createBrowserDiagnostics(root);
   let server = null;
   let snapshotStatus = null;
   let activeScenario = null;
+  let lastScenario = null;
   let loaded = false;
   let loading = false;
   let needsReload = true;
 
   function serializedBundle() {
     return JSON.stringify({
-      schema_version: '1.0',
+      schema_version: '2.0',
       kind: 'impactguard-support-bundle',
       sanitized: true,
+      privacy: {profile: 'anonymous_aggregate', identifier_policy: 'omitted', timestamps: 'relative_bands', browser_scope: 'current_page'},
       server_status: server ? 'available' : 'unavailable',
+      checks: supportChecks(server),
       server,
       browser: {
         environment: browserEnvironment(root),
         operations: recentOperations,
+        detail: detail.snapshot(),
         ...(activeScenario ? {scenario: activeScenario} : {}),
+        ...(!activeScenario && lastScenario ? {last_scenario: lastScenario} : {}),
       },
     }, null, 2) + '\n';
   }
@@ -419,7 +501,11 @@ export function createDiagnostics(root, request) {
     try {
       const [support, details] = await Promise.allSettled([request('diagnostics', signal), request('status', signal)]);
       server = support.status === 'fulfilled' ? projectDiagnosticSummary(support.value) : null;
-      if (support.status === 'fulfilled' && !server) record('diagnostics', 'invalid_response', performance.now() - started);
+      if (support.status === 'fulfilled' && !server) {
+        const elapsed = performance.now() - started;
+        record('diagnostics', 'invalid_response', elapsed);
+        detail.validation('diagnostics', 'invalid_response');
+      }
       snapshotStatus = details.status === 'fulfilled' && asRecord(details.value) ? details.value : null;
     } finally {
       loading = false;
@@ -446,6 +532,7 @@ export function createDiagnostics(root, request) {
     if (file) downloadBundle(root, file);
   });
   return {
+    detail,
     open() {
       if (needsReload) void load();
       else render();
@@ -457,6 +544,7 @@ export function createDiagnostics(root, request) {
     record,
     setScenario(report) {
       activeScenario = scenarioSummary(report);
+      if (activeScenario) lastScenario = activeScenario;
       updatePreview();
     },
   };

@@ -184,6 +184,8 @@ export function safeCoverageReason(value) {
   return reasonLabels.has(value) ? value : undefined;
 }
 
+export const coverageReasonCodes = Object.freeze([...reasonLabels.keys()]);
+
 export function coverageReasonLabel(value) {
   if (value === 'multiple') return t('Multiple recorded reasons');
   return reasonLabels.has(value) ? t(reasonLabels.get(value)) : undefined;

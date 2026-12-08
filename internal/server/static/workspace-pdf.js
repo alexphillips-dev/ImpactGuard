@@ -175,7 +175,7 @@ export async function renderWorkspacePDF({title, facts, blocks}) {
   return createPDF(pages);
 }
 
-export function bindWorkspacePDF(button, status, capture, filename) {
+export function bindWorkspacePDF(button, status, capture, filename, onResult) {
   let busy = false;
   let ready = false;
   const update = () => { button.disabled = busy || !ready; };
@@ -196,8 +196,10 @@ export function bindWorkspacePDF(button, status, capture, filename) {
       link.remove();
       setTimeout(() => URL.revokeObjectURL(url), 1000);
       status.hidden = true;
+      onResult?.('download_started');
     } catch {
       status.textContent = t('Could not create the PDF. Try again.');
+      onResult?.('failed');
     } finally {
       busy = false;
       update();

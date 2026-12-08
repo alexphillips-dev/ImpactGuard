@@ -1,4 +1,4 @@
-export function watchNativeActivity({eventURL, request, update}) {
+export function watchNativeActivity({eventURL, request, update, detail}) {
   let timer;
   let pending;
   let subscription;
@@ -19,7 +19,7 @@ export function watchNativeActivity({eventURL, request, update}) {
   async function poll() {
     const requestToken = new AbortController();
     pending = requestToken;
-    const timeout = setTimeout(() => requestToken.abort(), 7000);
+    const timeout = setTimeout(() => requestToken.abort(new DOMException('Activity check timed out', 'TimeoutError')), 7000);
     try {
       const result = await request(requestToken.signal);
       if (active && pending === requestToken && !requestToken.signal.aborted) update(result);
@@ -43,6 +43,7 @@ export function watchNativeActivity({eventURL, request, update}) {
     wakeAgain = false;
     subscription?.close();
     subscription = undefined;
+    detail?.transport('paused');
   }
 
   function visibilityChanged() {
@@ -54,10 +55,16 @@ export function watchNativeActivity({eventURL, request, update}) {
     active = true;
     if (eventURL === '/sub/impactguard-capture' && typeof EventSource === 'function') {
       subscription = new EventSource(eventURL);
+      detail?.transport('connecting');
+      subscription.addEventListener('open', () => detail?.transport('connected'));
+      subscription.addEventListener('error', () => detail?.transport('retrying'));
       subscription.addEventListener('message', event => {
-        if (event.data === 'ready') wake();
+        if (event.data === 'ready') {
+          detail?.event('sse_notification');
+          wake();
+        }
       });
-    }
+    } else detail?.transport('polling');
     schedule(0);
   }
 
@@ -67,19 +74,29 @@ export function watchNativeActivity({eventURL, request, update}) {
   visibilityChanged();
 }
 
-export async function finishNativeCapture(result, fetchTask, signal) {
+export async function finishNativeCapture(result, fetchTask, signal, onTask) {
   if (result?.status === 'ok') return result;
   if (result?.status !== 'queued' || !/^[0-9a-f]{13}$/.test(result.task_id ?? '')) {
+    onTask?.('invalid');
     throw new TypeError('Unexpected native capture response.');
   }
+  onTask?.('queued');
   while (!signal.aborted) {
     const task = await fetchTask(result.task_id, signal);
     signal.throwIfAborted();
-    if (task?.task_id !== result.task_id) throw new TypeError('Unexpected native capture task.');
+    if (task?.task_id !== result.task_id) {
+      onTask?.('invalid');
+      throw new TypeError('Unexpected native capture task.');
+    }
     if (task.status === 'done') {
+      onTask?.(typeof task.warning === 'string' && task.warning.trim() ? 'warning' : 'done');
       return {status: 'ok', ...(typeof task.warning === 'string' ? {warning: task.warning} : {})};
     }
-    if (!['queued', 'running'].includes(task?.status)) throw new Error('Native capture did not complete.');
+    if (!['queued', 'running'].includes(task?.status)) {
+      onTask?.(task.status === 'error' ? 'error' : 'invalid');
+      throw new Error('Native capture did not complete.');
+    }
+    onTask?.(task.status);
     await new Promise(resolve => setTimeout(resolve, 1000));
   }
   throw signal.reason;
