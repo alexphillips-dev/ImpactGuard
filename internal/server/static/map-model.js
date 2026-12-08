@@ -38,13 +38,15 @@ export function projectMap(index, edges, selected, filter, trace, highlighted) {
   const nodes = new Map();
   const visible = new Map();
   const active = new Set();
-  if (!index.nodes.has(selected)) return {nodes, edges: [], active};
+  const reachable = {dependents: new Set(), prerequisites: new Set()};
+  if (!index.nodes.has(selected)) return {nodes, edges: [], active, reachable};
 
   nodes.set(selected, {node: index.nodes.get(selected), layer: 0});
   // Walk each direction separately so a shared prerequisite never brings in unrelated peers.
   for (const [start, end, step] of [['to', 'from', -1], ['from', 'to', 1]]) {
     const queue = [{id: selected, layer: 0}];
-    const visited = new Set([selected]);
+    const visited = step < 0 ? reachable.dependents : reachable.prerequisites;
+    visited.add(selected);
     for (const {id, layer} of queue) {
       for (const edge of index.connected.get(id) ?? []) {
         if (edge[start] !== id || visited.has(edge[end]) || !matchingEdge(edge, filter)) continue;
@@ -96,7 +98,29 @@ export function projectMap(index, edges, selected, filter, trace, highlighted) {
   const ranked = [...visible].sort(([a, edgeA], [b, edgeB]) => {
     return priority(a, edgeA) - priority(b, edgeB) || a.localeCompare(b);
   });
-  return {nodes: new Map(orderedNodes), edges: ranked, active};
+  return {nodes: new Map(orderedNodes), edges: ranked, active, reachable};
+}
+
+export function groupRelationships(projection, selected) {
+  const {prerequisites, dependents} = projection.reachable;
+  const groups = {
+    prerequisites: {direct: [], indirect: []},
+    dependents: {direct: [], indirect: []},
+    other: [],
+  };
+  for (const entry of projection.edges) {
+    const [, {from, to}] = entry;
+    if (from === selected) groups.prerequisites.direct.push(entry);
+    else if (to === selected) groups.dependents.direct.push(entry);
+    else {
+      const prerequisite = prerequisites.has(from) && prerequisites.has(to);
+      const dependent = dependents.has(from) && dependents.has(to);
+      // Preserve cross-links and links reachable in both directions exactly once.
+      if (prerequisite === dependent) groups.other.push(entry);
+      else groups[prerequisite ? 'prerequisites' : 'dependents'].indirect.push(entry);
+    }
+  }
+  return groups;
 }
 
 export function layoutMap(nodes, slots, widths) {

@@ -2,11 +2,13 @@ import {backendText} from './backend-text.js';
 import {coverageReasonLabel, coverageSourceLabel, coverageStateLabel, dateText, displayLabel, evidenceSourceLabel} from './explorer.js';
 import {direction, locale, number, p, t} from './i18n.js';
 import {element, kindLabel} from './presentation.js';
-import {cardHeight, compareNodes, edgeKey, exactEdgeIndex, layoutMap, minCardWidth, projectMap} from './map-model.js';
+import {cardHeight, compareNodes, edgeKey, exactEdgeIndex, groupRelationships, layoutMap, minCardWidth, projectMap} from './map-model.js';
 import {createMapViewport, maxMapScale} from './map-viewport.js';
 
 const svgNS = 'http://www.w3.org/2000/svg';
 const narrowScreen = '(max-width: 760px)';
+const stackedInspector = '(max-width: 1100px)';
+const containerOutline = 'M10 2l8 4.5v8.5l-8 4.5-8-4.5V6.5z M2 6.5l8 4.5 8-4.5 M10 11v8.5';
 const labelTop = 22;
 const labelRightPadding = 10;
 const arrowLength = 12;
@@ -139,10 +141,13 @@ function connection(from, to, offset) {
 
 export function createDependencyMap(root, {selectComponent, containerIconURL}) {
   const find = id => root.querySelector(`#${id}`);
+  const topology = find('map-topology');
   const diagram = find('map-diagram');
   const svg = find('network-svg');
   const plot = find('network-plot');
   const evidence = find('map-evidence');
+  const inspector = find('map-inspector');
+  const evidenceHeading = find('map-evidence-heading');
   const graphList = find('graph-alternative');
   const peerList = find('graph-components');
   const relationshipList = find('graph-relations');
@@ -154,6 +159,7 @@ export function createDependencyMap(root, {selectComponent, containerIconURL}) {
   const zoomIn = find('map-zoom-in');
   const zoomStatus = find('map-zoom-status');
   const media = window.matchMedia(narrowScreen);
+  const compactList = window.matchMedia(stackedInspector);
   const modeButtons = [...find('map-mode').querySelectorAll('[data-map-mode]')];
   const slots = new Map();
   const controls = new Map();
@@ -215,6 +221,10 @@ export function createDependencyMap(root, {selectComponent, containerIconURL}) {
     return t('{name} · {kind}', {name: node.name, kind: kindLabel(node.kind)});
   }
 
+  function containerArtwork(node) {
+    if (containerIconURL && /^[A-Za-z0-9][A-Za-z0-9_.-]{0,245}$/.test(node.name)) return containerIconURL(node.name);
+  }
+
   function controlsFor(type, key, control) {
     const id = `${type}:${key}`;
     if (!controls.has(id)) controls.set(id, []);
@@ -223,16 +233,17 @@ export function createDependencyMap(root, {selectComponent, containerIconURL}) {
 
   function syncInspection() {
     for (const [key, matches] of controls) {
-      const pressed = inspection && key === `${inspection.type}:${inspection.key}`;
+      const pressed = inspection && (key === `${inspection.type}:${inspection.key}`
+        || (!graphList.hidden && inspection.listRow && key === `edge:${inspection.listRow}`));
       for (const match of matches) match.setAttribute('aria-pressed', String(Boolean(pressed)));
     }
   }
 
-  function inspect(type, key, moveFocus = false) {
-    inspection = {type, key};
+  function inspect(type, key, moveFocus = false, listRow) {
+    inspection = {type, key, listRow};
     syncInspection();
     renderEvidence();
-    if (moveFocus) find('map-evidence-heading').focus();
+    if (moveFocus) evidenceHeading.focus();
   }
 
   function focusComponent(id, restoreFocus) {
@@ -285,15 +296,15 @@ export function createDependencyMap(root, {selectComponent, containerIconURL}) {
     group.append(svgElement('rect', {width: position.width, height: cardHeight, rx: 7, class: 'map-node-box', 'aria-hidden': true}));
     if (node.kind === 'container') {
       const fallback = svgElement('path', {
-        class: 'map-node-icon-fallback', transform: 'translate(10 14)',
-        d: 'M10 2l8 4.5v8.5l-8 4.5-8-4.5V6.5z M2 6.5l8 4.5 8-4.5 M10 11v8.5', 'aria-hidden': true,
+        class: 'map-node-icon-fallback', transform: 'translate(10 14)', d: containerOutline, 'aria-hidden': true,
       });
       group.append(fallback);
-      if (containerIconURL && /^[A-Za-z0-9][A-Za-z0-9_.-]{0,245}$/.test(node.name)) {
+      const artwork = containerArtwork(node);
+      if (artwork) {
         const icon = svgElement('image', {x: 10, y: 14, width: 21, height: 21, class: 'map-node-icon', 'aria-hidden': true});
         icon.addEventListener('load', () => fallback.setAttribute('visibility', 'hidden'), {once: true});
         icon.addEventListener('error', () => icon.remove(), {once: true});
-        icon.setAttribute('href', containerIconURL(node.name));
+        icon.setAttribute('href', artwork);
         group.append(icon);
       }
     } else {
@@ -393,47 +404,130 @@ export function createDependencyMap(root, {selectComponent, containerIconURL}) {
     if (layout.positions.size) viewport.setBounds(diagramBounds());
   }
 
-  function renderList() {
-    const lanes = element('div', undefined, 'map-list-lanes');
-    for (const [label, sign] of [[t('Dependents'), -1], [t('Selected component'), 0], [t('Prerequisites'), 1]]) {
-      const column = element('div');
-      const list = element('ul');
-      column.append(element('h3', label), list);
-      let count = 0;
-      for (const [id, {node, layer}] of projection.nodes) {
-        if (Math.sign(layer) !== sign) continue;
-        count += 1;
-        const item = element('li');
-        const label = nodeName(node);
-        const entry = button(stale(nodeSources(node)) ? t('{label} · stale', {label}) : label,
-          () => inspect('node', id, media.matches), 'component-button');
-        entry.dataset.nodeId = id;
-        entry.dataset.layer = layer;
-        entry.dataset.anchor = String(id === selection);
-        entry.dataset.highlighted = String(highlightedNodes.has(id));
-        controlsFor('node', id, entry);
-        item.append(entry);
-        list.append(item);
+  function listResource(node) {
+    const resource = element('span', undefined, 'map-list-resource');
+    resource.dataset.kind = node.kind;
+    const name = element('bdi', node.name, 'map-list-name');
+    resource.append(name, element('span', kindLabel(node.kind), 'map-list-kind'));
+    return resource;
+  }
+
+  function listHeader(groups) {
+    const node = index.nodes.get(selection);
+    const header = element('div', undefined, 'map-list-header');
+    const selected = button(undefined, () => inspect('node', node.id, compactList.matches, null), 'component-button map-list-anchor');
+    Object.assign(selected.dataset, {nodeId: selection, anchor: 'true', layer: '0'});
+    selected.setAttribute('aria-controls', inspector.id);
+    controlsFor('node', selection, selected);
+    if (node.kind === 'container') {
+      const logo = element('span', undefined, 'map-list-artwork');
+      logo.setAttribute('aria-hidden', 'true');
+      const fallback = svgElement('svg', {viewBox: '0 0 20 20'});
+      fallback.append(svgElement('path', {class: 'map-node-icon-fallback', d: containerOutline}));
+      logo.append(fallback);
+      const artwork = containerArtwork(node);
+      if (artwork) {
+        const image = element('img');
+        image.alt = '';
+        image.width = image.height = 32;
+        image.addEventListener('load', () => fallback.setAttribute('hidden', ''), {once: true});
+        image.addEventListener('error', () => image.remove(), {once: true});
+        image.src = artwork;
+        logo.append(image);
       }
-      if (sign !== 0 && !count) list.append(element('li', t('None shown'), 'impact-note'));
-      lanes.append(column);
+      selected.append(logo);
     }
-    peerList.replaceChildren(lanes);
-    relationshipList.replaceChildren();
-    for (const [key, edge] of projection.edges) {
-      const isStale = stale(edgeSources(edge));
-      const row = element('li');
-      const label = edgeName(edge);
-      const entry = button(isStale ? t('{label} · stale', {label}) : label, () => inspect('edge', key, media.matches), 'component-button');
-      Object.assign(entry.dataset, {
-        edgeFrom: edge.from, edgeTo: edge.to, edgeRelation: edge.relation, confidence: confidenceOf(edge),
-        stale: String(isStale), highlighted: String(highlights.has(key)), activePath: String(projection.active.has(key)),
-      });
-      controlsFor('edge', key, entry);
-      row.append(entry);
-      relationshipList.append(row);
+    const identity = element('span', undefined, 'map-list-identity');
+    identity.append(element('span', t('Selected component'), 'map-list-caption'), listResource(node));
+    if (stale(nodeSources(node))) identity.append(element('span', t('Stale evidence'), 'map-status map-status-stale'));
+    selected.append(identity);
+    const counts = element('dl', undefined, 'map-list-counts');
+    for (const [label, {direct, indirect}] of [[t('Prerequisites'), groups.prerequisites], [t('Dependents'), groups.dependents]]) {
+      const metric = element('div');
+      metric.append(element('dt', label), element('dd', [
+        t('{label} ({count})', {label: t('Direct'), count: direct.length}),
+        t('{label} ({count})', {label: t('Indirect'), count: indirect.length}),
+      ].join(' · ')));
+      counts.append(metric);
     }
-    if (!projection.edges.length) relationshipList.append(element('li', t('No matching relationships in this view.'), 'impact-note'));
+    header.append(selected, counts);
+    return header;
+  }
+
+  function listRelationship([key, edge], direct) {
+    const isStale = stale(edgeSources(edge));
+    const label = edgeName(edge);
+    const confidence = confidenceOf(edge);
+    const entry = button(undefined, () => inspect('edge', key, compactList.matches), 'component-button map-list-row');
+    entry.setAttribute('aria-label', isStale ? t('{label} · stale', {label}) : label);
+    entry.setAttribute('aria-controls', inspector.id);
+    Object.assign(entry.dataset, {
+      edgeFrom: edge.from, edgeTo: edge.to, edgeRelation: edge.relation, confidence,
+      stale: String(isStale), highlighted: String(highlights.has(key)), activePath: String(projection.active.has(key)),
+    });
+    const from = index.nodes.get(edge.from);
+    const to = index.nodes.get(edge.to);
+    if (direct) entry.append(listResource(edge.from === selection ? to : from));
+    else {
+      const route = element('span', undefined, 'map-list-route');
+      const arrow = element('span', direction === 'rtl' ? '←' : '→', 'map-list-arrow');
+      arrow.setAttribute('aria-hidden', 'true');
+      route.append(listResource(from), arrow, listResource(to));
+      entry.append(route);
+    }
+    entry.append(element('span', kindLabel(edge.relation), 'map-list-relation'));
+    const status = element('span', undefined, 'map-list-confidence');
+    status.append(element('span', displayLabel(confidence), `map-status confidence-${confidence}`));
+    if (confidence === 'inferred' && edge.relation === 'hosted_on' && from.kind === 'storage_path'
+      && from.attributes?.storage_resolution === 'virtual_share') status.append(element('span', t('Possible backing'), 'map-list-caption'));
+    if (isStale) status.append(element('span', t('Stale evidence'), 'map-status map-status-stale'));
+    entry.append(status);
+    controlsFor('edge', key, entry);
+    const row = element('li');
+    row.append(entry);
+    return row;
+  }
+
+  function listRows(entries, depth, label) {
+    const group = element('div', undefined, 'map-list-group');
+    group.dataset.depth = depth;
+    if (label) group.append(element('h4', t('{label} ({count})', {label, count: entries.length})));
+    const list = element('ul', undefined, 'map-list-rows');
+    list.setAttribute('role', 'list');
+    for (const entry of entries) list.append(listRelationship(entry, depth === 'direct'));
+    group.append(list);
+    return group;
+  }
+
+  function renderList() {
+    const groups = groupRelationships(projection, selection);
+    peerList.replaceChildren(listHeader(groups));
+    const relationships = document.createDocumentFragment();
+    const columnLabels = () => {
+      const labels = element('div', undefined, 'map-list-columns');
+      labels.setAttribute('aria-hidden', 'true');
+      for (const text of [t('Resource'), t('Relationship'), t('Confidence')]) labels.append(element('span', text));
+      return labels;
+    };
+    for (const [key, label] of [['prerequisites', t('Prerequisites')], ['dependents', t('Dependents')]]) {
+      const {direct, indirect} = groups[key];
+      const section = element('section', undefined, 'map-list-section');
+      section.dataset.direction = key;
+      section.append(element('h3', label));
+      if (direct.length || indirect.length) {
+        section.append(columnLabels());
+        if (direct.length) section.append(listRows(direct, 'direct', t('Direct')));
+        if (indirect.length) section.append(listRows(indirect, 'indirect', t('Indirect')));
+      } else section.append(element('p', t('None shown'), 'map-list-caption'));
+      relationships.append(section);
+    }
+    if (groups.other.length) {
+      const other = element('section', undefined, 'map-list-section');
+      other.dataset.direction = 'other';
+      other.append(element('h3', t('Other relationships')), columnLabels(), listRows(groups.other, 'other'));
+      relationships.append(other);
+    }
+    relationshipList.replaceChildren(relationships);
   }
 
   function sourceDetails(parent, sources) {
@@ -473,6 +567,15 @@ export function createDependencyMap(root, {selectComponent, containerIconURL}) {
     if (list.children.length) content.append(list);
     if ((edge.evidence?.length ?? 0) > 12) {
       content.append(element('p', p('{count} additional evidence record.', '{count} additional evidence records.', edge.evidence.length - 12)));
+    }
+    if (!graphList.hidden) {
+      const actions = element('div', undefined, 'map-inspector-actions');
+      for (const id of new Set([edge.from, edge.to])) {
+        const control = button(nodeName(index.nodes.get(id)), () => inspect('node', id, true, edgeKey(edge)), 'component-button');
+        control.dir = 'auto';
+        actions.append(control);
+      }
+      content.append(actions);
     }
     return content;
   }
@@ -533,7 +636,24 @@ export function createDependencyMap(root, {selectComponent, containerIconURL}) {
     return content;
   }
 
+  function placeInspector() {
+    let host = topology;
+    if (!graphList.hidden && compactList.matches) {
+      // Keep the same inspector with the activated row, including when inspecting either endpoint.
+      const key = inspection?.type === 'edge' ? inspection.key : inspection?.listRow;
+      const [row] = controls.get(`edge:${key}`) ?? [];
+      if (row) host = row.parentElement;
+      else if (inspection?.listRow === null) host = peerList;
+    }
+    if (inspector.parentElement !== host) {
+      const focused = inspector.contains(document.activeElement) ? document.activeElement : null;
+      host.append(inspector);
+      focused?.focus({preventScroll: true});
+    }
+  }
+
   function renderEvidence() {
+    placeInspector();
     const node = inspection?.type === 'node' ? index.nodes.get(inspection.key) : null;
     const edge = inspection?.type === 'edge' ? edges.get(inspection.key) : null;
     evidence.replaceChildren(node ? renderNodeEvidence(node) : edge ? renderEdgeEvidence(edge)
@@ -621,7 +741,8 @@ export function createDependencyMap(root, {selectComponent, containerIconURL}) {
   function setVisibility() {
     const view = mode ?? display;
     const hasSelection = index.nodes.has(selection);
-    find('map-topology').hidden = view === 'overview';
+    topology.hidden = view === 'overview';
+    topology.dataset.view = view;
     overview.hidden = view !== 'overview';
     diagram.hidden = !hasSelection || view !== 'diagram';
     svg.toggleAttribute('hidden', diagram.hidden);
@@ -665,6 +786,8 @@ export function createDependencyMap(root, {selectComponent, containerIconURL}) {
     confidence.disabled = !visibleCount;
     relation.disabled = !visibleCount;
     if (inspection?.type === 'node' && !projection.nodes.has(inspection.key)) inspection = selection ? {type: 'node', key: selection} : null;
+    const listRow = inspection?.type === 'edge' ? inspection.key : inspection?.listRow;
+    if (!graphList.hidden && listRow && !controls.has(`edge:${listRow}`)) inspection = {type: 'node', key: selection};
     syncInspection();
     renderEvidence();
     renderImpacts();
@@ -755,7 +878,7 @@ export function createDependencyMap(root, {selectComponent, containerIconURL}) {
     inspection = {type: 'impact', key: id};
     if (mode === 'overview') mode = display;
     renderTopology();
-    find('map-evidence-heading').focus();
+    evidenceHeading.focus();
     return true;
   }
 
@@ -771,6 +894,7 @@ export function createDependencyMap(root, {selectComponent, containerIconURL}) {
     display = media.matches ? 'list' : 'diagram';
     renderTopology();
   });
+  compactList.addEventListener('change', placeInspector);
   for (const input of [confidence, relation]) input.addEventListener('change', renderTopology);
   zoomOut.addEventListener('click', () => viewport.zoomBy(0.8));
   zoomIn.addEventListener('click', () => viewport.zoomBy(1.25));

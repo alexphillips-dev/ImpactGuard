@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026.12.08.21 — Relationship explorer in List view
+
+List view groups direct and indirect prerequisites and dependents, displays complete resource names, and opens evidence from each relationship. See the [release notes](docs/releases/2026.12.08.21.md).
+
 ## 2026.12.08.20 — Impact reports with all sections visible
 
 Potential impact shows its counts, evidence, preflight checks, recovery checklist, warnings, and download controls directly in the report. See the [release notes](docs/releases/2026.12.08.20.md).

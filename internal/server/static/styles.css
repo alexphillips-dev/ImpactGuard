@@ -360,12 +360,12 @@ html:not(:where(.Theme--white, .Theme--black, .Theme--azure, .Theme--gray)) #imp
 }
 #impactguard-app #network-svg { display: block; width: 100%; height: 100%; overflow: hidden; }
 #impactguard-app .map-node-box { fill: var(--ig-panel); stroke: var(--ig-control-border); stroke-width: 1.25; }
-#impactguard-app .map-node[data-kind="container"] { --ig-kind-label: var(--ig-kind-container); }
-#impactguard-app .map-node[data-kind="storage_path"] { --ig-kind-label: var(--ig-kind-storage-path); }
-#impactguard-app .map-node[data-kind="network"] { --ig-kind-label: var(--ig-kind-network); }
-#impactguard-app .map-node[data-kind="share"] { --ig-kind-label: var(--ig-kind-share); }
-#impactguard-app .map-node[data-kind="pool"] { --ig-kind-label: var(--ig-kind-pool); }
-#impactguard-app .map-node[data-kind="disk"] { --ig-kind-label: var(--ig-kind-disk); }
+#impactguard-app :is(.map-node, .map-list-resource)[data-kind="container"] { --ig-kind-label: var(--ig-kind-container); }
+#impactguard-app :is(.map-node, .map-list-resource)[data-kind="storage_path"] { --ig-kind-label: var(--ig-kind-storage-path); }
+#impactguard-app :is(.map-node, .map-list-resource)[data-kind="network"] { --ig-kind-label: var(--ig-kind-network); }
+#impactguard-app :is(.map-node, .map-list-resource)[data-kind="share"] { --ig-kind-label: var(--ig-kind-share); }
+#impactguard-app :is(.map-node, .map-list-resource)[data-kind="pool"] { --ig-kind-label: var(--ig-kind-pool); }
+#impactguard-app :is(.map-node, .map-list-resource)[data-kind="disk"] { --ig-kind-label: var(--ig-kind-disk); }
 #impactguard-app :is(.map-kind-dot, .map-node-kind) { fill: var(--ig-kind-label, var(--ig-muted)); }
 #impactguard-app .map-node-kind { font-size: 10px; font-weight: 650; }
 #impactguard-app .map-node-name {
@@ -421,11 +421,73 @@ html:not(:where(.Theme--white, .Theme--black, .Theme--azure, .Theme--gray)) #imp
   font-size: 12px;
 }
 #impactguard-app .map-overview-items > * { max-width: 100%; }
-#impactguard-app .graph-alternative { margin: 0 14px; border: 1px solid var(--ig-border); border-radius: 8px; padding: 12px; background: var(--ig-inset); }
-#impactguard-app .graph-alternative h3 { margin: 0 0 6px; font-size: 13px; }
-#impactguard-app .map-list-lanes { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 155px), 1fr)); gap: 12px; }
-#impactguard-app :is(.map-list-lanes ul, #graph-relations, .map-overview-items, .map-path-steps) { display: grid; gap: 5px; margin: 0 0 10px; padding: 0; list-style: none; }
-#impactguard-app :is(.map-list-lanes li, #graph-relations li, .map-overview-items li) { min-width: 0; }
+#impactguard-app .graph-alternative { container: relationship-list / inline-size; margin: 0 14px; min-width: 0; }
+#impactguard-app .map-list-header {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, auto);
+  align-items: center;
+  gap: 12px;
+  padding: 12px;
+  border: 1px solid var(--ig-border);
+  border-radius: 9px;
+  background: var(--ig-inset);
+}
+#impactguard-app .map-list-anchor.component-button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  min-block-size: 52px;
+  padding: 6px 9px;
+}
+#impactguard-app .map-list-artwork { display: grid; place-items: center; flex: 0 0 32px; width: 32px; height: 32px; }
+#impactguard-app .map-list-artwork > :is(svg, img) { grid-area: 1 / 1; width: 32px; height: 32px; object-fit: contain; }
+#impactguard-app .map-list-identity { min-width: 0; }
+#impactguard-app .map-list-anchor .map-list-name { font-size: 16px; }
+#impactguard-app .map-list-caption { color: var(--ig-muted); font-size: 12px; }
+#impactguard-app .map-list-counts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin: 0; }
+#impactguard-app .map-list-counts > div { border-inline-start: 1px solid var(--ig-border); padding-inline-start: 10px; min-width: 0; }
+#impactguard-app .map-list-counts dt { color: var(--ig-text); font-weight: 700; text-align: start; }
+#impactguard-app .map-list-counts dd { margin: 2px 0 0; color: var(--ig-muted); font-size: 12px; }
+#impactguard-app .map-list-counts :is(dt, dd) { overflow-wrap: anywhere; }
+#impactguard-app #graph-relations { display: grid; gap: 12px; margin-top: 12px; }
+#impactguard-app .map-list-section { border: 1px solid var(--ig-border); border-radius: 9px; padding: 10px 12px; background: var(--ig-inset); min-width: 0; }
+#impactguard-app .map-list-section h3 { margin: 0 0 4px; font-size: 15px; }
+#impactguard-app .map-list-section h4 { margin: 0 0 5px; color: var(--ig-muted); font-size: 12px; }
+#impactguard-app .map-list-section > p { margin: 0; }
+#impactguard-app .map-list-group { margin-top: 8px; }
+#impactguard-app :is(.map-list-columns, .map-list-row) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(86px, 20%) minmax(82px, 20%);
+  gap: 6px 12px;
+  align-items: center;
+}
+#impactguard-app .map-list-columns { border-bottom: 1px solid var(--ig-border); padding: 5px 11px; font-size: 12px; color: var(--ig-muted); }
+#impactguard-app .map-list-row.component-button { width: 100%; min-block-size: 46px; padding: 7px 10px; border-color: var(--ig-border); }
+#impactguard-app .map-list-row.component-button[aria-pressed="true"] { border-color: var(--ig-accent); background: var(--ig-selected); }
+#impactguard-app .map-list-row:is([data-highlighted="true"], [data-active-path="true"]) { box-shadow: inset 2px 0 var(--ig-accent); }
+#impactguard-app .map-list-row:dir(rtl):is([data-highlighted="true"], [data-active-path="true"]) { box-shadow: inset -2px 0 var(--ig-accent); }
+#impactguard-app .map-list-resource { display: grid; min-width: 0; }
+#impactguard-app .map-list-name { font-weight: 650; overflow-wrap: anywhere; text-align: start; }
+#impactguard-app .map-list-kind { color: var(--ig-kind-label, var(--ig-muted)); font-size: 12px; font-weight: 650; }
+#impactguard-app .map-list-route { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; gap: 7px; min-width: 0; }
+#impactguard-app .map-list-arrow { color: var(--ig-muted); }
+#impactguard-app .map-list-relation { font-size: 13px; }
+#impactguard-app .map-list-confidence { display: flex; align-items: start; flex-direction: column; gap: 4px; }
+#impactguard-app .map-list-confidence .confidence-inferred { background: var(--ig-warning-surface); color: var(--ig-warning); }
+#impactguard-app :is(.map-list-rows, .map-overview-items, .map-path-steps) { display: grid; gap: 5px; margin: 0 0 10px; padding: 0; list-style: none; }
+#impactguard-app .map-list-rows { margin: 0; }
+#impactguard-app :is(.map-list-rows li, .map-overview-items li) { min-width: 0; }
+@container relationship-list (max-width: 520px) {
+  #impactguard-app .map-list-header { grid-template-columns: minmax(0, 1fr); }
+  #impactguard-app .map-list-columns { display: none; }
+  #impactguard-app .map-list-row { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  #impactguard-app .map-list-row > :first-child { grid-column: 1 / -1; }
+  #impactguard-app .map-list-route { grid-template-columns: minmax(0, 1fr); gap: 3px; }
+  #impactguard-app .map-list-arrow { justify-self: start; transform: rotate(90deg); }
+  #impactguard-app .map-list-arrow:dir(rtl) { transform: rotate(-90deg); }
+  #impactguard-app .map-list-confidence { justify-self: end; align-items: end; text-align: end; }
+}
 #impactguard-app .component-button {
   border: 1px solid var(--ig-control-border);
   border-radius: 6px;
@@ -437,13 +499,21 @@ html:not(:where(.Theme--white, .Theme--black, .Theme--azure, .Theme--gray)) #imp
 }
 #impactguard-app .component-button:hover { background: var(--ig-hover); }
 #impactguard-app .component-button[aria-pressed="true"] { border-color: var(--ig-accent); color: var(--ig-text); }
-#impactguard-app .map-list-lanes .component-button, #impactguard-app #graph-relations .component-button { width: 100%; }
-#impactguard-app #graph-relations .component-button[data-highlighted="true"] { border-inline-start: 3px solid var(--ig-accent); }
 #impactguard-app .map-inspector {
   min-width: 0;
   padding: 12px 14px;
   border-inline-start: 1px solid var(--ig-border);
   background: var(--ig-inset);
+}
+#impactguard-app .graph-alternative .map-inspector { margin-top: 5px; border: 1px solid var(--ig-border); border-radius: 7px; background: var(--ig-panel); }
+@media (min-width: 1101px) {
+  #impactguard-app .map-topology[data-view="list"] > .map-inspector {
+    align-self: start;
+    position: sticky;
+    inset-block-start: 12px;
+    max-block-size: calc(100vh - 24px);
+    overflow: auto;
+  }
 }
 #impactguard-app .map-inspector h3, #impactguard-app .map-impacts h3 { margin: 0 0 6px; font-size: 14px; }
 #impactguard-app .map-inspector h4, #impactguard-app .map-overview h3 { margin: 0 0 5px; color: var(--ig-text); font-size: 15px; overflow-wrap: anywhere; }
@@ -452,6 +522,7 @@ html:not(:where(.Theme--white, .Theme--black, .Theme--azure, .Theme--gray)) #imp
 #impactguard-app .map-inspector .map-evidence-list strong { color: var(--ig-text); }
 #impactguard-app .map-inspector .map-inspector-actions, #impactguard-app .map-impacts .map-impact-buttons { display: flex; flex-wrap: wrap; gap: 6px; }
 #impactguard-app .map-inspector .map-inspector-actions { margin: 9px 0; }
+#impactguard-app .map-inspector-actions .component-button { max-inline-size: 100%; overflow-wrap: anywhere; }
 #impactguard-app .map-inspector .map-path-steps .component-button { display: block; margin-top: 5px; }
 #impactguard-app .map-status {
   display: inline-block;

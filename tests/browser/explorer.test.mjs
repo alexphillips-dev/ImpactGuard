@@ -360,6 +360,7 @@ function readTheme() {
   ].map(selector => [selector, background(document.querySelector(selector))]));
   const list = !document.querySelector('#graph-alternative').hidden;
   const kinds = {};
+  const listKinds = {};
   const checks = Object.fromEntries([
     ['.metric strong', '.metric'], ['#node-search', '#node-search'], ['#component', '#component'],
     ['#map-evidence-heading', '#map-inspector'], ['#comparison-heading', '#snapshot-comparison'],
@@ -393,6 +394,11 @@ function readTheme() {
         surface: nodeSurface.slice(0, 3),
       };
     }
+  } else {
+    for (const label of document.querySelectorAll('.map-list-kind')) {
+      const fill = rgb(getComputedStyle(label).color);
+      listKinds[label.parentElement.dataset.kind] = {color: fill, contrast: contrast(fill, background(label))};
+    }
   }
   const links = [...document.querySelectorAll('.map-edge .edge-line')].map(line => {
     const style = getComputedStyle(line);
@@ -406,7 +412,7 @@ function readTheme() {
   assertElement(logo);
   const {width, height} = logo.getBoundingClientRect();
   return {
-    scheme: getComputedStyle(app).colorScheme, surfaces, checks, links, kinds,
+    scheme: getComputedStyle(app).colorScheme, surfaces, checks, links, kinds, listKinds,
     logo: {path: new URL(logo.currentSrc).pathname, alt: logo.getAttribute('alt'), width, height, fit: getComputedStyle(logo).objectFit},
     browser: matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light',
     overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
@@ -528,6 +534,10 @@ test('the four stock Unraid themes drive the complete workspace palette', {timeo
       assert.deepEqual(phone.logo, {...desktop.logo, width: 24, height: 24}, name);
       assert.equal(phone.scheme, desktop.scheme, name);
       assert.equal(phone.overflow, 0, `${name} overflows phone`);
+      for (const kind of ['container', 'storage_path', 'network', 'share', 'pool', 'disk']) {
+        assert.deepEqual(phone.listKinds[kind]?.color, desktop.kinds[kind].color, `${name} must reuse the diagram color for ${kind}`);
+        assert.ok(phone.listKinds[kind].contrast >= 4.5, `${name} ${kind} list label does not have 4.5:1 contrast`);
+      }
     }
   }
   assert.equal(signatures.size, 4, 'The four stock theme palettes render distinctly');
@@ -720,7 +730,7 @@ test('impact explorer works with Chromium and the native gateway contract', {tim
   assert.match(await state("document.querySelector('.impact-row').textContent"), /<img src=x>/);
   assert.equal(await state("document.querySelectorAll('[marker-start]').length"), 1);
   await evaluate(`document.querySelector('[data-map-mode="list"]').click()`);
-  assert.equal(await state("document.querySelectorAll('#graph-relations li').length"), 1);
+  assert.equal(await state("document.querySelectorAll('#graph-relations .map-list-row').length"), 1);
   await evaluate(`document.querySelector('[data-map-mode="diagram"]').click()`);
   assert.match(await state("document.querySelector('#results-content').textContent"), /Preflight checks.*Verify path and backing storage/i);
   assert.match(await state("document.querySelector('#results-content').textContent"), /Recovery checklist.*Restore readiness unknown/i);
@@ -1370,6 +1380,7 @@ test('dependency map explores exact scenario paths and compares saved snapshots'
     ...chains.prerequisite.map((node, index) => relationship(chains.prerequisite[index - 1] ?? wideAnchor, node, 'requires',
       index === 1 ? 'inferred' : 'observed')),
     relationship(chains.prerequisite[3], chains.prerequisite[1], 'requires'),
+    relationship(chains.dependent[3], chains.prerequisite[4], 'requires'),
   ];
   const graph = {schema_version: '1.0', origin: 'fixture', collected_at: capture,
     nodes: [pool, disk, workload, peer, brokenIcon, network, backingPath, multiPath, share,
@@ -1708,7 +1719,9 @@ test('dependency map explores exact scenario paths and compares saved snapshots'
   await key('Enter', 13);
   assert.match(await textAt('#map-inspector'), /Member disk/, 'Enter should still inspect the focused card');
   await click('[data-map-mode="list"]');
-  assert.deepEqual(await state("[...document.querySelectorAll('#graph-components h3')].map(heading => heading.textContent)"), sectionHeadings);
+  assert.equal(await textAt('#graph-components .map-list-name'), 'Main pool');
+  assert.deepEqual(await state("[...document.querySelectorAll('#graph-relations h3')].map(heading => heading.textContent)"), ['Prerequisites', 'Dependents']);
+  assert.equal(await state("document.querySelectorAll('#graph-components [data-node-id]').length"), 1);
   await click('[data-map-mode="diagram"]');
   closeTo((await card(backingPath.id)).x, movedCard.x, 'Changing map modes lost the moved card position');
   closeTo((await card(backingPath.id)).y, movedCard.y, 'Changing map modes lost the moved card position');
@@ -1744,7 +1757,7 @@ test('dependency map explores exact scenario paths and compares saved snapshots'
       link.focus();
       link.dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', bubbles: true, cancelable: true}));
   `);
-  const diagramEvidence = await textAt('#map-inspector');
+  const diagramEvidence = await textAt('#map-evidence .map-evidence-list:last-of-type');
   assert.match(diagramEvidence, /Unraid share entry location and kernel mount table/);
   assert.match(diagramEvidence, /<img src=x> Fixture location evidence/);
   assert.equal(await state("document.querySelector('#map-inspector img')"), null);
@@ -1752,7 +1765,12 @@ test('dependency map explores exact scenario paths and compares saved snapshots'
   assert.equal(await shown('#network-svg'), false);
   assert.equal(await shown('#graph-alternative'), true);
   assert.equal(await state("document.querySelector('#component').value"), pool.id);
-  assert.equal(await textAt('#map-inspector'), diagramEvidence);
+  assert.equal(await textAt('#map-evidence .map-evidence-list:last-of-type'), diagramEvidence);
+  assert.equal(await state("document.querySelector('#map-inspector').parentElement.id"), 'map-topology');
+  const possibleListRow = `#graph-relations ${selector('edge-from', backingPath.id)}${selector('edge-to', pool.id)}${selector('edge-relation', 'hosted_on')}`;
+  assert.equal(await state(`document.querySelector(${JSON.stringify(possibleListRow)}).closest('[data-depth]').dataset.depth`), 'direct');
+  assert.equal(await valueFor(possibleListRow, 'data-active-path'), 'true');
+  assert.match(await textAt(possibleListRow), /Possible backing/);
   await filter('map-confidence', 'inferred');
   assert.match(await textAt('#graph-relations'), /inferred/i);
   assert.doesNotMatch(await textAt('#graph-relations'), /observed/i);
@@ -1899,7 +1917,11 @@ test('dependency map explores exact scenario paths and compares saved snapshots'
     };
   }`);
   const diagramItems = () => mapItems('#network-plot [data-node-id]', '#network-plot [data-edge-from]');
-  const listItems = () => mapItems('#graph-components [data-node-id]', '#graph-relations [data-edge-from]');
+  const listItems = async () => {
+    const {nodes, edges} = await mapItems('#graph-components [data-node-id]', '#graph-relations [data-edge-from]');
+    for (const edge of edges) nodes.push(...JSON.parse(edge).slice(0, 2));
+    return {nodes: [...new Set(nodes)].sort(), edges};
+  };
   const expectedItems = (nodes, edges) => ({
     nodes: nodes.map(node => node.id).sort(),
     edges: edges.map(({from, to, relation, confidence}) => JSON.stringify([from, to, relation, confidence])).sort(),
@@ -1929,6 +1951,10 @@ test('dependency map explores exact scenario paths and compares saved snapshots'
 
   await click('[data-map-mode="list"]');
   assert.deepEqual(await listItems(), completeWideMap, 'List view must include the same complete topology');
+  assert.match(await textAt('#graph-components .map-list-counts'), /Dependents.*Direct \(204\).*Indirect \(7\)/);
+  assert.equal(await state("document.querySelectorAll('[data-direction=other] .map-list-row').length"), 1);
+  assert.match(await textAt('[data-direction=other] .map-list-route'), /dependent chain 4.*prerequisite chain 5/i);
+  assert.equal(await state("document.querySelectorAll('[data-direction=prerequisites] [data-depth=indirect] .map-list-row').length"), 7);
   await filter('map-confidence', 'observed');
   const observedNodes = [wideAnchor, ...extra, ...chains.dependent, chains.prerequisite[0]];
   const observedNodeIDs = new Set(observedNodes.map(node => node.id));
@@ -2029,6 +2055,36 @@ test('dependency map explores exact scenario paths and compares saved snapshots'
   assert.equal(await shown('#graph-alternative'), true);
   assert.equal(await shown('#network-svg'), false);
   assert.equal(await state('document.documentElement.scrollWidth'), await state('document.documentElement.clientWidth'));
+  const initialMobileComponent = await state("document.querySelector('#component').value");
+  await choose(workload.id);
+  await waitFor("document.querySelector('.map-list-artwork img')?.naturalWidth > 0", 'Selected container artwork did not load in List');
+  assert.equal(await textAt('#graph-components .map-list-name'), workload.name);
+  assert.match(await textAt('#graph-components .map-list-counts'), /Prerequisites.*Direct \(2\).*Indirect \(4\)/);
+  assert.equal(await state(`document.querySelector(${JSON.stringify(possibleListRow)}).closest('[data-depth]').dataset.depth`), 'indirect');
+  await click(possibleListRow);
+  assert.equal(await state(`document.querySelector(${JSON.stringify(possibleListRow)}).nextElementSibling.id`), 'map-inspector');
+  assert.equal(await state('document.activeElement.id'), 'map-evidence-heading');
+  assert.match(await textAt('#map-evidence'), /Fixture location evidence/);
+  const inspectEndpoint = "document.querySelector('#map-evidence .map-inspector-actions button')";
+  await evaluate(`${inspectEndpoint}.click()`);
+  assert.match(await textAt('#map-evidence'), /Share-level · possible backing/);
+  assert.equal(await state(`document.querySelector(${JSON.stringify(possibleListRow)}).nextElementSibling.id`), 'map-inspector');
+  await filter('map-confidence', 'observed');
+  assert.equal(await shown(possibleListRow), false);
+  assert.equal(await state("document.querySelector('#map-inspector').parentElement.id"), 'map-topology');
+  await filter('map-confidence', '');
+  await choose(brokenIcon.id);
+  await waitFor("document.querySelector('.map-list-artwork svg') && !document.querySelector('.map-list-artwork img')",
+    'A broken selected container image did not leave the List fallback');
+  await choose(labelAnchor.id);
+  const directLong = `#graph-relations ${selector('edge-from', labelAnchor.id)}${selector('edge-to', longPath.id)}`;
+  assert.equal(await textAt(`${directLong} .map-list-name`), longPath.name);
+  assert.equal(await state(`document.querySelector(${JSON.stringify(`${directLong} img`)})`), null);
+  await click(directLong);
+  assert.equal(await state(`document.querySelector(${JSON.stringify(directLong)}).nextElementSibling.id`), 'map-inspector');
+  assert.match(await textAt('#map-evidence'), /final-file\.ext/);
+  assert.equal(await state('document.documentElement.scrollWidth'), await state('document.documentElement.clientWidth'));
+  await choose(initialMobileComponent);
   await click('[data-map-mode="diagram"]');
   assert.equal(await shown('#network-svg'), true);
   assert.equal(await state('document.documentElement.scrollWidth'), await state('document.documentElement.clientWidth'));
