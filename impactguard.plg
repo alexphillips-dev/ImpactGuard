@@ -1,8 +1,79 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<PLUGIN name="impactguard" author="alexphillips-dev" version="2026.12.08.39" launch="ImpactGuard" icon="impactguard.png" min="7.2.9" pluginURL="https://raw.githubusercontent.com/alexphillips-dev/ImpactGuard/dev/impactguard.plg" support="https://github.com/alexphillips-dev/ImpactGuard">
+<PLUGIN name="impactguard" author="alexphillips-dev" version="2026.12.08.40" launch="ImpactGuard" icon="impactguard.png" min="7.2.9" pluginURL="https://raw.githubusercontent.com/alexphillips-dev/ImpactGuard/dev/impactguard.plg" support="https://github.com/alexphillips-dev/ImpactGuard">
   <CHANGES>
+### 2026.12.08.40
+## WebGUI fixes
+
+- Hide Aurora's duplicate ImpactGuard heading while Aurora's page enhancements are active.
+- Run both manual and automatic refresh inside ImpactGuard. The workspace reports progress and results directly, and concurrent WebGUI requests are limited.
+
+## Safer inventory and maintenance previews
+
+- Run native inventory readers in restricted processes with a read-only filesystem view. Read Btrfs topology from the selected pool mount.
+- Keep Planner, snapshot status, and Diagnostics consistent when storage evidence expires or the mount changes. Planner marks physical impact as uncertain until it can confirm the storage evidence again.
+- Require a dedicated directory for persistent CLI history. Preserve unrelated files in that directory and treat incomplete restore attestations as unverified.
+
+## Update on Unraid
+
+Open **Plugins**, select **Check for Updates**, and update ImpactGuard to `2026.12.08.40`. Hard-refresh the WebGUI, then open ImpactGuard with Aurora's page enhancements enabled to check the heading and run an inventory refresh. The public dev preview verifies the package SHA-256. Hosts enrolled in independent release signing require a signed build.
+
 ### 2026.12.08.39
-- Development preview of the read-only ImpactGuard WebGUI plugin.
+The Diagnostics support file now uses format 2.0. It adds storage backing and file verification outcomes, pool health and redundancy, workload configuration evidence, watcher and Mover state, and the scope and outcome of recent captures. Browser diagnostics add the active map and filters, Planner results and rebasing, snapshot comparison, native refresh, and PDF export outcomes.
+
+The file contains aggregate counts, fixed codes, and relative time ranges. ImpactGuard excludes names, addresses, paths, identifiers, configuration contents, and raw logs. The browser assembles the file locally and provides a browser-only export when the server summary is unavailable.
+
+Update the plugin and hard-refresh the WebGUI. Reproduce the issue, then open **Diagnostics** and choose **Download sanitized JSON**.
+
+### 2026.12.08.38
+**Download PDF** saves the displayed Dependency Map or Maintenance Planner. Diagram exports preserve the current zoom, pan, card positions, filters, and simulation markings. List and System overview exports include the displayed rows. Planner includes the active simulation, current impact summary, and visible evidence.
+
+The browser creates the PDF on this device. Its image-based pages contain the component names and paths displayed in the selected view. Use the sanitized JSON export in Diagnostics for support files.
+
+After updating, hard-refresh the WebGUI. Run a disk failure preview in Planner and choose **Download PDF**.
+
+### 2026.12.08.37
+Removed the **Local workspace** badge. ImpactGuard’s navigation now follows the logo directly. After updating, hard-refresh the Unraid WebGUI.
+
+### 2026.12.08.36
+The Dependency Map’s **Hide results** menu opens wider on Unraid, with more room for **Observed** and **Inferred** and taller checkbox rows. The dropdown fits narrow screens. After updating, hard-refresh the WebGUI to load the new styles.
+
+Chromium verified the dropdown layout at desktop and phone widths with Unraid’s root font sizing. Live Unraid acceptance remains pending.
+
+### 2026.12.08.35
+- Manual and background captures share a 30-second worker deadline. Installation waits for the new watcher to publish its first heartbeat and restores the previous version when startup fails during an upgrade.
+- Compare snapshots requires verified membership for the same pool before reporting a data member added or removed. Changes in runtime path and backing verification stay out of configuration comparisons.
+- Planner, preflight, and recovery check the age of relevant observations. Optional GraphQL outages leave local dependency conclusions available. Planner includes partially affected items in the affected total.
+- Diagnostics follow the accepted inventory and include pool-member counts. Focus stays on matching controls through redraws and moves to a visible fallback when a focused control disappears. Native refresh tasks carry history-save warnings and rate-limit results back to the page.
+- The package uses Go 1.26.12. CI checks both source and the verified executable in the archive for reachable advisories.
+
+### 2026.12.08.34
+When a simulated disk failure would take its pool offline, Planner now shows verified file impact on Docker bind mounts that consume files located only on that pool. Select a marked workload or mount to see the affected path and file counts. The bounded metadata check leaves application availability and unverified entries uncertain.
+
+A verified one-device Btrfs pool can establish the consequence of losing its sole device even if detailed health counters are unavailable. A healthy, supported redundant layout can still be forecast to stay online. Stale storage evidence and Mover activity continue to suppress file-level conclusions.
+
+Update from the Plugins tab, hard-refresh the WebGUI, and select **Simulate disk failure** on the cache pool member in Maintenance Planner.
+
+### 2026.12.08.33
+- ImpactGuard opens the saved capture and coalesces native changes into scoped updates. Mover activity marks placement evidence for rechecking. The Planner keeps its selected capture until you accept the newer one.
+- Evidence shows verified pool membership, supported ZFS and Btrfs redundancy, current array emulation, and cached SMART observations. Planner qualifies member failure forecasts with the observed layout and health.
+- The native dashboard shows inventory and source coverage. Compatible Unraid 7.4 hosts can queue manual refresh in the task tray. Optional native notifications and GraphQL status reads use the documented local setup.
+
+Update through Unraid’s Plugins page and hard-refresh the WebGUI. Check a Docker or VM lifecycle change, a pool member scenario, and Mover completion on your host. [Native integration and setup](../integrations/UNRAID_NATIVE_ACTIVITY.md)
+
+### 2026.12.08.32
+The inventory capture performs a bounded read-only file location check for eligible user-share paths. When a pool outage would make verified files unavailable, Planner marks their path with **Verified file impact**. Click the path or its connection to see counts for the selected pool, other storage, multiple reported locations, and checks that could not be completed. Application behavior remains a scenario estimate.
+
+Update through Unraid’s Plugins page and hard-refresh the WebGUI. Open ImpactGuard to capture current inventory, then choose a pool in **Planner** and select **Simulate pool offline**. Use **Refresh** and **Use latest snapshot** to repeat the checks after changing storage placement.
+
+### 2026.12.08.31
+The Planner panel has padded edges around its heading, controls, and status. On wide screens, the Resource type and Component dropdowns align with the simulation actions, Undo, and Reset plan in one row. Controls wrap as the space narrows.
+
+Update through Unraid’s Plugins page and hard-refresh the WebGUI to load the layout.
+
+### 2026.12.08.30
+The Planner now has separate **Resource type** and **Component** dropdowns. Select a captured container, pool, or disk type to narrow the component list, or use **All types** to browse every eligible component. Changing the filter keeps the selected component and its preview whenever the component still matches.
+
+Update through Unraid’s Plugins page and hard-refresh the WebGUI. Open **ImpactGuard → Planner**, select **Disk** under **Resource type**, and confirm that the **Component** dropdown lists the captured disks.
   </CHANGES>
 
   <FILE Run="/bin/bash">
@@ -23,7 +94,7 @@ for path in /boot/config/plugins/impactguard /usr/local/libexec/impactguard "$we
         exit 1
     fi
 done
-archive=/boot/config/plugins/impactguard/impactguard-2026.12.08.39-x86_64-1.txz
+archive=/boot/config/plugins/impactguard/impactguard-2026.12.08.40-x86_64-1.txz
 if [[ -L $archive || ( -e $archive && ! -f $archive ) ]]; then
     printf '%s\n' 'ImpactGuard archive cache path is not an ordinary file.' >&2
     exit 1
@@ -31,22 +102,27 @@ fi
     ]]></INLINE>
   </FILE>
 
-  <FILE Name="/boot/config/plugins/impactguard/impactguard-2026.12.08.39-x86_64-1.txz">
-    <URL>https://raw.githubusercontent.com/alexphillips-dev/ImpactGuard/dev/archive/impactguard-2026.12.08.39-x86_64-1.txz</URL>
-    <SHA256>496a65f57339bcdbeae031dd16295271201fd248e7808ba3993ae1a369544b60</SHA256>
+  <FILE Name="/boot/config/plugins/impactguard/impactguard-2026.12.08.40-x86_64-1.txz">
+    <URL>https://raw.githubusercontent.com/alexphillips-dev/ImpactGuard/dev/archive/impactguard-2026.12.08.40-x86_64-1.txz</URL>
+    <SHA256>c08d7b8ff979690b9b89459584c09b26e1a6816cba8b7b134e6f22d2a125da36</SHA256>
   </FILE>
 
   <FILE Run="/bin/bash">
     <INLINE><![CDATA[
 set -euo pipefail
 export PATH=/usr/bin:/usr/sbin:/bin:/sbin
+export OPENSSL_CONF=/dev/null
 unset ROOT
 umask 077
 cache=/boot/config/plugins/impactguard
 runtime=/run/impactguard
-package=impactguard-2026.12.08.39-x86_64-1
+package=impactguard-2026.12.08.40-x86_64-1
 archive=$cache/$package.txz
-expected=496a65f57339bcdbeae031dd16295271201fd248e7808ba3993ae1a369544b60
+expected=c08d7b8ff979690b9b89459584c09b26e1a6816cba8b7b134e6f22d2a125da36
+trust_mode=unsigned
+release_signature=''
+release_key=$cache/release-trust.pem
+rollback_key=$cache/release-rollback.pem
 package_pattern='^impactguard-[0-9]{4}\.[0-9]{2}\.[0-9]{2}\.[0-9]{2}-x86_64-1$'
 exec 8<"$cache"
 if ! flock -x -w 30 8; then
@@ -54,42 +130,11 @@ if ! flock -x -w 30 8; then
     exit 1
 fi
 
-verify_archive() {
-    local file=$1 digest=$2
-    [[ -f $file && ! -L $file && $digest =~ ^[a-f0-9]{64}$ ]] &&
-        printf '%s  %s\n' "$digest" "$file" | sha256sum --check --status
-}
-
-if ! verify_archive "$archive" "$expected"; then
-    printf '%s\n' 'ImpactGuard package integrity check failed.' >&2
+if [[ $trust_mode != signed && $trust_mode != unsigned ]] ||
+   [[ $trust_mode == unsigned && ( -e $release_key || -L $release_key || -e $rollback_key || -L $rollback_key ) ]]; then
+    printf '%s\n' 'ImpactGuard requires a signed package while a release key is enrolled.' >&2
     exit 1
 fi
-
-previous=
-shopt -s nullglob
-for record in /var/lib/pkgtools/packages/impactguard-*-x86_64-1; do
-    name=${record##*/}
-    if [[ ! $name =~ $package_pattern || ! -f $record || -L $record || -n $previous ]]; then
-        printf '%s\n' 'ImpactGuard found unexpected package records.' >&2
-        exit 1
-    fi
-    previous=$name
-done
-
-if [[ -n $previous && $previous != "$package" ]]; then
-    previous_archive=$cache/$previous.txz
-    previous_checksum=$previous_archive.sha256
-    if [[ ! -f $previous_checksum || -L $previous_checksum ]] ||
-        ! IFS= read -r previous_digest < "$previous_checksum" ||
-        ! verify_archive "$previous_archive" "$previous_digest"; then
-        printf '%s\n' 'ImpactGuard could not verify the previous cached package for rollback.' >&2
-        exit 1
-    fi
-fi
-
-pending=$(mktemp "$cache/.checksum.XXXXXXXX")
-trap 'rm -f -- "$pending"' EXIT
-printf '%s\n' "$expected" > "$pending"
 
 # Capture uses a non-blocking flock. Hold its lock through activation and
 # rollback, including when a timed-out worker remains blocked in the kernel.
@@ -108,7 +153,118 @@ if ! flock -x -w 5 9; then
     exit 1
 fi
 
+# Verify and install the same bytes in a private directory. The boot device
+# also stores administrator settings and may be accessible through SMB.
+stage=$(mktemp -d /tmp/impactguard-package.XXXXXXXX)
+pending=
+pending_sig=
+cleanup() {
+    rm -rf -- "$stage"
+    [[ -z $pending ]] || rm -f -- "$pending"
+    [[ -z $pending_sig ]] || rm -f -- "$pending_sig"
+}
+trap cleanup EXIT
+
+ordinary() {
+    [[ -f $1 && ! -L $1 ]]
+}
+
+trusted_key() {
+    local attributes uid mode size
+    ordinary "$1" || return 1
+    attributes=$(stat -c '%u %a %s' -- "$1") || return 1
+    read -r uid mode size <<< "$attributes"
+    [[ $uid == "$EUID" && $mode =~ ^[0-7]{3,4}$ ]] && (( (8#$mode & 8#022) == 0 && size <= 4096 )) || return 1
+    openssl pkey -pubin -in "$1" -outform DER > "$stage/key.der" 2>/dev/null || return 1
+    # RFC 8410 Ed25519 SubjectPublicKeyInfo has a fixed 12-byte prefix.
+    [[ $(stat -c '%s' -- "$stage/key.der") == 44 &&
+        $(od -An -N 12 -tx1 "$stage/key.der" | tr -d ' \n') == 302a300506032b6570032100 ]]
+}
+
+verify_archive() {
+    local file=$1 digest=$2
+    ordinary "$file" && [[ $digest =~ ^[a-f0-9]{64}$ ]] &&
+        printf '%s  %s\n' "$digest" "$file" | sha256sum --check --status
+}
+
+verify_signature() {
+    local name=$1 digest=$2 signature=$3 keyfile=$4
+    ordinary "$signature" && [[ $(stat -c '%s' -- "$signature") == 64 ]] && trusted_key "$keyfile" || return 1
+    printf '%s  %s\n' "$digest" "$name" > "$stage/checksum"
+    openssl pkeyutl -verify -pubin -inkey "$stage/key.der" -keyform DER -rawin \
+        -sigfile "$signature" -in "$stage/checksum" >/dev/null 2>&1
+}
+
+staged_archive=$stage/$package.txz
+if ! ordinary "$archive" || ! cp -- "$archive" "$staged_archive" || ! verify_archive "$staged_archive" "$expected"; then
+    printf '%s\n' 'ImpactGuard package integrity check failed.' >&2
+    exit 1
+fi
+if [[ $trust_mode == signed ]]; then
+    candidate_sig=$stage/candidate.sig
+    if ! printf '%s' "$release_signature" | base64 -d > "$candidate_sig" ||
+        ! verify_signature "$package.txz" "$expected" "$candidate_sig" "$release_key"; then
+        printf '%s\n' 'ImpactGuard package signature could not be verified with the enrolled release key.' >&2
+        exit 1
+    fi
+fi
+
+verify_previous() {
+    local file=$1 checksum digest signature
+    checksum=$file.sha256
+    signature=$file.sha256.sig
+    ordinary "$checksum" && [[ $(stat -c '%s' -- "$checksum") == 65 ]] &&
+        IFS= read -r digest < "$checksum" && verify_archive "$file" "$digest" || return 1
+    if [[ $trust_mode == signed ]]; then
+        verify_signature "${file##*/}" "$digest" "$signature" "$release_key" ||
+            verify_signature "${file##*/}" "$digest" "$signature" "$rollback_key"
+    fi
+}
+
+stage_previous() {
+    local file=$1
+    ordinary "$file" && ordinary "$file.sha256" && cp -- "$file" "$file.sha256" "$stage/" || return 1
+    if [[ $trust_mode == signed ]]; then
+        ordinary "$file.sha256.sig" && cp -- "$file.sha256.sig" "$stage/" || return 1
+    fi
+    verify_previous "$stage/${file##*/}"
+}
+
+previous=
+shopt -s nullglob
+for record in /var/lib/pkgtools/packages/impactguard-*-x86_64-1; do
+    name=${record##*/}
+    if [[ ! $name =~ $package_pattern || ! -f $record || -L $record || -n $previous ]]; then
+        printf '%s\n' 'ImpactGuard found unexpected package records.' >&2
+        exit 1
+    fi
+    previous=$name
+done
+
+if [[ -n $previous && $previous != "$package" ]]; then
+    # Both package names contain a fixed-width date-based version. Keep signed
+    # installs monotonic while retaining the verified rollback below for a
+    # failed activation.
+    if [[ $trust_mode == signed && $previous > $package ]]; then
+        printf '%s\n' 'ImpactGuard signed update is older than the installed version.' >&2
+        exit 1
+    fi
+    previous_archive=$stage/$previous.txz
+    if ! stage_previous "$cache/$previous.txz"; then
+        printf '%s\n' 'ImpactGuard could not verify the previous cached package for rollback. Restore its verified cache before retrying.' >&2
+        exit 1
+    fi
+fi
+
+pending=$(mktemp "$cache/.checksum.XXXXXXXX")
+printf '%s\n' "$expected" > "$pending"
+if [[ $trust_mode == signed ]]; then
+    pending_sig=$(mktemp "$cache/.signature.XXXXXXXX")
+    cp -- "$candidate_sig" "$pending_sig"
+fi
+
 watch=/usr/local/emhttp/plugins/impactguard/scripts/impactguard-watch
+legacy_capture=/usr/local/emhttp/plugins/impactguard/scripts/impactguard-capture
 if [[ -e $watch || -L $watch ]]; then
     if [[ ! -x $watch || -L $watch || $(realpath -- "$watch") != "$watch" ]] || ! "$watch" stop 8>&- 9>&-; then
         printf '%s\n' 'ImpactGuard could not stop the previous inventory watcher.' >&2
@@ -117,10 +273,13 @@ if [[ -e $watch || -L $watch ]]; then
 fi
 watch_attempted=false
 activate() {
-    /sbin/upgradepkg --install-new --reinstall "$archive" 8>&- 9>&- &&
+    /sbin/upgradepkg --install-new --reinstall "$staged_archive" 8>&- 9>&- &&
         [[ -x /usr/local/libexec/impactguard/impactguard && -f /usr/local/emhttp/plugins/impactguard/ImpactGuard.page ]] &&
+        [[ ! -e $legacy_capture && ! -L $legacy_capture ]] &&
         [[ -x $watch && ! -L $watch ]] &&
         { watch_attempted=true; "$watch" start 8>&- 9>&-; } &&
+        verify_archive "$archive" "$expected" &&
+        { [[ $trust_mode != signed ]] || mv -fT -- "$pending_sig" "$archive.sha256.sig"; } &&
         mv -fT -- "$pending" "$archive.sha256"
 }
 if ! activate; then
@@ -152,17 +311,16 @@ if [[ -z $retained || $retained == "$package" ]]; then
     for archived in "$cache"/impactguard-*-x86_64-1.txz; do
         name=${archived##*/}
         name=${name%.txz}
-        checksum=$archived.sha256
-        if [[ $name =~ $package_pattern && $name != "$package" && -f $checksum && ! -L $checksum ]] &&
-            IFS= read -r digest < "$checksum" && verify_archive "$archived" "$digest"; then
+        if [[ $name =~ $package_pattern && $name != "$package" ]] && verify_previous "$archived"; then
             retained=$name
         fi
     done
 fi
 
 # Retain the active archive and one verified rollback archive.
-for cached in "$cache"/impactguard-*-x86_64-1.txz "$cache"/impactguard-*-x86_64-1.txz.sha256; do
+for cached in "$cache"/impactguard-*-x86_64-1.txz{,.sha256,.sha256.sig}; do
     name=${cached##*/}
+    name=${name%.sig}
     name=${name%.sha256}
     name=${name%.txz}
     if [[ $name =~ $package_pattern && $name != "$package" && $name != "$retained" && -f $cached && ! -L $cached ]]; then
@@ -178,11 +336,11 @@ set -euo pipefail
 export PATH=/usr/bin:/usr/sbin:/bin:/sbin
 unset ROOT
 umask 077
-package=impactguard-2026.12.08.39-x86_64-1
+package=impactguard-2026.12.08.40-x86_64-1
 cache=/boot/config/plugins/impactguard
 runtime=/run/impactguard
 record=/var/lib/pkgtools/packages/$package
-package_pattern='^impactguard-[0-9]{4}\.[0-9]{2}\.[0-9]{2}\.[0-9]{2}-x86_64-1\.txz(\.sha256)?$'
+package_pattern='^impactguard-[0-9]{4}\.[0-9]{2}\.[0-9]{2}\.[0-9]{2}-x86_64-1\.txz(\.sha256(\.sig)?)?$'
 clean_runtime=false
 if [[ -d $cache && ! -L $cache ]]; then
     exec 8<"$cache"
@@ -231,22 +389,33 @@ if [[ -f $record ]]; then
 fi
 
 if [[ $clean_runtime == true ]]; then
+    owned_runtime_file() {
+        [[ -f $1 && ! -L $1 && $(stat -c '%u:%a:%h' -- "$1") == "$EUID:600:1" ]]
+    }
     history=$runtime/history
     if [[ -d $history && ! -L $history && $(stat -c '%u:%g:%a' -- "$history") == '0:0:700' ]]; then
-        for file in "$history"/snapshot-*.json "$history"/.snapshot-*; do
-            if [[ -f $file && ! -L $file && (${file##*/} =~ ^snapshot-[a-f0-9]{64}\.json$ || ${file##*/} == .snapshot-*) ]]; then
+        for file in "$history"/snapshot-*.json "$history"/.impactguard-snapshot.pending; do
+            if owned_runtime_file "$file" && [[ ${file##*/} =~ ^snapshot-[a-f0-9]{64}\.json$ || ${file##*/} == .impactguard-snapshot.pending ]]; then
                 rm -f -- "$file"
             fi
         done
         rmdir -- "$history" 2>/dev/null || true
     fi
-    for file in "$runtime"/{snapshot.json,last-attempt,docker.json,libvirt.json,storage.json,capture.lock,capture-diagnostics.json,capture-generations.json,host-watch.lock,host-watch.stop,host-activity.json,native-mount-event,native-docker-event,unraid-api.key} "$runtime"/.capture-*; do
+    for file in "$runtime"/{snapshot.json,last-attempt,docker.json,libvirt.json,storage.json,storage-observation.json,capture.lock,capture-diagnostics.json,capture-generations.json,host-watch.lock,host-watch.stop,host-activity.json,native-mount-event,native-docker-event,unraid-api.key}; do
         if [[ -f $file && ! -L $file ]]; then rm -f -- "$file"; fi
+    done
+    for file in "$runtime"/.capture-*; do
+        if owned_runtime_file "$file" && [[ ${file##*/} =~ ^\.capture-([0-9]{1,10}|task-[a-f0-9]{13}|task-write-[a-zA-Z0-9]{6})$ ]]; then
+            rm -f -- "$file"
+        fi
+    done
+    for file in "$runtime"/.web-capture-1.lock "$runtime"/.web-read-[1-6].lock; do
+        if owned_runtime_file "$file" && [[ ! -s $file ]]; then rm -f -- "$file"; fi
     done
     rmdir -- "$runtime" 2>/dev/null || true
 fi
 if [[ -d $cache && ! -L $cache ]]; then
-    for file in "$cache"/impactguard-*.txz "$cache"/impactguard-*.txz.sha256; do
+    for file in "$cache"/impactguard-*.txz{,.sha256,.sha256.sig}; do
         if [[ ${file##*/} =~ $package_pattern && -f $file && ! -L $file ]]; then rm -f -- "$file"; fi
     done
     rmdir -- "$cache" 2>/dev/null || true

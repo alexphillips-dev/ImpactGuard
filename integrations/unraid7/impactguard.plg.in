@@ -1,8 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <PLUGIN name="impactguard" author="alexphillips-dev" version="@@VERSION@@" launch="ImpactGuard" icon="impactguard.png" min="7.2.9" pluginURL="@@UPDATE_URL@@" support="https://github.com/alexphillips-dev/ImpactGuard">
   <CHANGES>
-### @@VERSION@@
-- Development preview of the read-only ImpactGuard WebGUI plugin.
+@@RELEASE_NOTES@@
   </CHANGES>
 
   <FILE Run="/bin/bash">

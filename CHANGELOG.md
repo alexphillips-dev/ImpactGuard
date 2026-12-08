@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026.12.08.40 — Aurora compatibility and safer inventory
+
+Hide Aurora's injected duplicate heading, run refresh directly in ImpactGuard, and tighten storage verification, native reader isolation, and persistent history. See the [release notes](docs/releases/2026.12.08.40.md).
+
 ## 2026.12.08.39 — Detailed anonymous diagnostics
 
 The support file adds anonymous storage and workload evidence, scoped capture and watcher detail, and browser, Planner, comparison, and PDF workflow outcomes. See the [release notes](docs/releases/2026.12.08.39.md).

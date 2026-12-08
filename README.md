@@ -4,13 +4,15 @@ ImpactGuard shows which Unraid containers, VMs, paths, shares, networks, and ser
 
 ## Install the dev preview
 
-1. Enroll the maintainer’s release key through an independent channel and verify the installer before running it. [Signed installation and upgrade](docs/integrations/UNRAID_DEV_PACKAGE.md#installation-update-and-removal)
+1. In the Unraid WebGUI, open **Plugins → Install Plugin** and paste the dev manifest URL. For an existing dev preview, use **Plugins → Check for Updates**. [ImpactGuard dev manifest](https://raw.githubusercontent.com/alexphillips-dev/ImpactGuard/dev/impactguard.plg)
 2. Open **ImpactGuard** in Unraid’s main navigation. ImpactGuard captures inventory once when the page loads.
 3. Select a component and run a scenario. Choose an affected component to trace its path and inspect the evidence. Use **List** for the same relationship controls on a smaller screen.
 4. Open **Planner** to preview a container stop or removal, a pool outage, or a disk failure or removal. Choose an action to update the diagram and select a marked connection to inspect its evidence.
 5. Open **Diagnostics** to preview or download a sanitized support bundle. [Diagnostics guide](docs/testing/DIAGNOSTICS.md)
 
 The dev installer targets x86-64 Unraid 7.2.9+, 7.3.x, and 7.4.x within those release families. The initial preview is qualified against versioned source and an isolated Unraid 7.4.1 userland. Validate collection and removal on the intended host before relying on it during maintenance. Unraid 8 integration is deferred. See [the dev package notes](docs/integrations/UNRAID_DEV_PACKAGE.md) for the exact test boundary.
+
+The public dev preview verifies the archive SHA-256. For independent release verification, use a signed build and enroll the maintainer's key through an independent channel. [Signed installation and upgrade](docs/integrations/UNRAID_DEV_PACKAGE.md#signed-install-and-update)
 
 ## What the preview covers
 

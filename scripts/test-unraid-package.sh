@@ -41,6 +41,10 @@ from configparser import ConfigParser
 from pathlib import Path
 
 output, root = map(Path, sys.argv[1:3])
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(root / "scripts"))
+from dev_release_metadata import render_notes
+
 scan_vulnerabilities = sys.argv[3] == "true"
 trust_key = sys.argv[4]
 allow_unsigned = sys.argv[5] == "true"
@@ -133,7 +137,8 @@ expected_installer = (template.replace(b"@@VERSION@@", version.encode())
                       .replace(b"@@SHA256@@", digest.encode())
                       .replace(b' pluginURL="@@UPDATE_URL@@"', update_attribute)
                       .replace(b"@@ARCHIVE_SIG@@", embedded_signature)
-                      .replace(b"@@TRUST_MODE@@", b"signed" if signed else b"unsigned"))
+                      .replace(b"@@TRUST_MODE@@", b"signed" if signed else b"unsigned")
+                      .replace(b"@@RELEASE_NOTES@@", render_notes(root, version).encode()))
 if installer != expected_installer:
     raise SystemExit("Packaged manifest differs from the reviewed installer template")
 

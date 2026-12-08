@@ -70,6 +70,7 @@ jobs:
           php -l integrations/unraid7/web/scripts/impactguard-signal
           php scripts/test-unraid-native.php
           python3 scripts/test-unraid-removal.py
+          python3 -B scripts/test_dev_release_metadata.py
           work=$(mktemp -d "$RUNNER_TEMP/impactguard-package.XXXXXXXX")
           trap 'rm -rf -- "$work"' EXIT
           (umask 077; openssl genpkey -algorithm ED25519 -out "$work/test-key.pem")
