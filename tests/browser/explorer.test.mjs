@@ -161,7 +161,7 @@ function json(response, data, status = 200, headers = {}) {
 }
 
 const browserAssets = new Set([
-  '/app.js', '/explorer.js', '/presentation.js', '/diagnostics.js', '/map.js', '/map-model.js', '/map-viewport.js',
+  '/app.js', '/explorer.js', '/presentation.js', '/diagnostics.js', '/map.js', '/map-model.js', '/map-viewport.js', '/map-evidence-facts.js',
   '/comparison.js', '/backend-text.js', '/i18n.js', '/result-filters.js', '/styles.css', '/impactguard.png',
 ]);
 const nativeShieldPath = '/plugins/impactguard/images/impactguard.png';
@@ -1366,7 +1366,10 @@ test('browser and Unraid locales drive the live workspace while diagnostics JSON
 });
 
 test('discovery evidence keeps installed workloads, saved templates, share policy and mount observations distinct', {timeout: 25_000}, async t => {
-  const installed = {id: 'container:app', name: 'Example-app', kind: 'container'};
+  const installed = {id: 'container:app', name: 'Example-app', kind: 'container', attributes: {
+    state: 'running', image: 'example/app:1.0', network_mode: 'bridge',
+    ports_live: JSON.stringify({'7878/tcp': [{HostIP: '', HostPort: '8787'}]}),
+  }};
   const saved = {id: 'template:app', name: installed.name, kind: 'docker_template', attributes: {
     template_status: 'different', template_differences: 'paths,ports', network_mode: 'bridge',
     ports_configured: JSON.stringify({'7878/tcp': [{HostIP: '', HostPort: '8787'}]}),
@@ -1389,14 +1392,18 @@ test('discovery evidence keeps installed workloads, saved templates, share polic
   const engine = {id: 'service:docker-engine', name: 'Docker engine', kind: 'service', attributes: {
     docker_engine_state: 'active', docker_engine_storage: 'directory',
   }};
+  const verified = {id: 'path:verified', name: '/mnt/cache_apps/system/docker/docker-xfs.img', kind: 'storage_path',
+    attributes: {storage_resolution: 'verified', mount_type: 'file'}};
   const links = (from, to, relation, source, detail, confidence = 'observed') => ({
     from: from.id, to: to.id, relation, confidence, evidence: [{source, detail, observed_at: capture}],
   });
-  const graph = {...initialGraph, nodes: [installed, saved, share, path, missing, remote, engine, first], edges: [
+  const graph = {...initialGraph, nodes: [installed, saved, share, path, missing, remote, engine, verified, first], edges: [
     links(saved, path, 'configured_for', 'Unraid Docker template', 'Saved bind mount /config (read only: true)'),
     links(path, share, 'within_share', 'Unraid user share path', 'Configured path uses the user virtual share view.'),
     links(path, first, 'hosted_on', 'Unraid share entry location and kernel mount table', '', 'inferred'),
     links(installed, engine, 'requires', 'docker inspect', 'The inspected container uses the local Docker engine.'),
+    links(engine, verified, 'hosted_on', 'Docker engine mount', 'The local Docker data root is backed by this loop image.'),
+    links(verified, first, 'hosted_on', 'Unraid disks.ini and kernel mount table', 'The configured path is on the verified fixture pool.'),
   ], coverage: [...coverage, {source: 'docker-templates', status: 'complete'}]};
   const html = await readFile(new URL('index.html', assets), 'utf8');
   let templateRequests = 0;
@@ -1423,6 +1430,7 @@ test('discovery evidence keeps installed workloads, saved templates, share polic
   const {cdp, evaluate, runtimeErrors} = await launchBrowser(t);
   const click = selector => evaluate(`document.querySelector(${JSON.stringify(selector)}).click()`);
   const evidence = () => evaluate("document.querySelector('#map-evidence').textContent");
+  const evidenceSection = name => evaluate(`document.querySelector('#map-evidence [data-evidence-section="${name}"]').textContent`);
   const pick = id => evaluate(`{
     const select = document.querySelector('#component');
     select.value = ${JSON.stringify(id)};
@@ -1431,6 +1439,7 @@ test('discovery evidence keeps installed workloads, saved templates, share polic
   await cdp('Emulation.setDeviceMetricsOverride', {width: 1440, height: 920, deviceScaleFactor: 1, mobile: false});
   await cdp('Page.navigate', {url: `http://127.0.0.1:${server.address().port}/`});
   await until(() => evaluate("document.querySelector('#selected-badge')?.textContent === 'Example-app'"), 'Installed workload did not load');
+  assert.match(await evidenceSection('details'), /Container imageexample\/app:1\.0.*Published ports at capture8787 → 7878\/tcp/);
 
   await click('#map-evidence [data-focus-target="template:app"]');
   assert.match(await evidence(), /Configuration differs.*Paths and Ports.*bridge.*8787 → 7878\/tcp/);
@@ -1440,7 +1449,7 @@ test('discovery evidence keeps installed workloads, saved templates, share polic
   await click('[data-map-mode="list"]');
   await click('#graph-relations [data-edge-relation="configured_for"]');
   assert.match(await evidence(), /Saved bind mount \/config \(read only: true\)/);
-  await click('#map-evidence .map-inspector-actions .component-button:last-child');
+  await click('#map-evidence .map-evidence-endpoints > div:last-child button');
   await click('#map-evidence [data-focus-target]');
   assert.equal(await evaluate("document.querySelector('#component').value"), path.id);
   assert.match(await evidence(), /1 of 2 reported locations matched/);
@@ -1455,6 +1464,19 @@ test('discovery evidence keeps installed workloads, saved templates, share polic
   assert.match(await evidence(), /SMB mountMount point\/mnt\/remotes\/media/);
   await pick(engine.id);
   assert.match(await evidence(), /Docker engine storage.*Active backing verified.*Saved storage format.*Directory/);
+  await click('[data-map-mode="diagram"]');
+  await pick(verified.id);
+  assert.match(await evidence(), /docker-xfs\.img.*Physically verified/);
+  assert.match(await evidenceSection('prerequisites'), /Cache apps.*hosted on.*observed/);
+  assert.match(await evidenceSection('dependents'), /Docker engine storage.*hosted on.*observed/);
+  assert.match(await evidenceSection('records'), /Unraid disks\.ini and kernel mount table.*verified fixture pool/);
+  assert.match(await evidenceSection('coverage'), /Storage paths.*partial/);
+  await click('#map-evidence [data-evidence-peer="pool:cache_apps"]');
+  assert.match(await evidenceSection('endpoints'), /From.*docker-xfs\.img.*To.*Cache apps/);
+  assert.match(await evidenceSection('records'), /verified fixture pool/);
+  await click('#map-evidence .map-evidence-endpoints > div:first-child button');
+  assert.equal(await evaluate("document.querySelector('#map-evidence h4').textContent"), verified.name);
+  assert.equal(await evaluate("document.activeElement.id"), 'map-evidence-heading');
   await click('[data-map-mode="overview"]');
   await click('[data-overview-kind="docker_template"]');
   assert.equal(await evaluate("document.querySelector('#map-overview-count').textContent"), '1 component');
@@ -1999,7 +2021,7 @@ test('dependency map explores exact scenario paths and compares saved snapshots'
       link.focus();
       link.dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', bubbles: true, cancelable: true}));
   `);
-  const diagramEvidence = await textAt('#map-evidence .map-evidence-list:last-of-type');
+  const diagramEvidence = await textAt('#map-evidence [data-evidence-section="records"]');
   assert.match(diagramEvidence, /Unraid share entry location and kernel mount table/);
   assert.match(diagramEvidence, /<img src=x> Fixture location evidence/);
   assert.equal(await state("document.querySelector('#map-inspector img')"), null);
@@ -2007,7 +2029,7 @@ test('dependency map explores exact scenario paths and compares saved snapshots'
   assert.equal(await shown('#network-svg'), false);
   assert.equal(await shown('#graph-alternative'), true);
   assert.equal(await state("document.querySelector('#component').value"), pool.id);
-  assert.equal(await textAt('#map-evidence .map-evidence-list:last-of-type'), diagramEvidence);
+  assert.equal(await textAt('#map-evidence [data-evidence-section="records"]'), diagramEvidence);
   assert.equal(await state("document.querySelector('#map-inspector').parentElement.id"), 'map-topology');
   const possibleListRow = `#graph-relations ${selector('edge-from', backingPath.id)}${selector('edge-to', pool.id)}${selector('edge-relation', 'hosted_on')}`;
   assert.equal(await state(`document.querySelector(${JSON.stringify(possibleListRow)}).closest('[data-depth]').dataset.depth`), 'direct');

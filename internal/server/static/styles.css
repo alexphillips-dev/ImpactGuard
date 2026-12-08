@@ -414,12 +414,12 @@ html:not(:where(.Theme--white, .Theme--black, .Theme--azure, .Theme--gray)) #imp
 }
 #impactguard-app #network-svg { display: block; width: 100%; height: 100%; overflow: hidden; }
 #impactguard-app .map-node-box { fill: var(--ig-panel); stroke: var(--ig-control-border); stroke-width: 1.25; }
-#impactguard-app :is(.map-node, .map-list-resource, .map-overview-type)[data-kind="container"] { --ig-kind-label: var(--ig-kind-container); }
-#impactguard-app :is(.map-node, .map-list-resource, .map-overview-type)[data-kind="storage_path"] { --ig-kind-label: var(--ig-kind-storage-path); }
-#impactguard-app :is(.map-node, .map-list-resource, .map-overview-type)[data-kind="network"] { --ig-kind-label: var(--ig-kind-network); }
-#impactguard-app :is(.map-node, .map-list-resource, .map-overview-type)[data-kind="share"] { --ig-kind-label: var(--ig-kind-share); }
-#impactguard-app :is(.map-node, .map-list-resource, .map-overview-type)[data-kind="pool"] { --ig-kind-label: var(--ig-kind-pool); }
-#impactguard-app :is(.map-node, .map-list-resource, .map-overview-type)[data-kind="disk"] { --ig-kind-label: var(--ig-kind-disk); }
+#impactguard-app :is(.map-node, .map-list-resource, .map-overview-type, .map-evidence-identity)[data-kind="container"] { --ig-kind-label: var(--ig-kind-container); }
+#impactguard-app :is(.map-node, .map-list-resource, .map-overview-type, .map-evidence-identity)[data-kind="storage_path"] { --ig-kind-label: var(--ig-kind-storage-path); }
+#impactguard-app :is(.map-node, .map-list-resource, .map-overview-type, .map-evidence-identity)[data-kind="network"] { --ig-kind-label: var(--ig-kind-network); }
+#impactguard-app :is(.map-node, .map-list-resource, .map-overview-type, .map-evidence-identity)[data-kind="share"] { --ig-kind-label: var(--ig-kind-share); }
+#impactguard-app :is(.map-node, .map-list-resource, .map-overview-type, .map-evidence-identity)[data-kind="pool"] { --ig-kind-label: var(--ig-kind-pool); }
+#impactguard-app :is(.map-node, .map-list-resource, .map-overview-type, .map-evidence-identity)[data-kind="disk"] { --ig-kind-label: var(--ig-kind-disk); }
 #impactguard-app :is(.map-kind-dot, .map-node-kind) { fill: var(--ig-kind-label, var(--ig-muted)); }
 #impactguard-app .map-node-kind { font-size: 10px; font-weight: 650; }
 #impactguard-app .map-node-name {
@@ -554,32 +554,72 @@ html:not(:where(.Theme--white, .Theme--black, .Theme--azure, .Theme--gray)) #imp
 #impactguard-app .component-button[aria-pressed="true"] { border-color: var(--ig-accent); color: var(--ig-text); }
 #impactguard-app .map-inspector {
   min-width: 0;
-  padding: 12px 14px;
+  padding: 12px;
   border-inline-start: 1px solid var(--ig-border);
   background: var(--ig-inset);
+  font-size: 13px;
+  line-height: 1.45;
 }
 #impactguard-app .graph-alternative .map-inspector { margin-top: 5px; border: 1px solid var(--ig-border); border-radius: 7px; background: var(--ig-panel); }
 @media (min-width: 1101px) {
-  #impactguard-app .map-topology[data-view="list"] > .map-inspector {
+  #impactguard-app .map-topology:is([data-view="diagram"], [data-view="list"]) > .map-inspector {
     align-self: start;
     position: sticky;
     inset-block-start: 12px;
     max-block-size: calc(100vh - 24px);
     overflow: auto;
+    scrollbar-width: thin;
+    border-block-end: 1px solid var(--ig-border);
+    border-end-start-radius: 9px;
   }
 }
-#impactguard-app .map-inspector h3, #impactguard-app .map-impacts h3 { margin: 0 0 6px; font-size: 14px; }
-#impactguard-app .map-inspector h4 { margin: 0 0 5px; color: var(--ig-text); font-size: 15px; overflow-wrap: anywhere; }
-#impactguard-app .map-inspector p, #impactguard-app .map-inspector li { margin: 4px 0 7px; color: var(--ig-muted); overflow-wrap: anywhere; }
-#impactguard-app .map-inspector .map-evidence-list { padding-inline-start: 18px; }
-#impactguard-app .map-inspector .map-evidence-list strong { color: var(--ig-text); }
-#impactguard-app .map-node-facts { display: grid; gap: 7px; margin: 8px 0; }
-#impactguard-app .map-node-facts dt { color: var(--ig-muted); font-size: 12px; }
-#impactguard-app .map-node-facts dd { margin: 1px 0 0; color: var(--ig-text); overflow-wrap: anywhere; }
-#impactguard-app .map-inspector .map-inspector-actions, #impactguard-app .map-impacts .map-impact-buttons { display: flex; flex-wrap: wrap; gap: 6px; }
-#impactguard-app .map-inspector .map-inspector-actions { margin: 9px 0; }
+#impactguard-app .map-inspector h3, #impactguard-app .map-impacts h3 { margin: 0 0 8px; font-size: 14px; }
+#impactguard-app #map-evidence { display: grid; gap: 9px; }
+#impactguard-app .map-inspector :is(h4, h5) { margin: 0; color: var(--ig-text); overflow-wrap: anywhere; }
+#impactguard-app .map-inspector h4 { font-size: 15px; line-height: 1.35; }
+#impactguard-app .map-inspector h5 { font-size: 13px; line-height: 1.35; }
+#impactguard-app .map-inspector :is(p, li) { margin: 0; color: var(--ig-muted); overflow-wrap: anywhere; }
+#impactguard-app :is(.map-evidence-identity, .map-evidence-section) {
+  display: grid;
+  gap: 7px;
+  min-width: 0;
+  padding: 9px 10px;
+  border: 1px solid var(--ig-border);
+  border-radius: 8px;
+  background: var(--ig-panel);
+}
+#impactguard-app .map-evidence-identity { border-inline-start: 3px solid var(--ig-kind-label, var(--ig-border)); }
+#impactguard-app .map-evidence-identity[data-kind="storage_path"] h4 { font: 650 13px/1.4 ui-monospace, monospace; }
+#impactguard-app :is(.map-evidence-badges, .map-evidence-link-meta, .map-evidence-row-heading) { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 6px; }
+#impactguard-app .map-evidence-kind { color: var(--ig-kind-label, var(--ig-muted)); font-size: 12px; font-weight: 700; }
+#impactguard-app :is(.map-evidence-link-meta, .map-evidence-context) { color: var(--ig-muted); font-size: 12px; }
+#impactguard-app .map-inspector :is(.map-evidence-list, .map-evidence-links, .map-node-facts, .map-evidence-endpoints, .map-path-steps) {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+}
+#impactguard-app .map-inspector :is(.map-evidence-list, .map-evidence-links) { list-style: none; }
+#impactguard-app .map-evidence-list > li { display: grid; gap: 3px; }
+#impactguard-app .map-evidence-list > li + li,
+#impactguard-app .map-inspector :is(.map-node-facts, .map-evidence-endpoints) > div + div {
+  padding-block-start: 6px;
+  border-block-start: 1px solid var(--ig-border);
+}
+#impactguard-app .map-evidence-list strong { color: var(--ig-text); }
+#impactguard-app .map-evidence-list small { font-size: 11px; }
+#impactguard-app .map-evidence-row-heading .map-status[data-state="complete"] { background: var(--ig-success-surface); color: var(--ig-success); }
+#impactguard-app .map-evidence-row-heading .map-status[data-state="partial"] { background: var(--ig-warning-surface); color: var(--ig-warning); }
+#impactguard-app .map-inspector :is(.map-node-facts, .map-evidence-endpoints) dt { color: var(--ig-muted); font-size: 12px; font-weight: 650; }
+#impactguard-app .map-inspector :is(.map-node-facts, .map-evidence-endpoints) dd { margin: 1px 0 0; color: var(--ig-text); overflow-wrap: anywhere; }
+#impactguard-app .map-evidence-endpoints .component-button { max-inline-size: 100%; }
+#impactguard-app .map-evidence-link.component-button { display: grid; gap: 3px; inline-size: 100%; padding: 6px 8px; }
+#impactguard-app .map-evidence-note { border-inline-start: 2px solid var(--ig-border); padding-inline-start: 7px; font-size: 12px; }
+#impactguard-app .map-inspector .map-inspector-actions:not(.map-evidence-endpoints), #impactguard-app .map-impacts .map-impact-buttons { display: flex; flex-wrap: wrap; gap: 6px; }
 #impactguard-app .map-inspector-actions .component-button { max-inline-size: 100%; overflow-wrap: anywhere; }
-#impactguard-app .map-inspector .map-path-steps .component-button { display: block; margin-top: 5px; }
+#impactguard-app .map-inspector .map-path-steps { list-style: decimal; padding-inline-start: 20px; }
+#impactguard-app .map-inspector .map-path-steps .component-button { inline-size: 100%; overflow-wrap: anywhere; }
 #impactguard-app .map-status {
   display: inline-block;
   padding: 2px 6px;

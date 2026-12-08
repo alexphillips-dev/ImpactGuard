@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026.12.08.27 — Structured Evidence inspector
+
+The Evidence pane separates component details, direct links, timestamped observations, and source coverage. See the [release notes](docs/releases/2026.12.08.27.md).
+
 ## 2026.12.08.26 — Compact filtered diagrams
 
 The dependency diagram closes empty rows and fits the visible cards when filters change its layout. See the [release notes](docs/releases/2026.12.08.26.md).

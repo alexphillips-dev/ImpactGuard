@@ -1,6 +1,7 @@
 import {backendText} from './backend-text.js';
 import {componentName, coverageReasonLabel, coverageSourceLabel, coverageStateLabel, dateText, displayLabel, evidenceSourceLabel, filterNodes} from './explorer.js';
 import {direction, locale, number, p, t} from './i18n.js';
+import {componentEvidenceFacts, dockerTemplateStatusLabel, isComparableDockerTemplate} from './map-evidence-facts.js';
 import {element, kindLabel} from './presentation.js';
 import {cardHeight, compareNodes, edgeKey, exactEdgeIndex, groupRelationships, layoutMap, minCardWidth, projectMap} from './map-model.js';
 import {createMapViewport, maxMapScale} from './map-viewport.js';
@@ -22,33 +23,6 @@ const kindGroups = new Map([
   ['share', t('Shares')], ['storage_path', t('Storage paths')], ['network', t('Networks')], ['service', t('Services')],
   ['backup', t('Backups')], ['filesystem', t('Filesystems')], ['device', t('Devices')], ['host', t('Hosts')],
 ]);
-const shareReasons = new Map([
-  ['aggregate_share_view', t('This is the aggregate user-share mount.')],
-  ['array_only_share_view', t('This path uses the array-only user-share view.')],
-  ['path_missing', t('The configured share entry is missing.')],
-  ['unsupported_entry_type', t('The share entry is neither a file nor a directory.')],
-  ['location_missing', t('Unraid returned no storage location for this entry.')],
-  ['location_unreadable', t('ImpactGuard could not read the current share location.')],
-  ['multiple_locations', t('Unraid reports multiple storage locations for this entry. The map shows the candidates ImpactGuard could check.')],
-  ['location_check_limit', t('ImpactGuard reached its limit for checking reported share locations.')],
-  ['location_invalid', t('Unraid returned a location that could not be interpreted.')],
-  ['location_unknown', t('The location is outside the known disk and pool inventory.')],
-  ['backing_path_missing', t('The matching path is missing from the reported volume.')],
-  ['backing_path_type_mismatch', t('The share entry and backing path have different types.')],
-  ['exclusive_alias_unverified', t('ImpactGuard could not verify the exclusive share link.')],
-]);
-const pathReasons = new Map([
-  ['invalid_path', t('The configured path could not be checked as a local path.')],
-  ['outside_managed_storage', t('The path is outside managed storage.')],
-  ['external_mount', t('The kernel reports a covering mount outside Unraid-managed storage. The entry and its physical ownership remain unverified.')],
-  ['volume_unverified', t('ImpactGuard could not verify the disk or pool.')],
-  ['mount_table_unavailable', t('Kernel mount evidence is unavailable.')],
-  ['mount_not_found', t('The expected mount could not be found.')],
-  ['mount_scope_uncertain', t('A covering mount could not be verified.')],
-  ['mount_backing_mismatch', t('Kernel mount evidence and volume inventory differ.')],
-  ['symlink', t('A symbolic link prevented verification of the path.')],
-  ['path_metadata_unavailable', t('ImpactGuard could not read path metadata.')],
-]);
 const evidenceSources = new Map([
   ['docker inspect', ['docker']], ['libvirt domain XML', ['libvirt', 'libvirt-dependencies']],
   ['Unraid Docker template', ['docker-templates']],
@@ -64,30 +38,7 @@ const evidenceSources = new Map([
 const confidenceValues = new Set(['observed', 'inferred']);
 const pathLabels = {observed: t('observed path'), inferred: t('inferred path'), unknown: t('unknown path')};
 const sourceStates = new Set(['complete', 'partial', 'unavailable', 'demo']);
-const templateStatus = new Map([
-  ['matches', t('Captured settings match')], ['different', t('Configuration differs')],
-  ['installed', t('Installed match · comparison incomplete')],
-  ['saved_only', t('Saved only')], ['unverified', t('Installed configuration unverified')], ['ambiguous', t('Multiple possible matches')],
-]);
-const comparableTemplate = new Set(['matches', 'different', 'installed']);
-const listFormatter = new Intl.ListFormat(locale);
-const templateDifference = new Map([
-  ['paths', t('Paths')], ['ports', t('Ports')], ['network', t('Network')],
-]);
-const moverDirections = new Map([
-  ['primary_to_secondary', t('Primary to secondary')], ['secondary_to_primary', t('Secondary to primary')], ['none', t('None')],
-]);
-const storageMountKinds = new Map([
-  ['smb', t('SMB mount')], ['nfs', t('NFS mount')], ['local', t('Local unmanaged mount')],
-]);
-const engineStates = new Map([
-  ['configured', t('Configured backing')], ['active', t('Active backing verified')], ['disabled', t('Docker disabled')],
-]);
-const engineStorageTypes = new Map([
-  ['image', t('Disk image')], ['directory', t('Directory')],
-]);
-
-function appendFacts(parent, fields) {
+function evidenceFacts(fields) {
   const facts = element('dl', undefined, 'map-node-facts');
   for (const [label, value] of fields) {
     if (!value) continue;
@@ -97,35 +48,28 @@ function appendFacts(parent, fields) {
     row.append(element('dt', label), detail);
     facts.append(row);
   }
-  if (facts.children.length) parent.append(facts);
+  return facts;
 }
 
-function storageDestination(kind, name) {
-  if (kind === 'array') return t('Array');
-  if (kind === 'none') return t('None');
-  if (kind === 'pool') return name;
+function evidenceSection(key, title, ...children) {
+  const section = element('section', undefined, 'map-evidence-section');
+  section.dataset.evidenceSection = key;
+  section.append(element('h5', title), ...children);
+  return section;
 }
 
-function savedPorts(raw) {
-  if (!raw) return '';
-  let ports;
-  try {
-    ports = JSON.parse(raw);
-  } catch {
-    return '';
+function evidenceIdentity(title, kind, badges) {
+  const identity = element('div', undefined, 'map-evidence-identity');
+  const heading = element('h4', title);
+  heading.dir = 'auto';
+  const tags = element('div', undefined, 'map-evidence-badges');
+  if (kind) {
+    identity.dataset.kind = kind;
+    tags.append(element('span', kindLabel(kind), 'map-evidence-kind'));
   }
-  if (!ports || typeof ports !== 'object' || Array.isArray(ports)) return '';
-  const bindings = [];
-  for (const [target, mappings] of Object.entries(ports)) {
-    if (!/^\d{1,5}\/(?:tcp|udp|sctp)$/.test(target) || !Array.isArray(mappings)) continue;
-    for (const mapping of mappings) {
-      if (!/^\d{1,5}$/.test(mapping?.HostPort)) continue;
-      const address = typeof mapping.HostIP === 'string' ? mapping.HostIP : '';
-      const host = address.includes(':') ? `[${address}]:${mapping.HostPort}` : address ? `${address}:${mapping.HostPort}` : mapping.HostPort;
-      bindings.push(t('{from} → {to}', {from: host, to: target}));
-    }
-  }
-  return listFormatter.format(bindings);
+  tags.append(...badges);
+  identity.append(heading, tags);
+  return identity;
 }
 
 function confidenceOf(edge) {
@@ -256,6 +200,7 @@ export function createDependencyMap(root, {selectComponent, containerIconURL}) {
   let coverage = new Map();
   let selection = '';
   let inspection = null;
+  let renderedInspection;
   let report = null;
   let trace = null;
   let highlights = new Set();
@@ -493,7 +438,7 @@ export function createDependencyMap(root, {selectComponent, containerIconURL}) {
     resource.dataset.kind = node.kind;
     const name = element('bdi', componentName(node), 'map-list-name');
     resource.append(name, element('span', kindLabel(node.kind), 'map-list-kind'));
-    const status = node.kind === 'docker_template' ? templateStatus.get(node.attributes?.template_status) : undefined;
+    const status = node.kind === 'docker_template' ? dockerTemplateStatusLabel(node.attributes?.template_status) : undefined;
     if (status) resource.append(element('span', status, 'map-list-caption'));
     return resource;
   }
@@ -620,115 +565,120 @@ export function createDependencyMap(root, {selectComponent, containerIconURL}) {
   }
 
   function sourceDetails(parent, sources) {
-    if (stale(sources)) parent.append(element('span', t('Stale evidence'), 'map-status map-status-stale'));
     if (!sources.length) return;
     const list = element('ul', undefined, 'map-evidence-list');
+    list.setAttribute('role', 'list');
     for (const source of sources) {
       const row = element('li');
-      const reason = coverageReasonLabel(source.reason);
       const state = sourceStates.has(source.status) ? source.status : 'unknown';
-      const values = {source: coverageSourceLabel(source.source), status: displayLabel(state)};
-      const label = reason ? t('{source} · {status} · {reason}', {...values, reason}) : t('{source} · {status}', values);
-      row.textContent = source.stale === true ? t('{label} · stale', {label}) : label;
+      const header = element('div', undefined, 'map-evidence-row-heading');
+      const badge = element('span', displayLabel(state), 'map-status');
+      badge.dataset.state = state;
+      header.append(element('strong', coverageSourceLabel(source.source)), badge);
+      if (source.stale) header.append(element('span', t('Stale evidence'), 'map-status map-status-stale'));
+      row.append(header);
+      const reason = coverageReasonLabel(source.reason);
+      const detail = typeof source.detail === 'string' ? backendText(source.detail) : '';
+      if (reason) row.append(element('p', reason));
+      if (detail && detail !== reason) row.append(element('p', detail));
       const observedAt = dateText(source.last_success_at ?? source.observed_at);
-      if (observedAt) row.append(element('p', t('Observed {date}', {date: observedAt})));
+      if (observedAt) row.append(element('small', t('Last observed {time}', {time: observedAt})));
       list.append(row);
     }
-    parent.append(list);
+    parent.append(evidenceSection('coverage', t('Source coverage'), list));
+  }
+
+  function evidenceRecords(parent, records, limit) {
+    if (!records.length) return;
+    const list = element('ul', undefined, 'map-evidence-list');
+    list.setAttribute('role', 'list');
+    for (const {item, context} of records.slice(0, limit)) {
+      const row = element('li');
+      const source = element('strong', item.source ? evidenceSourceLabel(item.source) : t('Source unavailable'));
+      const detail = element('p', item.detail ? backendText(item.detail) : t('No evidence detail was recorded.'));
+      source.dir = detail.dir = 'auto';
+      if (context) {
+        const label = element('span', context, 'map-evidence-context');
+        label.dir = 'auto';
+        row.append(label);
+      }
+      row.append(source, detail, element('small', dateText(item.observed_at) || t('Observation time unavailable')));
+      list.append(row);
+    }
+    const section = evidenceSection('records', t('Recorded evidence'), list);
+    if (records.length > limit) {
+      section.append(element('p', p('{count} additional evidence record.', '{count} additional evidence records.', records.length - limit), 'map-evidence-note'));
+    }
+    parent.append(section);
   }
 
   function renderEdgeEvidence(edge) {
     const content = document.createDocumentFragment();
     const confidence = confidenceOf(edge);
-    const endpoints = t('{from} → {to}', {from: componentName(index.nodes.get(edge.from)), to: componentName(index.nodes.get(edge.to))});
-    content.append(element('h4', kindLabel(edge.relation)), element('p', endpoints),
-      element('span', displayLabel(confidence), `confidence confidence-${confidence}`));
-    sourceDetails(content, edgeSources(edge));
-    const list = element('ul', undefined, 'map-evidence-list');
-    for (const item of (edge.evidence ?? []).slice(0, 12)) {
+    const sources = edgeSources(edge);
+    const badges = [element('span', displayLabel(confidence), `confidence confidence-${confidence}`)];
+    if (stale(sources)) badges.push(element('span', t('Stale evidence'), 'map-status map-status-stale'));
+    content.append(evidenceIdentity(kindLabel(edge.relation), null, badges));
+    const endpoints = element('dl', undefined, 'map-evidence-endpoints map-inspector-actions');
+    for (const [label, id] of [[t('From'), edge.from], [t('To'), edge.to]]) {
+      const row = element('div');
+      const value = element('dd');
+      const control = button(nodeName(index.nodes.get(id)), () => inspect('node', id, true, edgeKey(edge)), 'component-button');
+      control.dir = 'auto';
+      value.append(control);
+      row.append(element('dt', label), value);
+      endpoints.append(row);
+    }
+    content.append(evidenceSection('endpoints', t('Connection'), endpoints));
+    evidenceRecords(content, (edge.evidence ?? []).map(item => ({item})), 12);
+    sourceDetails(content, sources);
+    return content;
+  }
+
+  function evidenceLinks(parent, title, section, links, side) {
+    if (!links.length) return;
+    const entries = [...links].sort(([, a], [, b]) => compareNodes(index.nodes.get(a[side]), index.nodes.get(b[side]))
+      || a.relation.localeCompare(b.relation));
+    const list = element('ul', undefined, 'map-evidence-links');
+    list.setAttribute('role', 'list');
+    for (const [key, edge] of entries) {
+      const peer = index.nodes.get(edge[side]);
+      const confidence = confidenceOf(edge);
       const row = element('li');
-      const source = element('strong', item.source ? evidenceSourceLabel(item.source) : t('Source unavailable'));
-      const detail = element('p', item.detail ? backendText(item.detail) : t('No evidence detail was recorded.'));
-      source.dir = detail.dir = 'auto';
-      row.append(source, detail, element('small', dateText(item.observed_at) || t('Observation time unavailable')));
+      const control = button(undefined, () => inspect('edge', key, true), 'component-button map-evidence-link');
+      control.dataset.evidencePeer = peer.id;
+      control.dataset.evidenceRelation = edge.relation;
+      control.setAttribute('aria-label', edgeName(edge));
+      const name = element('strong', componentName(peer));
+      name.dir = 'auto';
+      const meta = element('span', undefined, 'map-evidence-link-meta');
+      meta.append(element('span', kindLabel(edge.relation)),
+        element('span', displayLabel(confidence), `confidence confidence-${confidence}`));
+      control.append(name, meta);
+      row.append(control);
       list.append(row);
     }
-    if (list.children.length) content.append(list);
-    if ((edge.evidence?.length ?? 0) > 12) {
-      content.append(element('p', p('{count} additional evidence record.', '{count} additional evidence records.', edge.evidence.length - 12)));
-    }
-    if (!graphList.hidden) {
-      const actions = element('div', undefined, 'map-inspector-actions');
-      for (const id of new Set([edge.from, edge.to])) {
-        const control = button(nodeName(index.nodes.get(id)), () => inspect('node', id, true, edgeKey(edge)), 'component-button');
-        control.dir = 'auto';
-        actions.append(control);
-      }
-      content.append(actions);
-    }
-    return content;
+    parent.append(evidenceSection(section, t('{label} ({count})', {label: title, count: links.length}), list));
   }
 
   function renderNodeEvidence(node) {
     const content = document.createDocumentFragment();
-    const attributes = node.attributes ?? {};
+    const connected = index.connected.get(node.id) ?? [];
+    const related = projection.edges.filter(([, edge]) => edge.from === node.id || edge.to === node.id);
+    const prerequisites = related.filter(([, edge]) => edge.from === node.id);
+    const dependents = related.filter(([, edge]) => edge.to === node.id);
+    const sources = [...new Map([...nodeSources(node), ...related.flatMap(([, edge]) => edgeSources(edge))]
+      .map(source => [source.source, source])).values()];
+    const {badges, fields, notes} = componentEvidenceFacts(node, connected);
+    const tags = badges.map(label => element('span', label, 'map-status'));
+    if (stale(sources)) tags.push(element('span', t('Stale evidence'), 'map-status map-status-stale'));
+    content.append(evidenceIdentity(componentName(node), node.kind, tags));
     const actions = element('div', undefined, 'map-inspector-actions');
-    const heading = element('h4', componentName(node));
-    heading.dir = 'auto';
-    content.append(heading, element('p', kindLabel(node.kind)));
-    if (node.kind === 'storage_path') {
-      const observed = attributes.storage_resolution === 'verified';
-      const virtual = attributes.storage_resolution === 'virtual_share';
-      const possible = virtual && (index.connected.get(node.id) ?? []).some(edge => edge.from === node.id && edge.relation === 'hosted_on' && edge.confidence === 'inferred');
-      const state = observed ? t('Physically verified') : possible ? t('Share-level · possible backing') : virtual ? t('Share-level')
-        : attributes.storage_resolution === 'missing' ? t('Path missing') : t('Physical backing unknown');
-      content.append(element('span', state, 'map-status'));
-      const code = virtual ? attributes.storage_share_backing_reason : attributes.storage_unresolved_reason;
-      const reason = (virtual ? shareReasons.get(code) : undefined) ?? pathReasons.get(code);
-      if (reason) content.append(element('p', reason));
-      else if (virtual && !possible) content.append(element('p', t('This snapshot has no recorded backing reason for this path.')));
-      const candidates = Number(attributes.storage_backing_candidates);
-      const reported = Number(attributes.storage_backing_reported);
-      if (virtual && Number.isSafeInteger(reported) && reported > 0
-        && Number.isSafeInteger(candidates) && candidates >= 0 && candidates <= reported) {
-        content.append(element('p', t('{checked} of {reported} reported locations matched', {
-          checked: number(candidates), reported: number(reported),
-        })));
-      }
-      appendFacts(content, [
-        [t('Mount type'), storageMountKinds.get(attributes.storage_mount_kind)],
-        [t('Mount point'), attributes.storage_mount_point],
-        [t('Resolved path'), attributes.storage_resolved_path],
-        [t('Deepest verified parent'), attributes.storage_existing_parent],
-        [t('Missing portion'), attributes.storage_missing_suffix],
-      ]);
-    } else if (node.kind === 'share') {
-      appendFacts(content, [
-        [t('Primary storage'), storageDestination(attributes.storage_primary_kind, attributes.storage_primary)],
-        [t('Secondary storage'), storageDestination(attributes.storage_secondary_kind, attributes.storage_secondary)],
-        [t('Mover direction'), moverDirections.get(attributes.storage_mover)],
-      ]);
-    } else if (node.kind === 'docker_template') {
-      const status = templateStatus.get(attributes.template_status);
-      if (status) content.append(element('span', status, 'map-status'));
-      const differences = typeof attributes.template_differences === 'string'
-        ? attributes.template_differences.split(',').map(item => templateDifference.get(item)).filter(Boolean) : [];
-      appendFacts(content, [
-        [t('Differences'), listFormatter.format(differences)],
-        [t('Saved network mode'), attributes.network_mode],
-        [t('Saved port mappings'), savedPorts(attributes.ports_configured)],
-      ]);
-    } else if (node.id === 'service:docker-engine') {
-      const status = engineStates.get(attributes.docker_engine_state);
-      if (status) content.append(element('span', status, 'map-status'));
-      appendFacts(content, [[t('Saved storage format'), engineStorageTypes.get(attributes.docker_engine_storage)]]);
-    }
-    sourceDetails(content, nodeSources(node));
     if (node.kind === 'container' || node.kind === 'docker_template') {
       const relatedKind = node.kind === 'container' ? 'docker_template' : 'container';
       const matches = overviewNodes.filter(item => item.kind === relatedKind && item.name === node.name);
       const template = node.kind === 'docker_template' ? node : matches[0];
-      if (matches.length === 1 && comparableTemplate.has(template.attributes?.template_status)) {
+      if (matches.length === 1 && isComparableDockerTemplate(template.attributes?.template_status)) {
         const label = node.kind === 'container' ? t('View saved template') : t('View installed container');
         const control = button(label, () => focusComponent(matches[0].id), 'component-button');
         control.dataset.focusTarget = matches[0].id;
@@ -741,16 +691,40 @@ export function createDependencyMap(root, {selectComponent, containerIconURL}) {
       actions.append(focus);
     }
     if (actions.children.length) content.append(actions);
+    const details = evidenceFacts(fields);
+    if (details.children.length || notes.length) {
+      const section = evidenceSection('details', t('Component details'));
+      if (details.children.length) section.append(details);
+      for (const text of notes) section.append(element('p', text, 'map-evidence-note'));
+      content.append(section);
+    }
+    evidenceLinks(content, t('Prerequisites'), 'prerequisites', prerequisites, 'to');
+    evidenceLinks(content, t('Dependents'), 'dependents', dependents, 'from');
+    const omitted = new Set(connected.map(edgeKey)).size - related.length;
+    if (omitted > 0) {
+      content.append(element('p', p('{count} direct relationship outside this view.', '{count} direct relationships outside this view.', omitted), 'map-evidence-note'));
+    }
+    const records = [...prerequisites, ...dependents].flatMap(([, edge]) => {
+      const peer = index.nodes.get(edge.from === node.id ? edge.to : edge.from);
+      return (edge.evidence ?? []).map(item => ({item, context: [kindLabel(edge.relation), componentName(peer)].join(' · ')}));
+    });
+    evidenceRecords(content, records, 4);
+    sourceDetails(content, sources);
     return content;
   }
 
   function renderImpactEvidence(impact) {
     const content = document.createDocumentFragment();
-    const heading = element('h4', componentName(impact) ?? componentName(index.nodes.get(impact.id)) ?? t('Affected component'));
-    heading.dir = 'auto';
+    const affected = index.nodes.get(impact.id);
+    const name = componentName(impact) ?? componentName(affected) ?? t('Affected component');
     const confidence = confidenceOf({confidence: impact.classification});
-    content.append(heading, element('p', pathLabels[confidence], `confidence confidence-${confidence}`));
-    if (impact.assumption) content.append(element('p', backendText(impact.assumption)));
+    content.append(evidenceIdentity(name, affected?.kind, [element('span', pathLabels[confidence], `confidence confidence-${confidence}`)]));
+    if (impact.mechanism || impact.assumption) {
+      const details = evidenceSection('assessment', t('Potential impact'));
+      if (impact.mechanism) details.append(element('p', kindLabel(impact.mechanism)));
+      if (impact.assumption) details.append(element('p', backendText(impact.assumption)));
+      content.append(details);
+    }
     const steps = element('ol', undefined, 'map-path-steps');
     const hops = Array.isArray(impact.hops) ? impact.hops : [];
     let recorded = 0;
@@ -765,10 +739,12 @@ export function createDependencyMap(root, {selectComponent, containerIconURL}) {
       step.append(button(edgeName(edge), () => inspect('edge', key, true), 'component-button'));
       steps.append(step);
     }
-    if (steps.childElementCount) content.append(steps);
-    if (impact.path_truncated === true) content.append(element('p', t('… The report abbreviated this path. Only recorded links are shown.')));
-    if (!recorded) content.append(element('p', t('Link-by-link evidence is unavailable for this path.')));
-    else if (projection.active.size < recorded) content.append(element('p', t('The diagram filters hide some of these links.')));
+    const path = evidenceSection('path', t('Dependency path'));
+    if (steps.childElementCount) path.append(steps);
+    if (impact.path_truncated === true) path.append(element('p', t('… The report abbreviated this path. Only recorded links are shown.'), 'map-evidence-note'));
+    if (!recorded) path.append(element('p', t('Link-by-link evidence is unavailable for this path.'), 'map-evidence-note'));
+    else if (projection.active.size < recorded) path.append(element('p', t('The diagram filters hide some of these links.'), 'map-evidence-note'));
+    content.append(path);
     return content;
   }
 
@@ -792,8 +768,11 @@ export function createDependencyMap(root, {selectComponent, containerIconURL}) {
     placeInspector();
     const node = inspection?.type === 'node' ? index.nodes.get(inspection.key) : null;
     const edge = inspection?.type === 'edge' ? edges.get(inspection.key) : null;
+    const inspectionChanged = renderedInspection?.type !== inspection?.type || renderedInspection?.key !== inspection?.key;
     evidence.replaceChildren(node ? renderNodeEvidence(node) : edge ? renderEdgeEvidence(edge)
-      : inspection?.type === 'impact' && trace ? renderImpactEvidence(trace) : element('p', t('Select a component or a relationship.')));
+      : inspection?.type === 'impact' && trace ? renderImpactEvidence(trace) : element('p', t('Select a component or a relationship.'), 'map-evidence-note'));
+    if (inspectionChanged) inspector.scrollTop = 0;
+    renderedInspection = inspection;
   }
 
   function renderImpacts() {
@@ -873,7 +852,7 @@ export function createDependencyMap(root, {selectComponent, containerIconURL}) {
     identity.append(listResource(node));
     entry.append(identity);
     const accessible = [nodeName(node)];
-    const status = node.kind === 'docker_template' ? templateStatus.get(node.attributes?.template_status) : undefined;
+    const status = node.kind === 'docker_template' ? dockerTemplateStatusLabel(node.attributes?.template_status) : undefined;
     if (status) accessible.push(status);
     for (const [label, count] of [[t('Prerequisites'), prerequisites.size], [t('Dependents'), dependents.size]]) {
       const metric = element('span', undefined, 'map-overview-link-count');
