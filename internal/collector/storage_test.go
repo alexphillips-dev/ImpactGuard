@@ -171,28 +171,28 @@ func TestCollectStorageChecksExclusiveShareBacking(t *testing.T) {
 	const target = "/mnt/cache_apps/appdata"
 	const userMount = "27 20 0:40 / /mnt/user rw,nosuid,nodev - fuse.shfs shfs rw,user_id=0,group_id=0\n"
 	for _, tc := range []struct {
-		name, path, shares, mount, link, extraSymlink string
-		linkErr                                       error
-		readsLink, checksTarget, verified             bool
-		withoutKnownRoot                              bool
+		name, path, shares, mount, link, extraSymlink, reason string
+		linkErr                                               error
+		readsLink, checksTarget, verified                     bool
+		withoutKnownRoot                                      bool
 	}{
 		{name: "exclusive share with proven direct path", readsLink: true, checksTarget: true, verified: true},
-		{name: "ordinary share", shares: storageTestShares},
-		{name: "exclusive status but ordinary directory", readsLink: true, linkErr: fs.ErrInvalid},
-		{name: "deprecated user0 view", path: "/mnt/user0/appdata/plex/cache"},
-		{name: "link names a different share", link: "/mnt/cache_apps/another", readsLink: true},
-		{name: "link points outside managed pools", link: "/mnt/foreign/appdata", readsLink: true},
-		{name: "link points to an array disk", link: "/mnt/disk1/appdata", readsLink: true},
-		{name: "link uses relative traversal", link: "../../cache_apps/appdata", readsLink: true},
-		{name: "suffix contains another symlink", extraSymlink: target + "/plex", readsLink: true, checksTarget: true},
-		{name: "user share mount point is itself a symlink", extraSymlink: "/mnt/user"},
-		{name: "untrusted user share mount", mount: "27 20 0:40 / /mnt/user rw - tmpfs none rw\n"},
-		{name: "untrusted shfs source", mount: "27 20 0:40 / /mnt/user rw - fuse.shfs unknown rw\n"},
-		{name: "shadowed user share mount", mount: userMount + "28 27 0:41 / /mnt/user rw - tmpfs none rw\n"},
-		{name: "shadowed path below the user share mount", mount: userMount + "28 27 0:41 / /mnt/user/appdata/plex rw - tmpfs none rw\n"},
-		{name: "duplicate namespace root", mount: userMount + "28 20 0:41 / / rw - tmpfs none rw\n"},
-		{name: "missing namespace root", withoutKnownRoot: true},
-		{name: "uncertain namespace root", mount: userMount + "28 20 0:41 /retired//deleted / rw - tmpfs none rw\n", withoutKnownRoot: true},
+		{name: "ordinary share", shares: storageTestShares, reason: model.StorageLocationUnreadable},
+		{name: "exclusive status but ordinary directory", readsLink: true, linkErr: fs.ErrInvalid, reason: model.StorageExclusiveAliasUnverified},
+		{name: "deprecated user0 view", path: "/mnt/user0/appdata/plex/cache", reason: model.StorageArrayOnlyShareView},
+		{name: "link names a different share", link: "/mnt/cache_apps/another", readsLink: true, reason: model.StorageExclusiveAliasUnverified},
+		{name: "link points outside managed pools", link: "/mnt/foreign/appdata", readsLink: true, reason: model.StorageExclusiveAliasUnverified},
+		{name: "link points to an array disk", link: "/mnt/disk1/appdata", readsLink: true, reason: model.StorageExclusiveAliasUnverified},
+		{name: "link uses relative traversal", link: "../../cache_apps/appdata", readsLink: true, reason: model.StorageExclusiveAliasUnverified},
+		{name: "suffix contains another symlink", extraSymlink: target + "/plex", readsLink: true, checksTarget: true, reason: model.StorageSymlink},
+		{name: "user share mount point is itself a symlink", extraSymlink: "/mnt/user", reason: model.StorageSymlink},
+		{name: "untrusted user share mount", mount: "27 20 0:40 / /mnt/user rw - tmpfs none rw\n", reason: model.StorageMountScopeUncertain},
+		{name: "untrusted shfs source", mount: "27 20 0:40 / /mnt/user rw - fuse.shfs unknown rw\n", reason: model.StorageMountScopeUncertain},
+		{name: "shadowed user share mount", mount: userMount + "28 27 0:41 / /mnt/user rw - tmpfs none rw\n", reason: model.StorageMountScopeUncertain},
+		{name: "shadowed path below the user share mount", mount: userMount + "28 27 0:41 / /mnt/user/appdata/plex rw - tmpfs none rw\n", reason: model.StorageMountScopeUncertain},
+		{name: "duplicate namespace root", mount: userMount + "28 20 0:41 / / rw - tmpfs none rw\n", reason: model.StorageMountScopeUncertain},
+		{name: "missing namespace root", withoutKnownRoot: true, reason: model.StorageMountNotFound},
+		{name: "uncertain namespace root", mount: userMount + "28 20 0:41 /retired//deleted / rw - tmpfs none rw\n", withoutKnownRoot: true, reason: model.StorageMountScopeUncertain},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			path, shares, mount, link := tc.path, tc.shares, tc.mount, tc.link
@@ -238,7 +238,9 @@ func TestCollectStorageChecksExclusiveShareBacking(t *testing.T) {
 				linkRead = true
 				return link, tc.linkErr
 			}
-			input := []model.Node{{ID: pathID, Kind: "storage_path", Name: path}}
+			input := []model.Node{{ID: pathID, Kind: "storage_path", Name: path, Attributes: map[string]string{
+				model.StorageShareBackingReasonAttribute: model.StorageMultipleLocations,
+			}}}
 			g, err := collectStorage(context.Background(), input, fixtureStorageReader(storageTestDisks, shares, baseMounts+mount), probe, readLink, nil)
 			if err != nil {
 				t.Fatal(err)
@@ -264,7 +266,8 @@ func TestCollectStorageChecksExclusiveShareBacking(t *testing.T) {
 			for _, node := range g.Nodes {
 				if node.ID == pathID {
 					foundPath = true
-					if node.Attributes["storage_resolution"] != resolution || node.Attributes[model.StorageUnresolvedReasonAttribute] != "" {
+					if node.Attributes["storage_resolution"] != resolution || node.Attributes[model.StorageUnresolvedReasonAttribute] != "" ||
+						node.Attributes[model.StorageShareBackingReasonAttribute] != tc.reason {
 						t.Fatalf("unexpected configured path metadata: %+v", node)
 					}
 					break
@@ -292,34 +295,39 @@ func TestCollectStorageInfersSingleShareEntryLocation(t *testing.T) {
 	const stockMount = "27 20 0:40 / /mnt/user rw,nosuid,nodev - fuse.shfs shfs rw,user_id=0,group_id=0\n"
 	const rawUnknown = "synthetic-private-location"
 	for _, tc := range []struct {
-		name, raw, path, volume, mount, symlink string
-		locateErr                               error
-		logicalMode, physicalMode               fs.FileMode
-		exclusive, readsLocation, probesDirect  bool
-		inferred                                bool
+		name, raw, path, volume, mount, symlink, failedProbe string
+		reason                                               string
+		locateErr, probeErr                                  error
+		logicalMode, physicalMode                            fs.FileMode
+		exclusive, readsLocation, probesDirect               bool
+		inferred                                             bool
 	}{
 		{name: "one known pool for a directory", raw: "cache_apps", logicalMode: fs.ModeDir, physicalMode: fs.ModeDir, readsLocation: true, probesDirect: true, inferred: true},
 		{name: "one known disk for a file", raw: "disk1", volume: "disk1", readsLocation: true, probesDirect: true, inferred: true},
-		{name: "multiple reported volumes", raw: "cache_apps,cache_data", readsLocation: true},
-		{name: "empty location", readsLocation: true},
-		{name: "read failure", raw: "cache_apps", locateErr: fs.ErrPermission, readsLocation: true},
-		{name: "unknown volume", raw: rawUnknown, readsLocation: true},
-		{name: "name with known disk prefix", raw: "disk10", readsLocation: true},
-		{name: "partial name of a known pool", raw: "cache_app", readsLocation: true},
-		{name: "space before the name", raw: " cache_apps", readsLocation: true},
-		{name: "newline after the name", raw: "cache_apps\n", readsLocation: true},
-		{name: "null byte after the name", raw: "cache_apps\x00", readsLocation: true},
-		{name: "trailing delimiter", raw: "cache_apps,", readsLocation: true},
-		{name: "logical ancestor is a symlink", raw: "cache_apps", symlink: "/mnt/user/appdata"},
-		{name: "logical entry is a symlink", raw: "cache_apps", symlink: requested},
-		{name: "physical entry is a symlink", raw: "cache_apps", symlink: "/mnt/cache_apps/appdata/fixture", readsLocation: true, probesDirect: true},
-		{name: "entry types differ", raw: "cache_apps", logicalMode: fs.ModeDir, readsLocation: true, probesDirect: true},
-		{name: "logical entry is a special file", raw: "cache_apps", logicalMode: fs.ModeDevice},
-		{name: "user share filesystem is untrusted", raw: "cache_apps", mount: "27 20 0:40 / /mnt/user rw - tmpfs none rw\n"},
-		{name: "user share child mount is shadowed", raw: "cache_apps", mount: stockMount + "28 27 0:41 / /mnt/user/appdata rw - tmpfs none rw\n"},
-		{name: "physical mount is shadowed", raw: "cache_apps", mount: stockMount + "28 21 0:41 / /mnt/cache_apps rw - tmpfs none rw\n", readsLocation: true},
-		{name: "deprecated user0 view", raw: "cache_apps", path: "/mnt/user0/appdata/fixture", mount: stockMount + "28 20 0:41 / /mnt/user0 rw - fuse.shfs shfs rw\n"},
-		{name: "exclusive share has no ordinary fallback", raw: "cache_apps", exclusive: true},
+		{name: "multiple reported volumes", raw: "cache_apps,cache_data", readsLocation: true, reason: model.StorageMultipleLocations},
+		{name: "empty location", readsLocation: true, reason: model.StorageLocationMissing},
+		{name: "location attribute absent", locateErr: errShareLocationMissing, readsLocation: true, reason: model.StorageLocationMissing},
+		{name: "read failure", raw: "cache_apps", locateErr: errors.New("synthetic-private-location-error"), readsLocation: true, reason: model.StorageLocationUnreadable},
+		{name: "unknown volume", raw: rawUnknown, readsLocation: true, reason: model.StorageLocationUnknown},
+		{name: "name with known disk prefix", raw: "disk10", readsLocation: true, reason: model.StorageLocationUnknown},
+		{name: "partial name of a known pool", raw: "cache_app", readsLocation: true, reason: model.StorageLocationUnknown},
+		{name: "space before the name", raw: " cache_apps", readsLocation: true, reason: model.StorageLocationInvalid},
+		{name: "newline after the name", raw: "cache_apps\n", readsLocation: true, reason: model.StorageLocationInvalid},
+		{name: "null byte after the name", raw: "cache_apps\x00", readsLocation: true, reason: model.StorageLocationInvalid},
+		{name: "trailing delimiter", raw: "cache_apps,", readsLocation: true, reason: model.StorageLocationInvalid},
+		{name: "logical entry missing", failedProbe: requested, probeErr: fs.ErrNotExist, reason: model.StoragePathMissing},
+		{name: "logical path metadata unavailable", failedProbe: requested, probeErr: fs.ErrPermission, reason: model.StoragePathMetadataUnavailable},
+		{name: "logical ancestor is a symlink", raw: "cache_apps", symlink: "/mnt/user/appdata", reason: model.StorageSymlink},
+		{name: "logical entry is a symlink", raw: "cache_apps", symlink: requested, reason: model.StorageSymlink},
+		{name: "physical entry is a symlink", raw: "cache_apps", symlink: "/mnt/cache_apps/appdata/fixture", readsLocation: true, probesDirect: true, reason: model.StorageSymlink},
+		{name: "physical entry missing", raw: "cache_apps", failedProbe: "/mnt/cache_apps/appdata/fixture", probeErr: fs.ErrNotExist, readsLocation: true, probesDirect: true, reason: model.StorageBackingPathMissing},
+		{name: "entry types differ", raw: "cache_apps", logicalMode: fs.ModeDir, readsLocation: true, probesDirect: true, reason: model.StorageBackingPathTypeMismatch},
+		{name: "logical entry is a special file", raw: "cache_apps", logicalMode: fs.ModeDevice, reason: model.StorageUnsupportedEntryType},
+		{name: "user share filesystem is untrusted", raw: "cache_apps", mount: "27 20 0:40 / /mnt/user rw - tmpfs none rw\n", reason: model.StorageMountScopeUncertain},
+		{name: "user share child mount is shadowed", raw: "cache_apps", mount: stockMount + "28 27 0:41 / /mnt/user/appdata rw - tmpfs none rw\n", reason: model.StorageMountScopeUncertain},
+		{name: "physical mount is shadowed", raw: "cache_apps", mount: stockMount + "28 21 0:41 / /mnt/cache_apps rw - tmpfs none rw\n", readsLocation: true, reason: model.StorageMountScopeUncertain},
+		{name: "deprecated user0 view", raw: "cache_apps", path: "/mnt/user0/appdata/fixture", mount: stockMount + "28 20 0:41 / /mnt/user0 rw - fuse.shfs shfs rw\n", reason: model.StorageArrayOnlyShareView},
+		{name: "exclusive share has no ordinary fallback", raw: "cache_apps", exclusive: true, reason: model.StorageExclusiveAliasUnverified},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			path, volume, mount := tc.path, tc.volume, tc.mount
@@ -364,6 +372,9 @@ func TestCollectStorageInfersSingleShareEntryLocation(t *testing.T) {
 				if name == tc.symlink {
 					mode = fs.ModeSymlink
 				}
+				if name == tc.failedProbe {
+					return nil, tc.probeErr
+				}
 				return simpleStorageInfo{mode: mode}, nil
 			}
 			reads := 0
@@ -384,7 +395,10 @@ func TestCollectStorageInfersSingleShareEntryLocation(t *testing.T) {
 				return "", fs.ErrPermission
 			}
 			const pathID = "share-entry"
-			input := []model.Node{{ID: pathID, Kind: "storage_path", Name: path}}
+			input := []model.Node{{ID: pathID, Kind: "storage_path", Name: path, Attributes: map[string]string{
+				model.StorageShareBackingReasonAttribute: model.StorageLocationUnknown,
+				model.StorageUnresolvedReasonAttribute:   model.StorageMountBackingMismatch,
+			}}}
 			g, err := collectStorage(context.Background(), input, fixtureStorageReader(storageTestDisks, shares, storageTestMounts+mount), probe, readLink, readLocations)
 			if err != nil {
 				t.Fatal(err)
@@ -402,7 +416,8 @@ func TestCollectStorageInfersSingleShareEntryLocation(t *testing.T) {
 			for _, node := range g.Nodes {
 				if node.ID == pathID {
 					foundPath = true
-					if node.Attributes["storage_resolution"] != "virtual_share" || node.Attributes[model.StorageUnresolvedReasonAttribute] != "" {
+					if node.Attributes["storage_resolution"] != "virtual_share" || node.Attributes[model.StorageUnresolvedReasonAttribute] != "" ||
+						node.Attributes[model.StorageShareBackingReasonAttribute] != tc.reason {
 						t.Fatalf("unexpected logical path metadata: %+v", node)
 					}
 				}
@@ -431,7 +446,7 @@ func TestCollectStorageInfersSingleShareEntryLocation(t *testing.T) {
 			if len(wantEdges) != 0 {
 				t.Fatalf("missing share location evidence: %+v", wantEdges)
 			}
-			if tc.raw == rawUnknown {
+			if tc.raw == rawUnknown || tc.reason == model.StorageLocationUnreadable {
 				data, err := json.Marshal(g)
 				if err != nil || strings.Contains(string(data), rawUnknown) {
 					t.Fatalf("unexpected private location data in graph (marshal error: %v)", err)
@@ -464,7 +479,8 @@ func TestCollectStorageKeepsUserShareRootsVirtual(t *testing.T) {
 	for _, node := range g.Nodes {
 		if node.Kind == "storage_path" {
 			roots++
-			if node.Attributes["storage_resolution"] != "virtual_share" || node.Attributes[model.StorageUnresolvedReasonAttribute] != "" {
+			if node.Attributes["storage_resolution"] != "virtual_share" || node.Attributes[model.StorageUnresolvedReasonAttribute] != "" ||
+				node.Attributes[model.StorageShareBackingReasonAttribute] != model.StorageAggregateShareView {
 				t.Fatalf("expected virtual share root metadata: %+v", node)
 			}
 		}

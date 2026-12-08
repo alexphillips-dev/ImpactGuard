@@ -169,6 +169,9 @@ func collectStorage(ctx context.Context, paths []model.Node, read storageRead, p
 			} else {
 				backing = ordinaryShareBacking(p.Name, volumes, mounts, probe, readLocations)
 			}
+			if result.resolution == "virtual_share" {
+				result.reason = backing.reason
+			}
 		}
 		switch result.resolution {
 		case "virtual_share":
@@ -313,7 +316,7 @@ func storagePath(name string, volumes map[string]storageVolume, volumeInventoryC
 	first := parts[0]
 	if first == "user" || first == "user0" {
 		if len(parts) == 1 {
-			return storagePathResult{resolution: "virtual_share"}
+			return storagePathResult{resolution: "virtual_share", reason: model.StorageAggregateShareView}
 		}
 		if !validPathPart(parts[1]) {
 			return storagePathResult{resolution: "unresolved", reason: model.StorageInvalidPath}
@@ -393,9 +396,12 @@ func storagePathAttributes(previous map[string]string, resolution, reason string
 		attrs[key] = value
 	}
 	attrs["storage_resolution"] = resolution
-	if reason == "" {
-		delete(attrs, model.StorageUnresolvedReasonAttribute)
-	} else {
+	delete(attrs, model.StorageUnresolvedReasonAttribute)
+	delete(attrs, model.StorageShareBackingReasonAttribute)
+	switch {
+	case resolution == "virtual_share" && reason != "":
+		attrs[model.StorageShareBackingReasonAttribute] = reason
+	case resolution == "unresolved" && reason != "":
 		attrs[model.StorageUnresolvedReasonAttribute] = reason
 	}
 	return attrs

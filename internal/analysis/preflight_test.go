@@ -180,6 +180,18 @@ func TestLargeImpactRetainsCountsAndBoundsDetails(t *testing.T) {
 		len(item.Path) != maxDetailedPathNodes || len(item.Evidence) != maxEvidencePerImpact {
 		t.Fatalf("abbreviated path lost selected prerequisite or truncation state: %+v", item)
 	}
+	if len(item.Hops) != maxDetailedPathNodes-2 {
+		t.Fatalf("truncation must omit the hidden connection to the selected component: %+v", item.Hops)
+	}
+	for i, hop := range item.Hops {
+		if hop.From != item.Path[i] || hop.To != item.Path[i+1] {
+			t.Fatalf("hop %d does not match the visible path: %+v", i, hop)
+		}
+	}
+	full := first.Impacts[maxDetailedPathNodes-2]
+	if full.PathTruncated || len(full.Hops) != maxDetailedPathNodes-1 || full.Hops[len(full.Hops)-1].To != "root" {
+		t.Fatalf("exactly bounded complete path must retain its final hop: %+v", full)
+	}
 	slices.Reverse(graph.Edges)
 	slices.Reverse(graph.Nodes)
 	second, err := Analyze(graph, "root", "failure")

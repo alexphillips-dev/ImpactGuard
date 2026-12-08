@@ -16,7 +16,7 @@ if ($method !== 'GET' && $method !== 'POST') {
     header('Allow: GET, POST');
     ig_api_error(405, 'Unsupported request method.');
 }
-$params = ig_query($_SERVER['QUERY_STRING'] ?? '', ['route', 'node', 'scenario', 'offset', 'limit', 'kind']);
+$params = ig_query($_SERVER['QUERY_STRING'] ?? '', ['route', 'node', 'scenario', 'offset', 'limit', 'kind', 'base', 'target']);
 if ($params === null || !isset($params['route'])) {
     ig_api_error(400, 'Invalid ImpactGuard request.');
 }
@@ -31,7 +31,7 @@ if ($route === 'refresh' && $method === 'POST') {
         ig_api_error(400, 'Invalid inventory refresh request.');
     }
     $response = ig_run(['capture-unraid'], 32);
-} elseif ($method === 'GET' && in_array($route, ['health', 'status', 'graph', 'components', 'impact', 'diagnostics'], true)) {
+} elseif ($method === 'GET' && in_array($route, ['health', 'status', 'graph', 'components', 'impact', 'diagnostics', 'history', 'compare'], true)) {
     $query = http_build_query($params, '', '&', PHP_QUERY_RFC3986);
     $response = ig_run(['web-api', $route, $query], 10);
 } else {

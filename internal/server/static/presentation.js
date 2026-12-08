@@ -3,12 +3,6 @@ import {
   reportMarkdown, scopeCoverageState,
 } from './explorer.js';
 
-const svgNamespace = 'http://www.w3.org/2000/svg';
-const kindColors = new Map([
-  ['pool', '#6fd5c6'], ['container', '#7298ed'], ['network', '#d3a66d'], ['vm', '#bd8ee7'],
-  ['service', '#e8af8c'], ['storage_path', '#66c2b9'], ['backup', '#9699b5'],
-]);
-
 export function element(tag, text, className) {
   const node = document.createElement(tag);
   if (text !== undefined) node.textContent = text;
@@ -20,17 +14,10 @@ export function kindLabel(kind) {
   return kind.replaceAll('_', ' ');
 }
 
-function svgNode(parent, tag, attributes) {
-  const node = document.createElementNS(svgNamespace, tag);
-  for (const [key, value] of Object.entries(attributes)) node.setAttribute(key, String(value));
-  parent.append(node);
-  return node;
-}
-
-function dateText(value) {
+export function dateText(value, timeStyle = 'short') {
   const timestamp = Date.parse(value);
   return Number.isFinite(timestamp)
-    ? new Intl.DateTimeFormat(undefined, {dateStyle: 'medium', timeStyle: 'short'}).format(timestamp)
+    ? new Intl.DateTimeFormat(undefined, {dateStyle: 'medium', timeStyle}).format(timestamp)
     : '';
 }
 
@@ -65,90 +52,13 @@ function coverageItem(source) {
   return item;
 }
 
-function createPositions(nodes) {
-  const center = {x: 400, y: 197, radius: 25};
-  const positions = new Map([[nodes[0].id, center]]);
-  const count = nodes.length - 1;
-  for (const [index, node] of nodes.slice(1).entries()) {
-    const angle = -Math.PI / 2 + (2 * Math.PI * index / count);
-    const ring = count > 10 && index % 2 !== 0 ? 0.68 : 1;
-    positions.set(node.id, {x: center.x + Math.cos(angle) * 290 * ring, y: center.y + Math.sin(angle) * 140 * ring, radius: 17});
-  }
-  return positions;
-}
-
-function renderArrow(parent, from, to, confidence) {
-  const distance = Math.hypot(to.x - from.x, to.y - from.y);
-  if (!distance) return;
-  const dx = (to.x - from.x) / distance;
-  const dy = (to.y - from.y) / distance;
-  const state = confidence === 'observed' ? 'observed' : 'inferred';
-  svgNode(parent, 'line', {
-    x1: from.x + from.radius * dx,
-    y1: from.y + from.radius * dy,
-    x2: to.x - (to.radius + 6) * dx,
-    y2: to.y - (to.radius + 6) * dy,
-    class: `link-${state}`,
-    'marker-end': `url(#ig-${state}-arrow)`,
-    'aria-hidden': 'true',
-  });
-}
-
-export function renderNeighborhood(elements, nearby, selected, choose, restoreFocus) {
-  elements.plot.replaceChildren();
-  elements.graphComponents.replaceChildren();
-  elements.graphRelations.replaceChildren();
-  const hasNodes = nearby.nodes.length > 0;
-  elements.graphEmpty.hidden = hasNodes;
-  elements.network.toggleAttribute('hidden', !hasNodes);
-  elements.graphAlternative.hidden = !hasNodes;
-  elements.graphScope.textContent = nearby.sampled
-    ? `Showing a sample of ${nearby.nodes.length} connected components`
-    : 'Selected component and dependencies up to two links away';
-  if (!hasNodes) return;
-  const positions = createPositions(nearby.nodes);
-  const names = new Map(nearby.nodes.map(node => [node.id, node.name]));
-  for (const edge of nearby.edges) {
-    renderArrow(elements.plot, positions.get(edge.from), positions.get(edge.to), edge.confidence);
-    elements.graphRelations.append(element('li', `${names.get(edge.from)} → ${names.get(edge.to)} · ${kindLabel(edge.relation)} · ${edge.confidence}`));
-  }
-  if (!nearby.edges.length) elements.graphRelations.append(element('li', 'No links in this neighborhood.'));
-  for (const node of nearby.nodes) {
-    const position = positions.get(node.id);
-    const isSelected = node.id === selected;
-    const color = kindColors.get(node.kind) ?? '#8194ad';
-    const name = `${node.name} · ${kindLabel(node.kind)}`;
-    const control = svgNode(elements.plot, 'g', {class: 'node-group', tabindex: 0, role: 'button', 'aria-label': name, 'aria-pressed': isSelected});
-    svgNode(control, 'circle', {cx: position.x, cy: position.y, r: position.radius, fill: '#101d2c', stroke: color, class: 'node-dot'});
-    svgNode(control, 'circle', {cx: position.x, cy: position.y, r: isSelected ? 10 : 6, fill: color});
-    const label = node.name.length > 18 ? `${node.name.slice(0, 17)}…` : node.name;
-    svgNode(control, 'text', {x: position.x, y: position.y + position.radius + 15, 'text-anchor': 'middle', class: 'node-label', 'aria-hidden': 'true'}).textContent = label;
-    control.addEventListener('click', () => choose(node.id, 'diagram'));
-    control.addEventListener('keydown', event => {
-      if (event.key !== 'Enter' && event.key !== ' ') return;
-      event.preventDefault();
-      choose(node.id, 'diagram');
-    });
-
-    const item = element('li');
-    const button = element('button', name, 'component-button');
-    button.type = 'button';
-    button.setAttribute('aria-pressed', String(isSelected));
-    button.addEventListener('click', () => choose(node.id, 'list'));
-    item.append(button);
-    elements.graphComponents.append(item);
-    if (isSelected && restoreFocus === 'diagram') control.focus();
-    if (isSelected && restoreFocus === 'list') button.focus();
-  }
-}
-
 function summaryLine(label, value) {
   const line = element('div');
   line.append(document.createTextNode(`${label} · `), element('strong', String(value)));
   return line;
 }
 
-export function renderReport(elements, report, names, legacyIncomplete) {
+export function renderReport(elements, report, names, legacyIncomplete, focusImpact) {
   const riskLevels = ['low', 'moderate', 'high', 'critical', 'unknown'];
   const impacts = Array.isArray(report.impacts) ? report.impacts : [];
   const scopeState = scopeCoverageState(report);
@@ -194,6 +104,13 @@ export function renderReport(elements, report, names, legacyIncomplete) {
       }
       if (impact.evidence_truncated) evidence.append(element('p', 'Some evidence is abbreviated.', 'evidence'));
       detail.append(evidence);
+    }
+    if (focusImpact) {
+      const trace = element('button', 'Trace on map', 'secondary');
+      trace.type = 'button';
+      trace.setAttribute('aria-label', `Trace ${impact.name} on map`);
+      trace.addEventListener('click', () => focusImpact(impact.id));
+      detail.append(trace);
     }
     const confidence = impact.classification === 'observed' ? 'observed' : 'inferred';
     item.append(detail, element('span', confidence, `confidence confidence-${confidence}`));

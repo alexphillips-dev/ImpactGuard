@@ -73,9 +73,6 @@ func Diff(before, after model.Graph) (Report, error) {
 	}
 	canRemove := before.Origin == after.Origin && !incomplete(before.Coverage) && !incomplete(after.Coverage) &&
 		maps.Equal(sourceNames(before), sourceNames(after))
-	if !canRemove {
-		report.Warnings = append(report.Warnings, "Source coverage was incomplete, stale, or changed. Missing observations cannot establish removals.")
-	}
 	oldNodes := configurationNodes(before.Nodes)
 	newNodes := configurationNodes(after.Nodes)
 	for id, old := range oldNodes {
@@ -99,7 +96,10 @@ func Diff(before, after model.Graph) (Report, error) {
 		}
 	}
 	sort.Slice(report.Resources, func(i, j int) bool { return report.Resources[i].ID < report.Resources[j].ID })
-	diffDependencies(&report, before, after, canRemove)
+	diffDependencies(&report, before, after, oldNodes, newNodes, canRemove)
+	if report.SuppressedRemovedResources > 0 || report.SuppressedRemovedDependencies > 0 {
+		report.Warnings = append(report.Warnings, "Some missing observations lack current, comparable source coverage. Their removal could not be verified.")
+	}
 	return report, nil
 }
 
@@ -118,6 +118,7 @@ func configurationNodes(nodes []model.Node) map[string]model.Node {
 			delete(node.Attributes, "health")
 		case "storage_path":
 			delete(node.Attributes, model.StorageUnresolvedReasonAttribute)
+			delete(node.Attributes, model.StorageShareBackingReasonAttribute)
 		case "share":
 			delete(node.Attributes, "exclusive")
 		}
@@ -145,13 +146,14 @@ type dependencyFacts struct {
 	facts map[model.Evidence]bool
 }
 
-func diffDependencies(report *Report, before, after model.Graph, canRemove bool) {
+func diffDependencies(report *Report, before, after model.Graph, oldNodes, newNodes map[string]model.Node, canRemove bool) {
 	old, current := configurationEdges(before), configurationEdges(after)
+	currentDockerCoverage := dockerCoverageComplete(before) && dockerCoverageComplete(after)
 	for key, previous := range old {
 		present, exists := current[key]
 		change := DependencyChange{From: key.from, To: key.to, Relation: key.relation, Confidence: key.confidence, Before: &previous.edge}
 		if !exists {
-			if canRemove {
+			if canRemove || currentDockerCoverage && verifiedDockerRemoval(key, previous, current, oldNodes, newNodes) {
 				change.Change = "removed"
 				report.Dependencies = append(report.Dependencies, change)
 			} else {
@@ -179,6 +181,50 @@ func diffDependencies(report *Report, before, after model.Graph, canRemove bool)
 			[]string{b.From, b.To, b.Relation, b.Confidence},
 		) < 0
 	})
+}
+
+func dockerCoverageComplete(g model.Graph) bool {
+	if g.Origin != "unraid-host" {
+		return false
+	}
+	found := false
+	for _, row := range g.Coverage {
+		if row.Source == "docker" {
+			if found || row.Status != "complete" || row.Stale {
+				return false
+			}
+			found = true
+		}
+	}
+	return found
+}
+
+func verifiedDockerRemoval(key dependencyKey, prior dependencyFacts, current map[dependencyKey]dependencyFacts, oldNodes, newNodes map[string]model.Node) bool {
+	if key.confidence != "observed" || oldNodes[key.from].Kind != "container" || newNodes[key.from].Kind != "container" {
+		return false
+	}
+	oldTarget := oldNodes[key.to]
+	switch key.relation {
+	case "mounts":
+		if oldTarget.Kind != "storage_path" {
+			return false
+		}
+	case "network_membership":
+		if oldTarget.Kind != "network" || oldTarget.Attributes["namespace"] != "docker" {
+			return false
+		}
+	default:
+		return false
+	}
+	for fact := range prior.facts {
+		if fact.Source != "docker inspect" {
+			return false
+		}
+	}
+	// A relationship with weaker confidence still exists in the new capture.
+	key.confidence = "inferred"
+	_, mayRemain := current[key]
+	return len(prior.facts) > 0 && !mayRemain
 }
 
 func configurationEdges(g model.Graph) map[dependencyKey]dependencyFacts {

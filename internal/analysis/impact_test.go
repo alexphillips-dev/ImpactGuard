@@ -1,8 +1,10 @@
 package analysis
 
 import (
-	"github.com/alexphillips-dev/ImpactGuard/internal/model"
+	"slices"
 	"testing"
+
+	"github.com/alexphillips-dev/ImpactGuard/internal/model"
 )
 
 func fixture() model.Graph {
@@ -43,6 +45,23 @@ func TestInferredDoesNotHideObserved(t *testing.T) {
 	}
 	if rep.ObservedCount != 3 || rep.InferredCount != 0 {
 		t.Fatalf("observed path should win: %+v", rep)
+	}
+}
+
+func TestImpactReportsExactHopForParallelRelationships(t *testing.T) {
+	g := fixture()
+	g.Edges = append(g.Edges, model.Edge{From: "db", To: "pool", Relation: "hosted_on", Confidence: "inferred"})
+	report, err := Analyze(g, "pool", "failure")
+	if err != nil {
+		t.Fatal(err)
+	}
+	expected := []Hop{
+		{From: "maybe", To: "web", Relation: "requires", Confidence: "inferred"},
+		{From: "web", To: "db", Relation: "requires", Confidence: "observed"},
+		{From: "db", To: "pool", Relation: "mounts", Confidence: "observed"},
+	}
+	if !slices.Equal(report.Impacts[2].Hops, expected) {
+		t.Fatalf("reported wrong parallel relationship: %+v", report.Impacts[2].Hops)
 	}
 }
 func TestCycleTerminates(t *testing.T) {

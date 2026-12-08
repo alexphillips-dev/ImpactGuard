@@ -20,6 +20,7 @@
 - [x] Frontend modules, search and type filters, freshness alerts and expandable evidence.
 - [x] Keyboard graph and directional list alternative. Chromium tests cover 320/768/1440 px.
 - [x] Chromium workflows and JavaScript-disabled fallback, using the browser protocol without an application dependency.
+- [x] Focus the map on one component, expand relationship groups, inspect evidence, highlight scenario paths, and browse categories from the same workspace.
 - **Accept:** no graph element relies on color alone; no user-supplied string enters `innerHTML`.
 
 ### IG-004 — Docker collector hardening
@@ -40,6 +41,7 @@
 - [x] Verify configured exclusive user-share paths against the live share symlink and the backing pool mount. Preserve the logical share relationship.
 - [x] Show possible backing for a regular `/mnt/user` entry when Unraid reports one location and the direct path and mount agree. Preserve share-level classification and export only the aggregate count.
 - [x] Recognize Unraid 7.4.1's `/mnt` self-bind after verifying the original root and the parent of each direct storage mount. Ignore unusable records with a known mount point outside the storage hierarchy.
+- [x] Record fixed share-level reason codes for the first failed backing check. Preserve the distinction between multiple locations, unavailable metadata, and an unverified direct path.
 - **Accept:** test cache_apps and cache_data, multi-pool share, share with mover, symbolic link; no false pool attribution.
 
 ### IG-006 — Libvirt VM collector
@@ -70,6 +72,7 @@
 ### IG-010 — Dependency evidence engine
 - [ ] Add validated explicit endpoint rules, reverse proxy targets, controlled user attestations, inferred rule provenance.
 - [ ] Confidence propagation, preferred evidence path, alternatives, confidence changes when evidence stale.
+- [x] Return the exact visible hops of the preferred scenario path and retain the gap when detail is abbreviated.
 - **Accept:** no dependency just because two containers share a network; inferred paths never labeled observed.
 
 ### IG-011 — Config lints and blockers
@@ -98,6 +101,7 @@
 
 ### IG-015 — Semantic diff engine
 - [x] Classify semantic resource and edge changes, ignore transient state, and suppress removals after incomplete captures.
+- [x] Compare saved boot-local captures in the authenticated WebGUI and display coverage-related limits on removal claims.
 - [ ] Detect named-pool migration and Docker image/digest, mount and network changes.
 - **Accept:** deterministic cross-order diff, no spurious change on collector order.
 

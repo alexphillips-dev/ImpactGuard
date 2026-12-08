@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net/http"
 	"os"
 	"os/exec"
 	"syscall"
@@ -29,7 +30,14 @@ func webWorker(args []string) error {
 	cmd := exec.CommandContext(ctx, executable, append([]string{"web-query"}, args...)...)
 	cmd.Dir = "/"
 	cmd.Env = []string{"LANG=C", "TZ=UTC", "GOMEMLIMIT=192MiB"}
-	if args[0] == "diagnostics" {
+	if args[0] == "history" || args[0] == "compare" {
+		readers, closeInputs, status := openWebHistoryInput(hostStateDir, args[0], args[1])
+		if status != http.StatusOK {
+			return writeHistoryError(os.Stdout, status)
+		}
+		defer closeInputs()
+		cmd.Stdin = io.MultiReader(readers...)
+	} else if args[0] == "diagnostics" {
 		native, snapshot := diagnosticsInput(hostStateDir)
 		if snapshot != nil {
 			defer snapshot.Close()

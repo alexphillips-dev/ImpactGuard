@@ -24,11 +24,20 @@ type Impacted struct {
 	Classification    string           `json:"classification"`
 	Depth             int              `json:"depth"`
 	Path              []string         `json:"path"`
+	Hops              []Hop            `json:"hops"`
 	Evidence          []model.Evidence `json:"evidence"`
 	Mechanism         string           `json:"mechanism"`
 	Assumption        string           `json:"assumption"`
 	PathTruncated     bool             `json:"path_truncated,omitempty"`
 	EvidenceTruncated bool             `json:"evidence_truncated,omitempty"`
+}
+
+// Hop identifies the exact relationship selected for a visible path step.
+type Hop struct {
+	From       string `json:"from"`
+	To         string `json:"to"`
+	Relation   string `json:"relation"`
+	Confidence string `json:"confidence"`
 }
 
 type Report struct {
@@ -286,9 +295,11 @@ func explainImpact(path *pathState, node model.Node, selectedID string) Impacted
 	impact := Impacted{
 		ID: node.ID, Name: node.Name, Kind: node.Kind, Classification: classification, Depth: path.depth,
 		Mechanism: mechanism, Assumption: assumption, Path: make([]string, 0, min(path.depth+1, maxDetailedPathNodes)),
+		Hops:     make([]Hop, 0, min(path.depth, maxDetailedPathNodes-1)),
 		Evidence: make([]model.Evidence, 0),
 	}
 	seenEvidence := make(map[model.Evidence]bool)
+	var previous *model.Edge
 	for step := path; step != nil; step = step.parent {
 		if len(impact.Path) == maxDetailedPathNodes-1 && step.parent != nil {
 			impact.PathTruncated = true
@@ -297,6 +308,10 @@ func explainImpact(path *pathState, node model.Node, selectedID string) Impacted
 			break
 		}
 		impact.Path = append(impact.Path, step.id)
+		if previous != nil {
+			impact.Hops = append(impact.Hops, Hop{From: previous.From, To: previous.To, Relation: previous.Relation, Confidence: previous.Confidence})
+		}
+		previous = step.via
 		if step.via == nil {
 			continue
 		}

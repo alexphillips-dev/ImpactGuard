@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026.12.08.03 — Dependency Map workspace
+
+Browse focused dependencies, trace scenario impact on the map, inspect link evidence, and compare saved captures. See the [release notes](docs/releases/2026.12.08.03.md).
+
 ## 2026.12.08.02 — Recognize Unraid's storage mount layout
 
 ImpactGuard recognizes Unraid's `/mnt` self-bind, reads stock SHFS location data, and limits mount-record coverage warnings to records that can affect storage. See the [release notes](docs/releases/2026.12.08.02.md).

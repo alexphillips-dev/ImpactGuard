@@ -11,6 +11,8 @@ import (
 // native UID checks, cross-process locking, and directory fsync.
 var developmentLock sync.Mutex
 
+func openHistorySnapshot(path string) (*os.File, error) { return os.Open(path) }
+
 func currentOwner(os.FileInfo) bool    { return true }
 func trustedAncestor(os.FileInfo) bool { return true }
 func singleLink(os.FileInfo) bool      { return true }

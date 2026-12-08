@@ -11,7 +11,7 @@ const durations = ['under_100ms', '100ms_to_1s', '1s_to_5s', '5s_to_15s', '15s_t
 const sources = ['docker', 'libvirt', 'libvirt-dependencies', 'unraid', 'unraid-storage', 'unraid-shares', 'storage-path-resolution', 'other', 'unknown'];
 const coverageStates = ['complete', 'partial', 'unavailable', 'demo', 'unknown'];
 const completeness = ['complete', 'partial', 'unknown'];
-const operations = ['graph', 'status', 'impact', 'refresh', 'diagnostics'];
+const operations = ['graph', 'status', 'impact', 'refresh', 'diagnostics', 'history', 'compare'];
 const operationOutcomes = ['ok', 'warning', 'http_error', 'network_error', 'invalid_response', 'aborted', 'timed_out', 'snapshot_changed'];
 const scenarios = ['failure', 'remove', 'update', 'migration', 'path_change', 'network_change'];
 
@@ -206,6 +206,7 @@ const modeLabels = new Map([['demo', 'Synthetic demo'], ['standalone', 'Standalo
 const operationLabels = new Map([
   ['graph', 'Dependency snapshot'], ['status', 'Snapshot status'], ['impact', 'Impact analysis'],
   ['refresh', 'Inventory refresh'], ['diagnostics', 'Server diagnostics'],
+  ['history', 'Saved snapshots'], ['compare', 'Snapshot comparison'],
 ]);
 const readable = value => String(value ?? 'unknown').replaceAll('_', ' ');
 

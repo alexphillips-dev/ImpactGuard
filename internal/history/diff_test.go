@@ -83,12 +83,67 @@ func TestDiffIgnoresAddedStorageDiagnosticReason(t *testing.T) {
 		share := model.Node{ID: "share", Kind: "share", Name: "Appdata", Attributes: map[string]string{"cachePool": "pool"}}
 		if g == &after {
 			path.Attributes[model.StorageUnresolvedReasonAttribute] = model.StorageMountNotFound
+			path.Attributes[model.StorageShareBackingReasonAttribute] = model.StorageMultipleLocations
 			share.Attributes["exclusive"] = "yes"
 		}
 		g.Nodes = append(g.Nodes, path, share)
 	}
 	if report := requireDiff(t, before, after); len(report.Resources) != 0 || len(report.Dependencies) != 0 {
 		t.Fatalf("diagnostic reason changed the semantic diff: %+v", report)
+	}
+}
+
+func TestDiffUsesCurrentDockerCoverageForSurvivingContainerEdges(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		mutate  func(*model.Graph, *model.Graph)
+		removed int
+		warning bool
+	}{
+		{name: "unrelated partial sources", removed: 2},
+		{name: "stale Docker evidence", mutate: func(_, after *model.Graph) { after.Coverage[0].Stale = true }, warning: true},
+		{name: "partial Docker evidence", mutate: func(before, _ *model.Graph) { before.Coverage[0].Status = "partial" }, warning: true},
+		{name: "missing Docker evidence", mutate: func(_, after *model.Graph) { after.Coverage = after.Coverage[1:] }, warning: true},
+		{name: "missing workload", mutate: func(_, after *model.Graph) { after.Nodes = after.Nodes[1:] }, warning: true},
+		{name: "non-Docker evidence", mutate: func(before, _ *model.Graph) {
+			before.Edges[0].Evidence = append(before.Edges[0].Evidence, model.Evidence{Source: "another source", Detail: "Observed dependency"})
+		}, removed: 1, warning: true},
+		{name: "inferred relationship remains", mutate: func(before, after *model.Graph) {
+			edge := before.Edges[0]
+			edge.Confidence = "inferred"
+			after.Edges = append(after.Edges, edge)
+		}, removed: 1, warning: true},
+		{name: "stored assignment remains", mutate: func(before, after *model.Graph) {
+			edge := before.Edges[0]
+			edge.Relation = "configured_for"
+			after.Edges = append(after.Edges, edge)
+		}, removed: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			before := capture("2026-12-07T10:00:00Z")
+			after := capture("2026-12-07T11:00:00Z")
+			for _, g := range []*model.Graph{&before, &after} {
+				g.Origin = "unraid-host"
+				g.Coverage = append(g.Coverage, model.Coverage{Source: "libvirt", Status: "unavailable"}, model.Coverage{Source: "storage-path-resolution", Status: "partial"})
+				g.Nodes = append(g.Nodes, model.Node{ID: "mount", Kind: "storage_path", Name: "Demo appdata"})
+			}
+			after.Edges = nil
+			before.Edges = append(before.Edges, model.Edge{From: "workload", To: "mount", Relation: "mounts", Confidence: "observed",
+				Evidence: []model.Evidence{{Source: "docker inspect", Detail: "Bind mount shown in inspect"}}})
+			if tc.mutate != nil {
+				tc.mutate(&before, &after)
+			}
+			report := requireDiff(t, before, after)
+			var removed int
+			for _, change := range report.Dependencies {
+				if change.Change == "removed" {
+					removed++
+				}
+			}
+			if removed != tc.removed || (len(report.Warnings) > 0) != tc.warning {
+				t.Fatalf("unexpected source-scoped history result: %+v", report)
+			}
+		})
 	}
 }
 

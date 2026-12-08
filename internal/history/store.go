@@ -64,7 +64,8 @@ type record struct {
 	captured time.Time
 }
 
-func metadata(id string, g model.Graph) Entry {
+// Describe returns catalog metadata for a validated snapshot.
+func Describe(id string, g model.Graph) Entry {
 	return Entry{
 		ID: id, CollectedAt: g.CollectedAt, Origin: g.Origin,
 		NodeCount: len(g.Nodes), EdgeCount: len(g.Edges), Incomplete: incomplete(g.Coverage),
@@ -73,7 +74,8 @@ func metadata(id string, g model.Graph) Entry {
 
 func snapshotName(id string) string { return snapshotPrefix + id + snapshotSuffix }
 
-func validID(id string) bool {
+// ValidID accepts the lowercase hexadecimal digest used by saved snapshots.
+func ValidID(id string) bool {
 	if len(id) != 64 {
 		return false
 	}
@@ -91,7 +93,7 @@ func recordID(name string) (string, bool) {
 		return "", false
 	}
 	id, ok = strings.CutSuffix(id, snapshotSuffix)
-	return id, ok && validID(id)
+	return id, ok && ValidID(id)
 }
 
 func (s *Store) open(create, exclusive bool) (*os.File, error) {
@@ -151,20 +153,29 @@ func recordFile(info os.FileInfo) bool {
 	return info.Mode().IsRegular() && privateMode(info, 0600) && currentOwner(info) && singleLink(info)
 }
 
-func (s *Store) readRecord(id string, info os.FileInfo) (model.Graph, error) {
-	if !recordFile(info) || info.Size() > graph.MaxBytes {
-		return model.Graph{}, ErrCorrupt
+func (s *Store) openRecord(id string, info os.FileInfo) (*os.File, error) {
+	if !recordFile(info) || info.Size() <= 0 || info.Size() > graph.MaxBytes {
+		return nil, ErrCorrupt
 	}
-	f, err := os.Open(filepath.Join(s.dir, snapshotName(id)))
+	f, err := openHistorySnapshot(filepath.Join(s.dir, snapshotName(id)))
 	if err != nil {
-		return model.Graph{}, err
+		return nil, err
 	}
-	defer f.Close()
 	opened, err := f.Stat()
-	if err != nil || !os.SameFile(info, opened) || !recordFile(opened) {
-		return model.Graph{}, ErrCorrupt
+	if err != nil || !os.SameFile(info, opened) || !recordFile(opened) || opened.Size() != info.Size() {
+		f.Close()
+		return nil, ErrCorrupt
 	}
-	raw, err := io.ReadAll(io.LimitReader(f, graph.MaxBytes+1))
+	return f, nil
+}
+
+// DecodeRecord verifies the content against its snapshot ID before using it.
+// It also accepts the native bridge's bounded input stream.
+func DecodeRecord(id string, input io.Reader) (model.Graph, error) {
+	if !ValidID(id) {
+		return model.Graph{}, ErrInvalidID
+	}
+	raw, err := io.ReadAll(io.LimitReader(input, graph.MaxBytes+1))
 	if err != nil || len(raw) > graph.MaxBytes || ID(raw) != id {
 		return model.Graph{}, ErrCorrupt
 	}
@@ -179,8 +190,17 @@ func (s *Store) readRecord(id string, info os.FileInfo) (model.Graph, error) {
 	return g, nil
 }
 
+func (s *Store) readRecord(id string, info os.FileInfo) (model.Graph, error) {
+	f, err := s.openRecord(id, info)
+	if err != nil {
+		return model.Graph{}, err
+	}
+	defer f.Close()
+	return DecodeRecord(id, f)
+}
+
 func (s *Store) Load(id string) (model.Graph, error) {
-	if !validID(id) {
+	if !ValidID(id) {
 		return model.Graph{}, ErrInvalidID
 	}
 	dir, err := s.open(false, false)
@@ -217,7 +237,7 @@ func (s *Store) records(dir *os.File, cleanTemporary bool) (records []record, un
 			}
 			r := record{name: file.Name(), info: info}
 			if g, loadErr := s.readRecord(id, info); loadErr == nil {
-				r.entry = metadata(id, g)
+				r.entry = Describe(id, g)
 				r.captured, _ = time.Parse(time.RFC3339, g.CollectedAt)
 			}
 			records = append(records, r)
@@ -278,7 +298,7 @@ func (s *Store) Save(g model.Graph) (Entry, error) {
 		return Entry{}, ErrTooLarge
 	}
 	id := ID(raw)
-	entry := metadata(id, g)
+	entry := Describe(id, g)
 	dir, err := s.open(true, true)
 	if err != nil {
 		return Entry{}, err

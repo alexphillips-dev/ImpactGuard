@@ -1,15 +1,15 @@
-import {filterNodes, indexGraph, neighborhood, routeURL, scenarioAllowed, snapshotFacts} from './explorer.js';
-import {element, kindLabel, renderCoverage, renderNeighborhood, renderReport} from './presentation.js';
+import {filterNodes, indexGraph, routeURL, scenarioAllowed, snapshotFacts} from './explorer.js';
+import {element, kindLabel, renderCoverage, renderReport} from './presentation.js';
 import {bindWorkspaceTabs, createDiagnostics} from './diagnostics.js';
+import {createDependencyMap} from './map.js';
+import {createSnapshotComparison} from './comparison.js';
 
 const root = document.getElementById('impactguard-app');
 const elements = Object.fromEntries(Object.entries({
   mode: 'mode', workspace: 'workspace-name', refresh: 'refresh', search: 'node-search', kind: 'kind-filter',
   component: 'component', scenario: 'scenario', run: 'run', nodeCount: 'node-count', edgeCount: 'edge-count',
   observedCount: 'observed-count', inferredCount: 'inferred-count', freshness: 'snapshot-freshness',
-  coverageStatus: 'coverage-status', coverageList: 'coverage-list', network: 'network-svg', plot: 'network-plot',
-  graphEmpty: 'graph-empty', graphScope: 'graph-scope', graphAlternative: 'graph-alternative',
-  graphComponents: 'graph-components', graphRelations: 'graph-relations', results: 'impact-results', resultsStatus: 'results-status',
+  coverageStatus: 'coverage-status', coverageList: 'coverage-list', results: 'impact-results', resultsStatus: 'results-status',
   resultsContent: 'results-content', selectedBadge: 'selected-badge', risk: 'risk',
 }).map(([name, id]) => [name, root.querySelector(`#${id}`)]));
 
@@ -19,6 +19,14 @@ const state = {
 const diagnostics = createDiagnostics(root, async signal => {
   const {value} = await fetchJSON(apiURL('diagnostics'), {signal}, 'diagnostics');
   return value;
+});
+const dependencyMap = createDependencyMap(root, {selectComponent: chooseFromGraph});
+const comparison = createSnapshotComparison(root, {
+  request: async (route, parameters, signal) => (await fetchJSON(apiURL(route, parameters), {signal}, route)).value,
+  selectComponent: {
+    available: id => state.index?.nodes.has(id),
+    open: dependencyMap.focusComponent,
+  },
 });
 bindWorkspaceTabs(root, diagnostics.open);
 
@@ -36,9 +44,11 @@ async function fetchJSON(url, options, operation) {
     });
     httpStatus = response.status;
     outcome = 'http_error';
-    if (response.status === 401 || response.status === 403) throw new Error('Your session may have expired. Sign in to Unraid and reload the page.');
     if (!response.ok) {
-      const error = new Error('The request failed. Try again or reload the snapshot.');
+      const message = response.status === 401 || response.status === 403
+        ? 'Your session may have expired. Sign in to Unraid and reload the page.'
+        : 'The request failed. Try again or reload the snapshot.';
+      const error = new Error(message);
       error.status = response.status;
       throw error;
     }
@@ -73,6 +83,7 @@ function resetReport(text) {
   elements.risk.className = 'risk risk-muted';
   elements.risk.textContent = 'Awaiting analysis';
   elements.resultsContent.replaceChildren();
+  dependencyMap.setReport(null);
   reportStatus(text);
   elements.run.disabled = !state.selected;
 }
@@ -84,10 +95,10 @@ function syncSelection(force = false, restoreFocus) {
   elements.scenario.disabled = !node;
   for (const option of elements.scenario.options) option.disabled = !node || !scenarioAllowed(node.kind, option.value);
   if (node && elements.scenario.selectedOptions[0]?.disabled) elements.scenario.value = 'failure';
-  renderNeighborhood(elements, state.index ? neighborhood(state.index, state.selected) : {nodes: []}, state.selected, chooseFromGraph, restoreFocus);
   if (force || previous !== state.selected) {
     resetReport(node ? 'Run an impact analysis for the selected component.' : 'No component is available to analyze.');
   }
+  dependencyMap.setSelection(state.selected, restoreFocus);
 }
 
 function updateOptions(preferred = state.selected, restoreFocus) {
@@ -122,16 +133,20 @@ function installGraph(graph, status, snapshotID) {
     diagnostics.record('graph', 'invalid_response');
     throw new Error('Unexpected graph response.');
   }
+  if (snapshotID && graph.snapshot_id && snapshotID !== graph.snapshot_id) {
+    throw new Error('Unexpected capture identifier.');
+  }
   graph = {...graph, nodes: graph.nodes ?? [], edges: graph.edges ?? [], snapshot_id: snapshotID ?? graph.snapshot_id};
-  const facts = snapshotFacts(graph, status);
+  const facts = snapshotFacts(graph, graph.snapshot_id ? status : null);
   state.graph = graph;
   state.index = indexGraph(graph);
-  state.snapshotID = graph.snapshot_id ?? status?.snapshot_id ?? '';
+  state.snapshotID = graph.snapshot_id ?? '';
   state.legacyIncomplete = !facts.isDemo && (facts.captureState !== 'fresh' || facts.coverageState !== 'complete');
   elements.mode.textContent = facts.isDemo ? 'Synthetic demo' : 'Read-only snapshot';
   elements.workspace.textContent = facts.isDemo ? 'Example workspace' : 'Local workspace';
   summarize(graph);
   renderCoverage(elements, facts);
+  dependencyMap.setSnapshot(graph, state.index, facts);
 
   const kindBefore = elements.kind.value;
   elements.kind.replaceChildren(new Option('All types', ''));
@@ -143,6 +158,7 @@ function installGraph(graph, status, snapshotID) {
   elements.search.disabled = graph.nodes.length === 0;
   const starterSelection = facts.isDemo && state.index.nodes.has('pool:cache_apps') ? 'pool:cache_apps' : '';
   updateOptions(state.selected || starterSelection);
+  void comparison.inventoryChanged();
 }
 
 async function analyze() {
@@ -151,23 +167,31 @@ async function analyze() {
   state.analysisRequest?.abort();
   const request = new AbortController();
   state.analysisRequest = request;
+  dependencyMap.setReport(null);
   diagnostics.setScenario(null);
   elements.run.disabled = true;
   elements.results.setAttribute('aria-busy', 'true');
   reportStatus('Analyzing dependencies…');
   const timer = setTimeout(() => request.abort(new DOMException('Analysis timed out', 'TimeoutError')), 15_000);
   try {
-    const {value: report} = await fetchJSON(apiURL('impact', {node: id, scenario: elements.scenario.value}), {signal: request.signal}, 'impact');
+    const {value: report, snapshotID} = await fetchJSON(apiURL('impact', {node: id, scenario: elements.scenario.value}), {signal: request.signal}, 'impact');
     if (state.analysisRequest !== request) return;
-    if (state.snapshotID && report.snapshot_id && report.snapshot_id !== state.snapshotID) {
+    if (state.snapshotID && [snapshotID, report?.snapshot_id].some(value => value && value !== state.snapshotID)) {
       diagnostics.record('impact', 'snapshot_changed');
       resetReport('The snapshot changed during analysis. Reload the page or refresh the snapshot to review updated results.');
       return;
     }
+    if (report?.selected?.id !== id || (report.scenario && report.scenario !== elements.scenario.value)) {
+      throw new TypeError('Unexpected impact selection');
+    }
+    const sameCapture = state.snapshotID && [snapshotID, report.snapshot_id].includes(state.snapshotID);
     if (report.freshness === 'stale' || report.freshness === 'unknown') state.legacyIncomplete = true;
     const captureFreshness = report.capture_freshness ?? report.freshness;
-    if (captureFreshness === 'stale' || captureFreshness === 'unknown') renderCoverage(elements, snapshotFacts(state.graph, report));
-    renderReport(elements, report, state.index.nodes, state.legacyIncomplete);
+    if (sameCapture && (captureFreshness === 'stale' || captureFreshness === 'unknown')) {
+      renderCoverage(elements, snapshotFacts(state.graph, report));
+    }
+    if (sameCapture) dependencyMap.setReport(report);
+    renderReport(elements, report, state.index.nodes, state.legacyIncomplete, sameCapture ? dependencyMap.focusImpact : undefined);
     diagnostics.setScenario(report);
     const count = Number.isInteger(report.observed_count) && Number.isInteger(report.inferred_count)
       ? report.observed_count + report.inferred_count

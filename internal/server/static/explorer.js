@@ -27,36 +27,6 @@ export function indexGraph({nodes, edges}) {
   return {nodes: byID, connected};
 }
 
-export function neighborhood(index, selected, limit = 16) {
-  if (!index.nodes.has(selected)) return {nodes: [], edges: [], sampled: false};
-  const nearby = new Set([selected]);
-  let sampled = false;
-  let frontier = [selected];
-  for (let distance = 0; distance < 2 && frontier.length > 0; distance += 1) {
-    const next = [];
-    for (const id of frontier) {
-      for (const edge of index.connected.get(id)) {
-        const other = edge.from === id ? edge.to : edge.from;
-        if (nearby.has(other)) continue;
-        if (nearby.size >= limit) {
-          sampled = true;
-          continue;
-        }
-        nearby.add(other);
-        next.push(other);
-      }
-    }
-    frontier = next;
-  }
-  const edges = [];
-  for (const id of nearby) {
-    for (const edge of index.connected.get(id)) {
-      if (edge.from === id && nearby.has(edge.to)) edges.push(edge);
-    }
-  }
-  return {nodes: [...nearby].map(id => index.nodes.get(id)), edges, sampled};
-}
-
 export function snapshotFacts(graph, status, now = Date.now()) {
   const reportedGraphID = graph.snapshot_id ?? graph.snapshot?.id;
   const statusID = status?.snapshot_id ?? status?.snapshot?.id;

@@ -17,9 +17,18 @@ Status and impact include the UTC `collected_at` and nonnegative `age_seconds`. 
 
 Components are ordered by ID and filtered by exact, case-sensitive `kind` when supplied. Omit `kind` or pass an empty value to list all kinds. `offset` defaults to 0 and accepts integers through 2,147,483,647. `limit` defaults to 50 and accepts 1 through 200. An unknown kind or an offset past the last result returns an empty `items` array. The reported `total` is the count after filtering, before paging.
 
-Impact requires an existing `node` ID. An omitted or empty `scenario` uses `failure`. A successful response includes `impacts: []` when the graph has zero matching dependencies. The full source inventory remains in `coverage`. `coverage_limits` lists source gaps relevant to the selected component and scenario. `coverage_state` is `complete`, `partial` or `unknown` and also accounts for unverified dependencies in the selected scope. Zero matches with material coverage gaps can produce an unknown risk assessment.
+Impact requires an existing `node` ID. An omitted or empty `scenario` uses `failure`. A successful response includes `impacts: []` when the graph has zero matching dependencies. Each impact's `hops` identifies the exact directed relationships in the visible portion of its path by endpoints, relation and confidence. An abbreviated path retains the selected prerequisite as its last item and omits the edge that would cross the abbreviation. The full source inventory remains in `coverage`. `coverage_limits` lists source gaps relevant to the selected component and scenario. `coverage_state` is `complete`, `partial` or `unknown` and also accounts for unverified dependencies in the selected scope. Zero matches with material coverage gaps can produce an unknown risk assessment.
 
 Diagnostics takes no query parameters and returns a safe summary when the snapshot is unavailable or rejected. The native read is `GET /plugins/impactguard/api.php?route=diagnostics` and requires the standard WebGUI session. The diagnostic response excludes the stable snapshot identity. The downloadable [support bundle](../testing/DIAGNOSTICS.md) includes separate browser observations composed locally.
+
+## Native snapshot comparison
+
+| Authenticated WebGUI read | Response |
+|---|---|
+| `GET /plugins/impactguard/api.php?route=history` | `snapshots` ordered newest first and an `unavailable` count for unreadable entries. Each capture includes its ID, capture time, origin, counts, and coverage indicator. |
+| `GET /plugins/impactguard/api.php?route=compare&base=…&target=…` | Semantic component and relationship changes, names and kinds for involved components, total change counts, a detail limit indicator, and counts of removals the evidence cannot establish. |
+
+Comparison accepts two different lowercase SHA-256 snapshot IDs from the boot-local history. The worker checks file safety and capture integrity. These authenticated responses include local topology labels. The sanitized support export records only operation categories and outcomes for these routes. Standalone mode has one fixture or captured graph. Use the local history CLI to compare files saved outside the boot-local store.
 
 ## Error responses
 
@@ -59,4 +68,4 @@ The encoded query is limited to 2,048 bytes. The decoded `node` limit is 256 UTF
 
 The handler reads captured graph data. It performs no host discovery, shell execution, or writes. Graph and report bodies can contain sensitive topology, so support use requires a separate redaction contract.
 
-Native `POST /plugins/impactguard/api.php?route=refresh` is the WebGUI's local inventory capture operation. The authenticated page calls it once on load and again when the operator uses **Refresh**. Its only form input is the Unraid `csrf_token`. It returns `{"status":"ok"}` with an optional history-write warning, a rate-limit response, or a safe error. Report downloads are generated in the browser and omit identifying details by default. History comparison and catalog-based recovery assessment are local CLI operations in this release.
+Native `POST /plugins/impactguard/api.php?route=refresh` is the WebGUI's local inventory capture operation. The authenticated page calls it once on load and again when the operator uses **Refresh**. Its only form input is the Unraid `csrf_token`. It returns `{"status":"ok"}` with an optional history-write warning, a rate-limit response, or a safe error. Report downloads are generated in the browser and omit identifying details by default. Catalog-based recovery assessment is available through the local CLI.

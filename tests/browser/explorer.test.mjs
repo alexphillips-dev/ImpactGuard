@@ -52,6 +52,7 @@ async function launchBrowser(t) {
   const exited = once(browser, 'exit');
   let socket;
   const pending = new Map();
+  const runtimeErrors = [];
   let nextID = 0;
   function cdp(method, params) {
     const id = ++nextID;
@@ -79,20 +80,26 @@ async function launchBrowser(t) {
   socket = new WebSocket(devtools);
   await once(socket, 'open');
   socket.addEventListener('message', ({data}) => {
-    const {id, result, error} = JSON.parse(data);
+    const {id, result, error, method, params} = JSON.parse(data);
+    if (method === 'Runtime.exceptionThrown') {
+      const detail = params.exceptionDetails;
+      runtimeErrors.push(detail.exception?.description ?? detail.text);
+      return;
+    }
     const listener = pending.get(id);
     if (!listener) return;
     pending.delete(id);
     if (error) listener.failure(new Error(error.message));
     else listener.success(result);
   });
+  await cdp('Runtime.enable', {});
 
   async function evaluate(expression) {
     const result = await cdp('Runtime.evaluate', {expression, awaitPromise: true, returnByValue: true});
     if (result.exceptionDetails) throw new Error(result.exceptionDetails.exception?.description ?? result.exceptionDetails.text);
     return result.result.value;
   }
-  return {cdp, evaluate};
+  return {cdp, evaluate, runtimeErrors};
 }
 
 const capture = '2026-12-07T19:20:00Z';
@@ -146,11 +153,28 @@ function json(response, data, status = 200, headers = {}) {
   response.end(JSON.stringify(data));
 }
 
-test('impact explorer works with Chromium and the native gateway contract', {timeout: 35_000}, async t => {
-  const html = await readFile(new URL('index.html', assets), 'utf8');
-  const gated = html.replace('data-api-gateway=""', 'data-api-gateway="/gateway"')
+const browserAssets = new Set([
+  '/app.js', '/explorer.js', '/presentation.js', '/diagnostics.js', '/map.js', '/map-model.js',
+  '/comparison.js', '/styles.css',
+]);
+
+async function serveBrowserAsset(pathname, response) {
+  if (!browserAssets.has(pathname)) return false;
+  const body = await readFile(new URL(pathname.slice(1), assets));
+  response.writeHead(200, {'Content-Type': pathname.endsWith('.css') ? 'text/css' : 'text/javascript'});
+  response.end(body);
+  return true;
+}
+
+function nativePage(html) {
+  return html.replace('data-api-gateway=""', 'data-api-gateway="/gateway"')
     .replace('data-refresh-action=""', 'data-refresh-action="/gateway"')
     .replace('data-csrf-token=""', 'data-csrf-token="fixture-csrf-token"');
+}
+
+test('impact explorer works with Chromium and the native gateway contract', {timeout: 35_000}, async t => {
+  const html = await readFile(new URL('index.html', assets), 'utf8');
+  const gated = nativePage(html);
   let holdImpact = false;
   let staleResponse;
   let releaseStartupRefresh;
@@ -159,6 +183,7 @@ test('impact explorer works with Chromium and the native gateway contract', {tim
   let refreshStatus = 200;
   let snapshotID = 'a'.repeat(64);
   let useChangedImpactID = false;
+  let omitImpactID = false;
   let diagnosticMode = 'available';
   let diagnosticReads = 0;
   let failGraph = false;
@@ -177,9 +202,10 @@ test('impact explorer works with Chromium and the native gateway contract', {tim
         }
         if (route === 'impact') {
           const selected = url.searchParams.get('node') === first.id ? first : second;
-          const impacts = selected === first ? [{...second, classification: 'observed', depth: 1, path: [second.id, first.id], evidence: edge.evidence}] : null;
+          const impacts = selected === first ? [{...second, classification: 'observed', depth: 1, path: [second.id, first.id],
+            hops: [{from: edge.from, to: edge.to, relation: edge.relation, confidence: edge.confidence}], evidence: edge.evidence}] : null;
           const report = {
-            snapshot_id: useChangedImpactID ? 'external-update' : snapshotID, selected, impacts, risk: 'low', risk_score: 0,
+            ...(omitImpactID ? {} : {snapshot_id: useChangedImpactID ? 'external-update' : snapshotID}), selected, impacts, risk: 'low', risk_score: 0,
             scenario: url.searchParams.get('scenario'), collected_at: capture,
             freshness: 'stale', capture_freshness: refreshCount ? 'fresh' : 'stale', coverage,
             observed_count: impacts?.length ?? 0, inferred_count: 0, warnings: [privateEvidence],
@@ -267,11 +293,7 @@ test('impact explorer works with Chromium and the native gateway contract', {tim
         delete inventory.storage_unresolved_reasons;
         return json(response, {...diagnosticSummary, inventory, environment: {...diagnosticSummary.environment, mode: 'standalone'}});
       }
-      if (['/app.js', '/explorer.js', '/presentation.js', '/diagnostics.js', '/styles.css'].includes(url.pathname)) {
-        const contentType = url.pathname.endsWith('.css') ? 'text/css' : 'text/javascript';
-        response.writeHead(200, {'Content-Type': contentType});
-        return response.end(await readFile(new URL(url.pathname.slice(1), assets)));
-      }
+      if (await serveBrowserAsset(url.pathname, response)) return;
       if (['/ImpactGuard', '/', '/no-script'].includes(url.pathname)) {
         response.writeHead(200, {'Content-Type': 'text/html', 'Content-Security-Policy': "default-src 'self'; object-src 'none'"});
         return response.end(url.pathname === '/ImpactGuard' ? gated : html);
@@ -287,10 +309,11 @@ test('impact explorer works with Chromium and the native gateway contract', {tim
     server.close();
     server.closeAllConnections();
   });
-  const {cdp, evaluate} = await launchBrowser(t);
+  const {cdp, evaluate, runtimeErrors} = await launchBrowser(t);
   const address = `http://127.0.0.1:${server.address().port}`;
   const state = expression => evaluate(`(() => ${expression})()`);
   const waitFor = (expression, explanation) => until(() => state(expression), explanation);
+  await cdp('Emulation.setDeviceMetricsOverride', {width: 1440, height: 900, deviceScaleFactor: 1, mobile: false});
   await cdp('Page.navigate', {url: `${address}/ImpactGuard`});
   await until(() => releaseStartupRefresh, 'Opening ImpactGuard did not send a CSRF-protected refresh');
   assert.equal(await state("document.querySelector('#refresh').disabled"), true);
@@ -305,8 +328,10 @@ test('impact explorer works with Chromium and the native gateway contract', {tim
   assert.match(await state("document.querySelector('#snapshot-freshness').textContent"), /Captured/);
   assert.equal(await state("document.querySelectorAll('#impactguard-app img, #results-content svg').length"), 0);
   assert.match(await state("document.querySelector('.impact-row').textContent"), /<img src=x>/);
-  assert.equal(await state("document.querySelectorAll('#graph-relations li').length"), 1);
   assert.equal(await state("document.querySelectorAll('[marker-end]').length"), 1);
+  await evaluate(`document.querySelector('[data-map-mode="list"]').click()`);
+  assert.equal(await state("document.querySelectorAll('#graph-relations li').length"), 1);
+  await evaluate(`document.querySelector('[data-map-mode="diagram"]').click()`);
   assert.match(await state("document.querySelector('#results-content').textContent"), /Preflight checks.*Verify path and backing storage/i);
   assert.match(await state("document.querySelector('#results-content').textContent"), /Recovery checklist.*Restore readiness unknown/i);
   assert.match(await state("document.querySelector('#results-content').textContent"), /Resolve the dependency order manually .*Literal service name/);
@@ -337,17 +362,17 @@ test('impact explorer works with Chromium and the native gateway contract', {tim
   assert.equal(exported.coverage[1].reason, 'mountinfo_line_too_long');
   assert.equal(exported.capture_freshness, 'fresh');
   assert.equal(exported.recovery.readiness, 'unknown');
+  assert.equal(Object.hasOwn(exported.impacts[0], 'hops'), false);
   assert.doesNotMatch(exportedJSON, /host\.internal|\/mnt\/user|Private source|private-scope|container:db|pool:cache_apps|<img|<svg/);
   await evaluate(`
-    const buttons = document.querySelectorAll('#results-content .secondary');
-    buttons[1].click();
+    [...document.querySelectorAll('#results-content button')].find(button => button.textContent === 'Download Markdown').click();
   `);
   const exportedMarkdown = await evaluate('window.downloadedReport.text()');
   assert.match(exportedMarkdown, /^# ImpactGuard change impact/);
   assert.doesNotMatch(exportedMarkdown, /host\.internal|\/mnt\/user|private-scope|container:db|<img|<svg/);
   await evaluate(`
     document.querySelector('#results-content input[type="checkbox"]').checked = true;
-    document.querySelector('#results-content .secondary').click();
+    [...document.querySelectorAll('#results-content button')].find(button => button.textContent === 'Download JSON').click();
   `);
   assert.match(await evaluate('window.downloadedReport.text()'), /host\.internal\.example/);
 
@@ -458,12 +483,11 @@ test('impact explorer works with Chromium and the native gateway contract', {tim
   }
 
   await evaluate(`
-    document.querySelector('#graph-alternative').open = true;
-    const choose = document.querySelectorAll('#network-plot [role="button"]')[1];
+    const choose = document.querySelector('#network-plot [data-node-id="${second.id}"]');
     choose.focus();
     choose.dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', bubbles: true}));
+    document.querySelector('#map-inspector [data-focus-target]').click();
   `);
-  assert.equal(await state("document.activeElement.getAttribute('aria-pressed')"), 'true');
   assert.equal(await state("document.querySelector('#component').value"), second.id);
   await evaluate("document.querySelector('#run').click()");
   await waitFor("document.querySelector('#results-content').textContent.includes('No dependent components')", 'Null-impact state did not render');
@@ -491,6 +515,22 @@ test('impact explorer works with Chromium and the native gateway contract', {tim
   await evaluate("document.querySelector('#run').click()");
   await waitFor("document.querySelector('#results-status').textContent.includes('snapshot changed')", 'Mismatched snapshot was not rejected');
   useChangedImpactID = false;
+  omitImpactID = true;
+  await evaluate(`{
+    const component = document.querySelector('#component');
+    component.value = '${first.id}';
+    component.dispatchEvent(new Event('change'));
+    document.querySelector('#run').click();
+  }`);
+  await waitFor("document.querySelector('#selected-badge')?.textContent === 'Cache apps'", 'An impact report without a capture identity did not render as text');
+  assert.equal(await state("document.querySelectorAll('#network-plot [data-highlighted=\"true\"]').length"), 0);
+  assert.doesNotMatch(await state("document.querySelector('#results-content').textContent"), /Trace on map/);
+  omitImpactID = false;
+  await evaluate(`{
+    const component = document.querySelector('#component');
+    component.value = '${second.id}';
+    component.dispatchEvent(new Event('change'));
+  }`);
   await evaluate("document.querySelector('#refresh').click()");
   await until(() => refreshCount === 2, 'Manual refresh did not submit a second CSRF-protected capture');
   await waitFor("document.querySelector('#selected-badge').textContent.includes('Literal service')", 'Refresh did not reload and analyze the snapshot');
@@ -586,6 +626,10 @@ test('impact explorer works with Chromium and the native gateway contract', {tim
   await waitFor("document.querySelector('#node-count')?.textContent === '0'", 'Empty graph did not load');
   assert.equal(await state("document.querySelector('#run').disabled"), true);
   assert.equal(await state("document.querySelector('#refresh').hidden"), true);
+  await evaluate("document.querySelector('#comparison-toggle').click()");
+  assert.match(await state("document.querySelector('#comparison-status').textContent"), /available in Unraid/u);
+  assert.equal(await state("document.querySelector('#comparison-run').disabled"), true);
+  assert.equal(await state("performance.getEntriesByType('resource').some(entry => entry.name.endsWith('/api/v1/history'))"), false);
   await evaluate("document.querySelector('#diagnostics-tab').click()");
   await waitFor("document.querySelector('#diagnostic-status').textContent.includes('ready')", 'Standalone diagnostics did not load');
   const standalone = JSON.parse(await state("document.querySelector('#diagnostic-preview').textContent"));
@@ -604,4 +648,311 @@ test('impact explorer works with Chromium and the native gateway contract', {tim
     const {outerHTML} = await cdp('DOM.getOuterHTML', {nodeId: root.nodeId});
     return outerHTML.includes('<noscript><p class="state-notice">Enable JavaScript');
   }, 'No-script fallback is absent');
+  assert.deepEqual(runtimeErrors, []);
+});
+
+test('dependency map explores exact scenario paths and compares saved snapshots', {timeout: 35_000}, async t => {
+  const pool = {id: 'pool:main', kind: 'pool', name: 'Main pool'};
+  const disk = {id: 'disk:member', kind: 'disk', name: 'Member disk'};
+  const workload = {id: 'container:web', kind: 'container', name: 'Example web app'};
+  const peer = {id: 'container:peer', kind: 'container', name: 'Example peer'};
+  const network = {id: 'network:lan', kind: 'network', name: 'Example network'};
+  const backingPath = {id: 'path:backing', kind: 'storage_path', name: '/mnt/user/example/web',
+    attributes: {storage_resolution: 'virtual_share'}};
+  const multiPath = {id: 'path:multiple', kind: 'storage_path', name: '/mnt/user/example/library',
+    attributes: {storage_resolution: 'virtual_share', storage_share_backing_reason: 'multiple_locations'}};
+  const share = {id: 'share:example', kind: 'share', name: 'Example share'};
+  const extra = Array.from({length: 18}, (_, index) => ({id: `container:extra-${index}`, kind: 'container',
+    name: `Fixture container ${String(index).padStart(2, '0')}`}));
+  function relationship(from, to, relation, confidence = 'observed', source = 'docker inspect', detail = 'Fixture evidence') {
+    return {from: from.id, to: to.id, relation, confidence, evidence: [{source, detail, observed_at: capture}]};
+  }
+  const bind = relationship(workload, backingPath, 'mounts');
+  const possible = relationship(backingPath, pool, 'hosted_on', 'inferred', 'Unraid share entry location and kernel mount table',
+    '<img src=x> Fixture location evidence');
+  const parallel = relationship(backingPath, pool, 'protected_by');
+  const mapCoverage = [{source: 'docker', status: 'partial', stale: true},
+    {source: 'unraid-shares', status: 'complete'}, {source: 'storage-path-resolution', status: 'complete'}];
+  const graph = {schema_version: '1.0', origin: 'fixture', collected_at: capture,
+    nodes: [pool, disk, workload, peer, network, backingPath, multiPath, share, ...extra],
+    edges: [bind, possible, parallel, relationship(pool, disk, 'requires'),
+      relationship(backingPath, share, 'within_share'), relationship(multiPath, share, 'within_share'),
+      relationship(workload, network, 'attached_to'), relationship(peer, network, 'attached_to'),
+      ...extra.map(node => relationship(node, pool, 'mounts'))], coverage: mapCoverage};
+  const before = 'c'.repeat(64);
+  const after = 'd'.repeat(64);
+  const previousPath = {id: 'path:old', kind: 'storage_path', name: '/mnt/disk1/example/old'};
+  const removed = relationship(workload, previousPath, 'mounts');
+  const html = nativePage(await readFile(new URL('index.html', assets), 'utf8'));
+  let impactMode = 'exact';
+  let historyMode = 'unavailable';
+  let refreshes = 0;
+  let releaseComparison;
+  const comparisons = [];
+
+  const server = createServer(async (request, response) => {
+    const url = new URL(request.url, 'http://localhost');
+    try {
+      if (url.pathname === '/ImpactGuard') {
+        response.writeHead(200, {'Content-Type': 'text/html', 'Content-Security-Policy': "default-src 'self'; object-src 'none'"});
+        return response.end(html);
+      }
+      if (await serveBrowserAsset(url.pathname, response)) return;
+      if (url.pathname !== '/gateway') return response.writeHead(404).end();
+      switch (url.searchParams.get('route')) {
+      case 'refresh':
+        if (request.method !== 'POST') return json(response, {error: 'Expected POST'}, 405);
+        refreshes += 1;
+        return json(response, {status: 'ok'});
+      case 'graph':
+        return json(response, graph, 200, {'X-ImpactGuard-Snapshot-ID': after});
+      case 'status':
+        return json(response, {snapshot_id: after, freshness: 'fresh', capture_freshness: 'fresh', coverage: mapCoverage});
+      case 'diagnostics':
+        return json(response, diagnosticSummary);
+      case 'impact': {
+        const selected = graph.nodes.find(node => node.id === url.searchParams.get('node'));
+        const impacts = selected === pool ? [{...workload, classification: 'inferred', depth: 2,
+          path: [workload.id, backingPath.id, pool.id], evidence: [...bind.evidence, ...possible.evidence]}] : [];
+        if (impacts.length && impactMode !== 'legacy') {
+          impacts[0].hops = (impactMode === 'truncated' ? [bind] : [bind, possible]).map(({from, to, relation, confidence}) => ({from, to, relation, confidence}));
+          if (impactMode === 'truncated') impacts[0].path_truncated = true;
+        }
+        return json(response, {snapshot_id: after, selected, impacts, risk: 'unknown', risk_score: 0,
+          scenario: url.searchParams.get('scenario'), collected_at: capture, freshness: 'fresh', capture_freshness: 'fresh',
+          coverage: mapCoverage, coverage_state: 'partial', coverage_limits: mapCoverage.slice(0, 1), observed_count: 0,
+          inferred_count: impacts.length, details_limited: impactMode === 'truncated'});
+      }
+      case 'history':
+        if (request.method !== 'GET') return json(response, {error: 'Expected GET'}, 405);
+        if (historyMode === 'unavailable') return json(response, {error: diagnosticsSecret}, 503);
+        return json(response, {snapshots: historyMode === 'empty' ? [] : [
+          {id: after, collected_at: capture, origin: 'fixture', node_count: graph.nodes.length, edge_count: graph.edges.length, incomplete: historyMode === 'partial'},
+          {id: before, collected_at: '2026-12-07T18:20:00Z', origin: 'fixture', node_count: graph.nodes.length, edge_count: graph.edges.length, incomplete: false},
+        ], unavailable: 0});
+      case 'compare': {
+        if (request.method !== 'GET') return json(response, {error: 'Expected GET'}, 405);
+        const pair = [url.searchParams.get('base'), url.searchParams.get('target')];
+        comparisons.push(pair);
+        if (pair[0] !== before || pair[1] !== after) return json(response, {error: diagnosticsSecret}, 400);
+        if (historyMode === 'pruned') return json(response, {error: diagnosticsSecret}, 404);
+        const partial = historyMode === 'partial';
+        const dependencyChanges = [{...bind, change: 'added'}];
+        if (!partial) dependencyChanges.push({...removed, change: 'removed'});
+        const report = {base_snapshot_id: before, snapshot_id: after,
+          resources: [{id: backingPath.id, change: 'added'}], resource_change_count: 1,
+          dependencies: dependencyChanges.map(({from, to, relation, confidence, change}) => ({from, to, relation, confidence, change})),
+          dependency_change_count: dependencyChanges.length,
+          resource_names: {[workload.id]: {name: workload.name, kind: workload.kind},
+            [backingPath.id]: {name: backingPath.name, kind: backingPath.kind},
+            [previousPath.id]: {name: '<img src=x> Previous path', kind: previousPath.kind}},
+          warnings: partial ? ['Source coverage was incomplete, stale, or changed. Missing observations cannot establish removals.'] : [],
+          suppressed_removed_resources: 0, suppressed_removed_dependencies: partial ? 1 : 0, details_limited: false};
+        if (historyMode === 'held') {
+          releaseComparison = () => json(response, report);
+          return;
+        }
+        return json(response, report);
+      }
+      default:
+        response.writeHead(404).end();
+      }
+    } catch {
+      response.destroy();
+    }
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => {
+    server.close();
+    server.closeAllConnections();
+  });
+
+  const {cdp, evaluate, runtimeErrors} = await launchBrowser(t);
+  const address = `http://127.0.0.1:${server.address().port}`;
+  const state = expression => evaluate(`(() => ${expression})()`);
+  const waitFor = (expression, explanation) => until(() => state(expression), explanation);
+  const selector = (attribute, value) => `[data-${attribute}="${value}"]`;
+  const valueFor = (element, attribute) => state(`document.querySelector(${JSON.stringify(element)})?.getAttribute(${JSON.stringify(attribute)})`);
+  const click = element => evaluate(`document.querySelector(${JSON.stringify(element)}).click()`);
+  const textAt = element => state(`document.querySelector(${JSON.stringify(element)}).textContent`);
+  const choose = id => evaluate(`{
+    const component = document.querySelector('#component');
+    component.value = ${JSON.stringify(id)};
+    component.dispatchEvent(new Event('change'));
+  }`);
+  const filter = (id, value) => evaluate(`{
+    const select = document.getElementById(${JSON.stringify(id)});
+    select.value = ${JSON.stringify(value)};
+    select.dispatchEvent(new Event('change'));
+  }`);
+  const shown = element => state(`Boolean(document.querySelector(${JSON.stringify(element)})?.getClientRects().length)`);
+  const responsive = width => cdp('Emulation.setDeviceMetricsOverride', {width, height: 950, deviceScaleFactor: 1, mobile: false});
+  const graphNode = id => `#network-plot ${selector('node-id', id)}`;
+  const graphEdge = relation => `#network-plot ${selector('edge-from', backingPath.id)}${selector('edge-to', pool.id)}${selector('edge-relation', relation)}`;
+  const trace = `#map-impacts ${selector('impact-id', workload.id)}`;
+
+  await responsive(1440);
+  await cdp('Page.navigate', {url: `${address}/ImpactGuard`});
+  await waitFor(`document.querySelector('#node-count')?.textContent === '${graph.nodes.length}'`, 'Initial dependency map did not load');
+  await choose(pool.id);
+  await click('[data-map-mode="diagram"]');
+  await click('#run');
+  await waitFor("document.querySelector('#selected-badge')?.textContent === 'Main pool'", 'Scenario did not analyze the selected pool');
+  assert.equal(await valueFor('[data-map-mode="diagram"]', 'aria-pressed'), 'true');
+  const x = await state(`['${backingPath.id}', '${pool.id}', '${disk.id}'].map(id => document.querySelector('#network-plot [data-node-id="' + id + '"]').getBoundingClientRect().x)`);
+  assert.ok(x[0] < x[1] && x[1] < x[2], 'Expected dependents, selected component, and prerequisites in that order');
+
+  const dependents = '#map-branches [data-expand-direction="dependents"]';
+  assert.match(await textAt(dependents), /\d+/);
+  const nodesBeforeExpansion = await state("document.querySelectorAll('#network-plot [data-node-id]').length");
+  await click(dependents);
+  assert.ok(await state("document.querySelectorAll('#network-plot [data-node-id]').length") > nodesBeforeExpansion);
+  assert.equal(await state("document.querySelector('#component').value"), pool.id);
+
+  await click('#map-fit');
+  const fittedView = await textAt('#map-zoom-status');
+  await click('#map-zoom-in');
+  assert.notEqual(await textAt('#map-zoom-status'), fittedView);
+  await click('#map-zoom-out');
+  assert.equal(await textAt('#map-zoom-status'), fittedView);
+  await click('#map-zoom-in');
+  await click('#map-fit');
+  assert.equal(await textAt('#map-zoom-status'), fittedView);
+
+  await evaluate("[...document.querySelectorAll('#results-content button')].find(button => button.textContent === 'Trace on map').click()");
+  assert.equal(await valueFor(graphEdge('hosted_on'), 'data-highlighted'), 'true');
+  assert.equal(await valueFor(graphEdge('hosted_on'), 'data-active-path'), 'true');
+  assert.equal(await valueFor(graphEdge('protected_by'), 'data-edge-relation'), 'protected_by');
+  assert.notEqual(await valueFor(graphEdge('protected_by'), 'data-highlighted'), 'true');
+  assert.notEqual(await valueFor(graphEdge('protected_by'), 'data-active-path'), 'true');
+  assert.equal(await valueFor(graphEdge('hosted_on'), 'data-confidence'), 'inferred');
+  const observedBind = `#network-plot ${selector('edge-from', workload.id)}${selector('edge-relation', 'mounts')}`;
+  assert.equal(await valueFor(observedBind, 'data-highlighted'), 'true');
+  assert.equal(await valueFor(observedBind, 'data-confidence'), 'observed');
+  assert.equal(await valueFor(observedBind, 'data-stale'), 'true');
+
+  await evaluate(`
+      const link = document.querySelector(${JSON.stringify(graphEdge('hosted_on'))});
+      link.focus();
+      link.dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', bubbles: true, cancelable: true}));
+  `);
+  const diagramEvidence = await textAt('#map-inspector');
+  assert.match(diagramEvidence, /Unraid share entry location and kernel mount table/);
+  assert.match(diagramEvidence, /<img src=x> Fixture location evidence/);
+  assert.equal(await state("document.querySelector('#map-inspector img')"), null);
+  await click('[data-map-mode="list"]');
+  assert.equal(await shown('#network-svg'), false);
+  assert.equal(await shown('#graph-alternative'), true);
+  assert.equal(await state("document.querySelector('#component').value"), pool.id);
+  assert.equal(await textAt('#map-inspector'), diagramEvidence);
+  await filter('map-confidence', 'inferred');
+  assert.match(await textAt('#graph-relations'), /inferred/i);
+  assert.doesNotMatch(await textAt('#graph-relations'), /observed/i);
+  await filter('map-confidence', '');
+
+  await click('[data-map-mode="diagram"]');
+  impactMode = 'legacy';
+  await click('#run');
+  await waitFor("!document.querySelector('#impact-results').hasAttribute('aria-busy')", 'Legacy scenario did not load');
+  await click(trace);
+  assert.notEqual(await valueFor(graphEdge('hosted_on'), 'data-highlighted'), 'true');
+  assert.notEqual(await valueFor(graphEdge('protected_by'), 'data-highlighted'), 'true');
+
+  impactMode = 'truncated';
+  await click('#run');
+  await waitFor("document.querySelector('#results-content')?.textContent.includes('Some detail is abbreviated')", 'Abbreviated scenario did not load');
+  await click(trace);
+  assert.match(await textAt('#map-inspector'), /abbreviated|omitted|truncat/i);
+  const shortcut = `#network-plot ${selector('edge-from', workload.id)}${selector('edge-to', pool.id)}`;
+  assert.equal(await state(`document.querySelector(${JSON.stringify(shortcut)})`), null);
+
+  await choose(multiPath.id);
+  await click('[data-map-mode="list"]');
+  await click(`#graph-components ${selector('node-id', multiPath.id)}`);
+  assert.match(await textAt('#map-inspector'), /multiple (?:storage )?(?:locations|disks|volumes)|more than one/i);
+
+  await click('[data-map-mode="overview"]');
+  assert.equal(await valueFor('[data-map-mode="overview"]', 'aria-pressed'), 'true');
+  const group = await state("[...document.querySelectorAll('#map-overview summary')].find(item => /network/i.test(item.textContent))?.textContent");
+  assert.match(group, /1/);
+  await evaluate("[...document.querySelectorAll('#map-overview summary')].find(item => /network/i.test(item.textContent)).click()");
+  await click(`#map-overview ${selector('overview-node', network.id)}`);
+  assert.equal(await state("document.querySelector('#component').value"), network.id);
+  assert.notEqual(await valueFor('[data-map-mode="overview"]', 'aria-pressed'), 'true');
+  await click('[data-map-mode="diagram"]');
+  assert.equal(await shown(graphNode(workload.id)), true);
+  assert.equal(await shown(graphNode(peer.id)), true);
+  assert.equal(await state(`document.querySelector('#network-plot [data-edge-from="${workload.id}"][data-edge-to="${peer.id}"]')`), null);
+
+  await click('#comparison-toggle');
+  await waitFor("/unavailable|could not/i.test(document.querySelector('#comparison-status').textContent)", 'History error did not render');
+  assert.equal(await state("document.querySelector('#comparison-run').disabled"), true);
+  assert.doesNotMatch(await textAt('#snapshot-comparison'), new RegExp(diagnosticsSecret));
+  historyMode = 'empty';
+  await click('#comparison-reload');
+  await waitFor("/no saved|at least two|need two|saved enough snapshot history/i.test(document.querySelector('#comparison-status').textContent)", 'Empty history did not render');
+  assert.equal(await state("document.querySelector('#comparison-run').disabled"), true);
+  historyMode = 'complete';
+  await click('#comparison-reload');
+  await waitFor("!document.querySelector('#comparison-run').disabled", 'Two snapshots did not enable comparison');
+  assert.deepEqual(await state("['comparison-base','comparison-target'].map(id => document.getElementById(id).value)"), [before, after]);
+  await filter('comparison-base', after);
+  assert.equal(await state("document.querySelector('#comparison-run').disabled"), true);
+  assert.equal(comparisons.length, 0);
+  await filter('comparison-base', before);
+  await click('#comparison-run');
+  await waitFor("document.querySelector('#comparison-results')?.textContent.includes('Previous path')", 'Comparison did not render removed dependencies');
+  assert.deepEqual(comparisons.at(-1), [before, after]);
+  const changes = await textAt('#comparison-results');
+  assert.match(changes, /added/i);
+  assert.match(changes, /removed/i);
+  assert.match(changes, /Example web app/);
+  assert.match(changes, /<img src=x> Previous path/);
+  assert.equal(await state("document.querySelector('#comparison-results img')"), null);
+  await click('#comparison-results .comparison-change-group button');
+  assert.equal(await state("document.querySelector('#component').value"), backingPath.id);
+  assert.equal(await state("document.querySelector('#snapshot-comparison').hidden"), true);
+
+  historyMode = 'held';
+  await click('#comparison-toggle');
+  await waitFor("!document.querySelector('#comparison-run').disabled", 'Comparison did not reopen with saved choices');
+  await click('#comparison-run');
+  await until(() => releaseComparison, 'Delayed comparison was not requested');
+  await click('#comparison-toggle');
+  assert.equal(await state("document.querySelector('#snapshot-comparison').hidden"), true);
+  historyMode = 'partial';
+  await click('#comparison-toggle');
+  await waitFor("!document.querySelector('#comparison-run').disabled", 'Comparison did not reopen with saved choices');
+  await click('#comparison-run');
+  await waitFor("document.querySelector('#comparison-results')?.textContent.includes('Missing observations')", 'Incomplete coverage warning did not render');
+  releaseComparison();
+  await delay(100);
+  assert.doesNotMatch(await textAt('#comparison-results'), /Previous path/);
+  assert.match(await textAt('#comparison-results'), /suppressed|withheld|unconfirmed|could not (?:be )?confirm/i);
+
+  historyMode = 'pruned';
+  await click('#comparison-run');
+  await waitFor("/no longer|missing|unavailable|could not/i.test(document.querySelector('#comparison-status').textContent)", 'Pruned snapshot failure did not render');
+  assert.doesNotMatch(await textAt('#snapshot-comparison'), new RegExp(diagnosticsSecret));
+  assert.equal(refreshes, 1, 'Map exploration or snapshot comparison requested a new inventory capture');
+  await click('#diagnostics-tab');
+  await waitFor("document.querySelector('#diagnostic-status').textContent.includes('ready')", 'Diagnostics did not load after comparing snapshots');
+  const comparisonSupportText = await textAt('#diagnostic-preview');
+  const comparisonSupport = JSON.parse(comparisonSupportText);
+  assert.ok(comparisonSupport.browser.operations.some(event => event.operation === 'history' && event.outcome === 'ok'));
+  assert.ok(comparisonSupport.browser.operations.some(event => event.operation === 'compare' && event.http_status === 404));
+  assert.doesNotMatch(comparisonSupportText, /Example web app|Previous path|\/[a-z]+\/example|[cd]{64}|PRIVATE_DIAGNOSTIC_SENTINEL/);
+
+  await responsive(375);
+  await cdp('Page.navigate', {url: `${address}/ImpactGuard?layout=mobile`});
+  await waitFor("document.querySelector('#component')?.options.length > 10", 'Mobile dependency map did not load');
+  assert.equal(await valueFor('[data-map-mode="list"]', 'aria-pressed'), 'true');
+  assert.equal(await shown('#graph-alternative'), true);
+  assert.equal(await shown('#network-svg'), false);
+  assert.equal(await state('document.documentElement.scrollWidth'), await state('document.documentElement.clientWidth'));
+  await click('[data-map-mode="diagram"]');
+  assert.equal(await shown('#network-svg'), true);
+  assert.equal(await state('document.documentElement.scrollWidth'), await state('document.documentElement.clientWidth'));
+  assert.deepEqual(runtimeErrors, []);
 });

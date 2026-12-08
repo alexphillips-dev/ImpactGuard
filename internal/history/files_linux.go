@@ -16,6 +16,10 @@ func singleLink(info os.FileInfo) bool {
 	return ok && stat.Nlink == 1
 }
 
+func openHistorySnapshot(path string) (*os.File, error) {
+	return os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+}
+
 func trustedAncestor(info os.FileInfo) bool {
 	stat, ok := info.Sys().(*syscall.Stat_t)
 	return ok && (stat.Uid == 0 || int(stat.Uid) == os.Geteuid()) &&

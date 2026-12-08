@@ -209,6 +209,19 @@ components:
         classification: {type: string, enum: [observed, inferred]}
         depth: {type: integer, minimum: 1}
         path: {type: array, items: {type: string}}
+        hops:
+          type: array
+          maxItems: 23
+          description: Ordered edges present in the captured graph. An abbreviated path omits the connection across the hidden segment.
+          items:
+            type: object
+            additionalProperties: false
+            required: [from, to, relation, confidence]
+            properties:
+              from: {type: string}
+              to: {type: string}
+              relation: {type: string}
+              confidence: {type: string, enum: [observed, inferred]}
         evidence: {type: array, items: {$ref: './graph.schema.json#/$defs/evidence'}}
         mechanism: {type: string}
         assumption: {type: string}

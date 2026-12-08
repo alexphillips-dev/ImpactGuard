@@ -22,6 +22,8 @@ Linux can report a deleted bind-mount root or a filesystem root relative to a na
 
 **Unresolved storage paths** counts the first failed check for each distinct unresolved path in the capture. The fixed categories distinguish paths outside managed storage, unverified disks or pools, mount evidence gaps, and filesystem metadata failures. Earlier captures with unresolved paths can report an unknown reason. The counts contain no path or device identifiers.
 
+Select a share-level path in **Dependency Map** to see its backing outcome. Recent captures can include a fixed reason such as multiple reported locations, a missing location, an unverified share or backing mount, or a mismatch between the share entry and direct path. This path-level reason is visible in the authenticated map. The support bundle uses aggregate inventory counts and omits individual path records.
+
 ## Privacy and format
 
 The diagnostics route and the download each construct their own allowlisted JSON. The bundle contains aggregate facts, known categories, and time and size bands. Resource records, dependency paths, arbitrary text, names, identifiers, IP and MAC addresses, credentials, private paths and URLs, full browser user agents, precise timestamps, and raw logs are outside the support format. Mount records, VM configuration values, and command output stay outside the bundle. Session credentials remain confined to the host's WebGUI authentication flow. The recovery and impact reports remain separate operator tools. Their redacted exports use timestamps only as age bands and exclude the snapshot digest.

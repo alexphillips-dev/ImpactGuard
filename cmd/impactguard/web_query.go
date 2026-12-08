@@ -27,7 +27,7 @@ func webRoute(args []string) (string, error) {
 		return "", errors.New("invalid WebGUI request")
 	}
 	switch args[0] {
-	case "health", "status", "graph", "components", "impact", "diagnostics":
+	case "health", "status", "graph", "components", "impact", "diagnostics", "history", "compare":
 		return "/api/v1/" + args[0], nil
 	default:
 		return "", errors.New("invalid WebGUI route")
@@ -49,6 +49,9 @@ func runWebQuery(args []string, input io.Reader, output io.Writer) error {
 	path, err := webRoute(args)
 	if err != nil {
 		return err
+	}
+	if args[0] == "history" || args[0] == "compare" {
+		return runWebHistoryQuery(args[0], args[1], input, output)
 	}
 	reader := bufio.NewReader(input)
 	snapshot := model.Graph{

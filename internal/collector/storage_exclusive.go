@@ -11,36 +11,32 @@ import (
 // require its exact target to lie on a known pool before checking the path.
 func exclusiveShareBacking(name string, share model.Node, volumes map[string]storageVolume, mounts []storageMount, probe storageProbe, readLink storageReadPathMetadata) storagePathResult {
 	const userShares = "/mnt/user"
-	if readLink == nil || share.Attributes["exclusive"] != "yes" || !strings.HasPrefix(name, userShares+"/") {
-		return storagePathResult{}
+	if reason := userShareMountReason(name, mounts); reason != "" {
+		return storagePathResult{reason: reason}
+	}
+	if readLink == nil || share.Attributes["exclusive"] != "yes" {
+		return storagePathResult{reason: model.StorageExclusiveAliasUnverified}
 	}
 	alias := userShares + "/" + share.Name
 	suffix, matches := strings.CutPrefix(name, alias)
 	if !matches || (suffix != "" && suffix[0] != '/') {
-		return storagePathResult{}
+		return storagePathResult{reason: model.StorageExclusiveAliasUnverified}
 	}
-	if !userShareMountVisible(name, mounts) {
-		return storagePathResult{}
-	}
-	if _, resolution, _ := inspectLocalPath(userShares, probe); resolution != "verified" {
-		return storagePathResult{}
+	if _, resolution, reason := inspectLocalPath(userShares, probe); resolution != "verified" {
+		return storagePathResult{reason: reason}
 	}
 	target, err := readLink(alias)
 	if err != nil || !strings.HasPrefix(target, "/mnt/") {
-		return storagePathResult{}
+		return storagePathResult{reason: model.StorageExclusiveAliasUnverified}
 	}
 	pool, _, _ := strings.Cut(strings.TrimPrefix(target, "/mnt/"), "/")
 	volume, known := volumes[pool]
 	if !known || volume.node.Kind != "pool" || target != volume.mountPoint+"/"+share.Name {
-		return storagePathResult{}
+		return storagePathResult{reason: model.StorageExclusiveAliasUnverified}
 	}
-	direct := target + suffix
-	if !cleanHostPath(direct) {
-		return storagePathResult{}
-	}
-	result := directStoragePath(direct, volume, mounts, probe)
+	result := shareBackingPath(target+suffix, volume, mounts, probe)
 	if result.resolution != "verified" {
-		return storagePathResult{}
+		return result
 	}
 	result.evidence = model.Evidence{
 		Source: "Unraid exclusive share and kernel mount table",
@@ -49,16 +45,24 @@ func exclusiveShareBacking(name string, share model.Node, volumes map[string]sto
 	return result
 }
 
-func userShareMountVisible(name string, mounts []storageMount) bool {
+func userShareMountReason(name string, mounts []storageMount) string {
+	switch {
+	case strings.HasPrefix(name, "/mnt/user0/"):
+		return model.StorageArrayOnlyShareView
+	case !strings.HasPrefix(name, "/mnt/user/"):
+		return model.StorageInvalidPath
+	case len(mounts) == 0:
+		return model.StorageMountTableUnavailable
+	}
 	parentID, parentVerified := storageMountParent(mounts)
 	if !parentVerified {
-		return false
+		return model.StorageMountScopeUncertain
 	}
 	rootSeen, userSharesSeen := false, false
 	for _, mount := range mounts {
 		if mount.point == "/" {
 			if rootSeen || mount.uncertain {
-				return false
+				return model.StorageMountScopeUncertain
 			}
 			rootSeen = true
 			continue
@@ -71,9 +75,12 @@ func userShareMountVisible(name string, mounts []storageMount) bool {
 		}
 		if userSharesSeen || mount.uncertain || mount.point != "/mnt/user" || mount.root != "/" || mount.filesystem != "fuse.shfs" || mount.source != "shfs" ||
 			(parentID != "" && mount.parentID != parentID) {
-			return false
+			return model.StorageMountScopeUncertain
 		}
 		userSharesSeen = true
 	}
-	return rootSeen && userSharesSeen
+	if !rootSeen || !userSharesSeen {
+		return model.StorageMountNotFound
+	}
+	return ""
 }
