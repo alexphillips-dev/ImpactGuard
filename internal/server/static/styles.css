@@ -1,5 +1,11 @@
 body.ig-standalone { margin: 0; background: Canvas; color-scheme: light dark; }
 
+/* Aurora prepends its page heading to the native WebGUI display box. */
+html.tp-enhance:has(> head > script:is([src="/plugins/Aurora-Theme/scripts/enhance.js"], [src^="/plugins/Aurora-Theme/scripts/enhance.js?"]))
+  #displaybox:has(#impactguard-app[data-api-gateway="/plugins/impactguard/api.php"]) > .tp-heading {
+  display: none;
+}
+
 #impactguard-app {
   --ig-page: #f2f2f2;
   --ig-panel: #fff;
