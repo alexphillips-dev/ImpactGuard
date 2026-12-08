@@ -9,6 +9,9 @@ const svgNS = 'http://www.w3.org/2000/svg';
 const narrowScreen = '(max-width: 760px)';
 const labelTop = 22;
 const labelRightPadding = 10;
+const arrowLength = 12;
+const arrowGap = 3;
+const arrowClearance = arrowLength + arrowGap;
 const impactPageSize = 8;
 const overviewPageSize = 12;
 const kindGroups = new Map([
@@ -82,43 +85,56 @@ function svgControl(attributes, title, click) {
   return control;
 }
 
+function connectionPaths(tip, base, curve, badgeX, badgeY) {
+  // Drawing from the arrow base starts every dashed stroke flush against the arrowhead.
+  return {
+    path: `M ${base.join(' ')} ${curve}`,
+    hitPath: `M ${tip.join(' ')} L ${base.join(' ')} ${curve}`,
+    badgeX, badgeY,
+  };
+}
+
 function connection(from, to, offset) {
   const fromRight = from.x + from.width;
   const toRight = to.x + to.width;
   const fromCenter = from.x + from.width / 2;
   const toCenter = to.x + to.width / 2;
-  if (fromCenter === toCenter && from.y === to.y) {
-    const y = from.y;
-    const loop = 45 + Math.abs(offset);
-    const bend = Math.max(fromRight, toRight) + loop;
-    return {
-      path: `M ${fromRight} ${y - 8} C ${bend} ${y - loop}, ${bend} ${y + loop}, ${toRight + 3} ${y + 8}`,
-      badgeX: bend - loop * 0.3, badgeY: y,
-    };
+  if (Math.max(to.x - fromRight, from.x - toRight) > arrowClearance) {
+    const towardRight = to.x > from.x;
+    const direction = towardRight ? 1 : -1;
+    const start = towardRight ? fromRight : from.x;
+    const target = towardRight ? to.x : toRight;
+    const tip = target - direction * arrowGap;
+    const base = target - direction * arrowClearance;
+    const middle = (start + base) / 2;
+    const y1 = from.y + offset;
+    const y2 = to.y + offset;
+    return connectionPaths([tip, y2], [base, y2],
+      `C ${middle} ${y2}, ${middle} ${y1}, ${start} ${y1}`, middle, (y1 + y2) / 2);
   }
-  if (from.x < toRight && to.x < fromRight && Math.abs(to.y - from.y) > cardHeight + 3) {
+  if (Math.abs(to.y - from.y) > cardHeight + arrowClearance) {
     const direction = Math.sign(to.y - from.y);
     const start = from.y + direction * cardHeight / 2;
-    const end = to.y - direction * (cardHeight / 2 + 3);
-    const middle = (start + end) / 2;
+    const target = to.y - direction * cardHeight / 2;
+    const tip = target - direction * arrowGap;
+    const base = target - direction * arrowClearance;
+    const middle = (start + base) / 2;
     const x1 = fromCenter + offset;
     const x2 = toCenter + offset;
-    return {path: `M ${x1} ${start} C ${x1} ${middle}, ${x2} ${middle}, ${x2} ${end}`, badgeX: (x1 + x2) / 2, badgeY: middle};
+    return connectionPaths([x2, tip], [x2, base],
+      `C ${x2} ${middle}, ${x1} ${middle}, ${x1} ${start}`, (x1 + x2) / 2, middle);
   }
-  if (fromCenter === toCenter) {
-    const bend = Math.max(fromRight, toRight) + 23 + Math.abs(offset);
-    return {
-      path: `M ${fromRight} ${from.y} C ${bend} ${from.y}, ${bend} ${to.y}, ${toRight + 3} ${to.y}`,
-      badgeX: bend, badgeY: (from.y + to.y) / 2,
-    };
-  }
-  const towardRight = toCenter > fromCenter;
-  const start = towardRight ? fromRight : from.x;
-  const end = towardRight ? to.x - 3 : toRight + 3;
-  const middle = (start + end) / 2;
-  const y1 = from.y + offset;
-  const y2 = to.y + offset;
-  return {path: `M ${start} ${y1} C ${middle} ${y1}, ${middle} ${y2}, ${end} ${y2}`, badgeX: middle, badgeY: (y1 + y2) / 2};
+
+  // When there is no room between the cards, route around their right sides.
+  const sameRow = from.y === to.y;
+  const base = toRight + arrowClearance;
+  const bend = Math.max(fromRight, toRight) + (sameRow ? 45 : 23) + Math.abs(offset);
+  const y1 = from.y + (sameRow ? offset / 2 - 8 : offset);
+  const y2 = to.y + (sameRow ? offset / 2 + 8 : offset);
+  const sourceBend = sameRow ? y1 - 30 : y1;
+  return connectionPaths([toRight + arrowGap, y2], [base, y2],
+    `C ${bend} ${y2}, ${bend} ${sourceBend}, ${fromRight} ${y1}`,
+    (base + 6 * bend + fromRight) / 8, (4 * y2 + 3 * sourceBend + y1) / 8);
 }
 
 export function createDependencyMap(root, {selectComponent, containerIconURL}) {
@@ -235,13 +251,13 @@ export function createDependencyMap(root, {selectComponent, containerIconURL}) {
       'data-active-path': projection.active.has(key),
     }, isStale ? t('{label} · stale evidence', {label}) : label, () => inspect('edge', key, media.matches));
     const hit = svgElement('path', {class: 'edge-hit', 'aria-hidden': true});
-    const line = svgElement('path', {class: 'edge-line', 'marker-end': `url(#ig-${confidence}-arrow)`, 'aria-hidden': true});
+    const line = svgElement('path', {class: 'edge-line', 'marker-start': `url(#ig-${confidence}-arrow)`, 'aria-hidden': true});
     const badge = isStale ? svgElement('circle', {r: 4, class: 'map-stale-edge', 'aria-hidden': true}) : null;
     group.append(hit, line);
     if (badge) group.append(badge);
     const update = () => {
       const geometry = connection(layout.positions.get(edge.from), layout.positions.get(edge.to), offset);
-      hit.setAttribute('d', geometry.path);
+      hit.setAttribute('d', geometry.hitPath);
       line.setAttribute('d', geometry.path);
       badge?.setAttribute('cx', geometry.badgeX);
       badge?.setAttribute('cy', geometry.badgeY);

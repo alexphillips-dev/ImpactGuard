@@ -684,7 +684,7 @@ test('impact explorer works with Chromium and the native gateway contract', {tim
   assert.deepEqual(await state("Array.from(document.querySelectorAll('#impactguard-app img'), img => img.getAttribute('src'))"), [nativeShieldPath]);
   assert.equal(await state("document.querySelectorAll('#results-content svg').length"), 0);
   assert.match(await state("document.querySelector('.impact-row').textContent"), /<img src=x>/);
-  assert.equal(await state("document.querySelectorAll('[marker-end]').length"), 1);
+  assert.equal(await state("document.querySelectorAll('[marker-start]').length"), 1);
   await evaluate(`document.querySelector('[data-map-mode="list"]').click()`);
   assert.equal(await state("document.querySelectorAll('#graph-relations li').length"), 1);
   await evaluate(`document.querySelector('[data-map-mode="diagram"]').click()`);
@@ -1350,9 +1350,39 @@ test('dependency map explores exact scenario paths and compares saved snapshots'
   const shown = element => state(`Boolean(document.querySelector(${JSON.stringify(element)})?.getClientRects().length)`);
   const responsive = width => cdp('Emulation.setDeviceMetricsOverride', {width, height: 950, deviceScaleFactor: 1, mobile: false});
   const graphNode = id => `#network-plot ${selector('node-id', id)}`;
-  const graphEdge = relation => `#network-plot ${selector('edge-from', backingPath.id)}${selector('edge-to', pool.id)}${selector('edge-relation', relation)}`;
+  const connectionBetween = (from, to) => `#network-plot ${selector('edge-from', from)}${selector('edge-to', to)}`;
+  const graphEdge = relation => `${connectionBetween(backingPath.id, pool.id)}${selector('edge-relation', relation)}`;
   const trace = `#map-impacts ${selector('impact-id', workload.id)}`;
   const card = id => state(`document.querySelector(${JSON.stringify(`${graphNode(id)} .map-node-box`)}).getBoundingClientRect().toJSON()`);
+  const connectionGeometry = edge => state(`{
+    const group = document.querySelector(${JSON.stringify(edge)});
+    const line = group.querySelector('.edge-line');
+    const hit = group.querySelector('.edge-hit');
+    const markerRef = line.getAttribute('marker-start');
+    if (!markerRef) throw new Error('The arrowhead is missing from the rear attachment point');
+    const marker = document.querySelector(markerRef.slice(4, -1));
+    const matrix = line.getScreenCTM();
+    const base = line.getPointAtLength(0);
+    const next = line.getPointAtLength(0.05);
+    const dx = base.x - next.x;
+    const dy = base.y - next.y;
+    const depth = marker.markerWidth.baseVal.value;
+    const tip = new DOMPoint(base.x + dx / Math.hypot(dx, dy) * depth, base.y + dy / Math.hypot(dx, dy) * depth);
+    const project = point => {
+      const {x, y} = point.matrixTransform(matrix);
+      return {x, y};
+    };
+    return {
+      base: project(base),
+      tip: project(tip),
+      source: project(line.getPointAtLength(line.getTotalLength())),
+      hitTip: project(hit.getPointAtLength(0)),
+      fitsHit: hit.getAttribute('d').endsWith(line.getAttribute('d').slice(2)),
+      scale: matrix.a,
+      marker: [marker.id, marker.getAttribute('markerUnits'), marker.getAttribute('orient'),
+        marker.refX.baseVal.value, marker.refY.baseVal.value, marker.markerHeight.baseVal.value, depth],
+    };
+  }`);
   const viewport = () => evaluate(`(() => {
     const rect = id => document.getElementById(id).getBoundingClientRect().toJSON();
     return {
@@ -1372,6 +1402,14 @@ test('dependency map explores exact scenario paths and compares saved snapshots'
   };
   const closeTo = (actual, expected, explanation) => {
     assert.ok(Math.abs(actual - expected) <= 1.25, `${explanation}: expected ${expected}, got ${actual}`);
+  };
+  const alignedArrow = async (edge, confidence) => {
+    const geometry = await connectionGeometry(edge);
+    assert.deepEqual(geometry.marker, [`ig-${confidence}-arrow`, 'userSpaceOnUse', 'auto-start-reverse', 0, 6, 12, 12]);
+    assert.ok(geometry.fitsHit, 'The click target must cover the same curve');
+    closeTo(geometry.tip.x, geometry.hitTip.x, 'The arrowhead must face the end of its click target horizontally');
+    closeTo(geometry.tip.y, geometry.hitTip.y, 'The arrowhead must face the end of its click target vertically');
+    return geometry;
   };
 
   await responsive(1440);
@@ -1417,6 +1455,9 @@ test('dependency map explores exact scenario paths and compares saved snapshots'
   assert.equal(await state("document.querySelector('#map-zoom-in').disabled"), true);
   const maxCard = await card(backingPath.id);
   closeTo(maxCard.width, originalWidth * 3, 'Max zoom did not scale cards to 300%');
+  const zoomedArrow = await alignedArrow(graphEdge('hosted_on'), 'inferred');
+  closeTo(zoomedArrow.tip.x, (await card(pool.id)).left - 9, 'The arrowhead kept its target gap at 300% zoom');
+  closeTo(zoomedArrow.tip.y, zoomedArrow.base.y, 'The dashed line enters the middle of the arrowhead at 300% zoom');
   await wheel(wheelPoint.x, wheelPoint.y, -120);
   assert.deepEqual(await card(backingPath.id), maxCard, 'Wheel movement at the zoom limit moved the scene');
   assert.deepEqual(await viewport(), fixedViewport);
@@ -1479,7 +1520,7 @@ test('dependency map explores exact scenario paths and compares saved snapshots'
   for (const [i, connection] of connections.entries()) {
     const line = await valueFor(`${connection} .edge-line`, 'd');
     assert.notEqual(line, oldLines[i], 'An incident arrow did not redraw before pointer release');
-    assert.equal(await valueFor(`${connection} .edge-hit`, 'd'), line, 'The arrow and its click target did not move together');
+    await alignedArrow(connection, i === 0 ? 'inferred' : 'observed');
   }
   assert.equal(await valueFor(`${unrelated} .edge-line`, 'd'), unrelatedLine);
   assert.deepEqual(await card(pool.id), unmovedPool);
@@ -1699,6 +1740,11 @@ test('dependency map explores exact scenario paths and compares saved snapshots'
   const wideCenter = (await card(wideAnchor.id)).x;
   assert.ok((await card(chains.dependent.at(-1).id)).x < wideCenter, 'Transitive dependents should be to the left of the selected component');
   assert.ok((await card(chains.prerequisite.at(-1).id)).x > wideCenter, 'Transitive prerequisites should be to the right of the selected component');
+  const leftSource = chains.prerequisite[3].id;
+  const leftTarget = chains.prerequisite[1].id;
+  const leftArrow = await alignedArrow(connectionBetween(leftSource, leftTarget), 'observed');
+  assert.ok(leftArrow.tip.x < leftArrow.base.x, 'A reverse relationship must point left');
+  closeTo(leftArrow.tip.x, (await card(leftTarget)).right + 3 * leftArrow.scale, 'The reverse arrow must point to the card’s right border');
   assert.equal(await state(`Boolean(document.querySelector(${JSON.stringify(graphNode(offBranch.id))}))`), false,
     'The diagram must not traverse unrelated prerequisites of a dependent');
   assert.equal(await state("Boolean(document.querySelector('#map-branches'))"), false);
@@ -1782,26 +1828,21 @@ test('dependency map explores exact scenario paths and compares saved snapshots'
 
   const oldPathBox = await card(longPath.id);
   const anchorBox = await card(labelAnchor.id);
-  const connectionEnds = (from, to) => state(`{
-    const line = document.querySelector(${JSON.stringify(`#network-plot ${selector('edge-from', from)}${selector('edge-to', to)} .edge-line`)});
-    const matrix = line.getScreenCTM();
-    const point = distance => {
-      const {x, y} = line.getPointAtLength(distance).matrixTransform(matrix);
-      return {x, y};
-    };
-    return {start: point(0), end: point(line.getTotalLength()), scale: matrix.a};
-  }`);
-  const horizontal = await connectionEnds(longPath.id, nextPath.id);
-  closeTo(horizontal.start.x, oldPathBox.right, 'Horizontal connection must leave from the wide card’s right edge');
-  closeTo(horizontal.end.x, (await card(nextPath.id)).left - 3 * horizontal.scale, 'Horizontal connection must reach the next column’s left edge');
+  const horizontal = await alignedArrow(connectionBetween(longPath.id, nextPath.id), 'observed');
+  closeTo(horizontal.source.x, oldPathBox.right, 'Horizontal connection must leave from the wide card’s right edge');
+  closeTo(horizontal.tip.x, (await card(nextPath.id)).left - 3 * horizontal.scale, 'Arrow tip must point to the next column’s left edge');
+  closeTo(horizontal.base.x, horizontal.tip.x - 12 * horizontal.scale, 'The horizontal shaft must meet the back of the arrowhead');
+  closeTo(horizontal.base.y, horizontal.tip.y, 'The horizontal arrow and shaft must share a centerline');
   const widePathCenter = {x: oldPathBox.x + oldPathBox.width / 2, y: oldPathBox.y + oldPathBox.height / 2};
   const belowAnchor = {x: anchorBox.x + anchorBox.width / 2, y: anchorBox.bottom + oldPathBox.height / 2 + 42};
   await press(widePathCenter.x, widePathCenter.y);
   await move(belowAnchor.x, belowAnchor.y);
   await waitFor("document.querySelector('#map-diagram').dataset.dragging === 'node'", 'The wide storage card could not be dragged');
-  const vertical = await connectionEnds(labelAnchor.id, longPath.id);
-  closeTo(vertical.start.y, anchorBox.bottom, 'Vertical connection must leave from the source card border');
-  closeTo(vertical.end.y, (await card(longPath.id)).top - 3 * vertical.scale, 'Vertical connection must reach the wide card border before release');
+  const vertical = await alignedArrow(connectionBetween(labelAnchor.id, longPath.id), 'observed');
+  closeTo(vertical.source.y, anchorBox.bottom, 'Vertical connection must leave from the source card border');
+  closeTo(vertical.tip.y, (await card(longPath.id)).top - 3 * vertical.scale, 'Arrow tip must point to the wide card border before release');
+  closeTo(vertical.base.y, vertical.tip.y - 12 * vertical.scale, 'The vertical shaft must meet the back of the arrowhead');
+  closeTo(vertical.base.x, vertical.tip.x, 'The vertical arrow and shaft must share a centerline');
   await release(belowAnchor.x, belowAnchor.y);
   await click('#map-fit');
   const fittedPath = await card(longPath.id);

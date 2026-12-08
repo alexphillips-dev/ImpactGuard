@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026.12.08.16 — Clean arrow joins in the dependency diagram
+
+Solid and dashed relationship lines join the center of the arrowhead base. See the [release notes](docs/releases/2026.12.08.16.md).
+
 ## 2026.12.08.15 — Shield logo in the ImpactGuard sidebar
 
 The ImpactGuard sidebar shows the shield logo beside the plugin name. See the [release notes](docs/releases/2026.12.08.15.md).

@@ -27,6 +27,7 @@
 - [x] Distinguish container, storage path, network, share, pool, and disk titles with theme-aware colors and readable text labels.
 - [x] Render the SVG on the ImpactGuard entry across the native top bar and sidebar using scoped WebGUI navigation styles.
 - [x] Keep diagram zoom inside a fixed viewport, support mouse and touch dragging with live edge geometry, and support keyboard panning and card movement.
+- [x] Join solid and dashed relationship lines to the center of each arrowhead base.
 - [x] Allow manual diagram zoom up to 300% while capping automatic framing and Fit at 113%.
 - [x] Show Unraid’s cached Docker artwork on container cards and keep column headings in List view.
 - [x] Render full storage paths and component names on one line, with layout, connections, and Fit based on each card’s width.

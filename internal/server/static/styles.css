@@ -390,7 +390,7 @@ html:not(:where(.Theme--white, .Theme--black, .Theme--azure, .Theme--gray)) #imp
 #impactguard-app .map-node:is(:hover, :focus-visible, [aria-pressed="true"]) .map-node-box { stroke: var(--ig-accent); stroke-width: 2.5; }
 #impactguard-app .map-node[data-highlighted="true"] .map-node-box { stroke: var(--ig-accent); }
 #impactguard-app .map-node[data-active-path="true"] .map-node-box { fill: var(--ig-selected); }
-#impactguard-app .map-edge .edge-line { fill: none; stroke: var(--ig-muted); stroke-width: 1.8; pointer-events: none; }
+#impactguard-app .map-edge .edge-line { fill: none; stroke: var(--ig-muted); stroke-width: 1.8; stroke-linecap: butt; pointer-events: none; }
 #impactguard-app .map-edge[data-confidence="inferred"] .edge-line { stroke: var(--ig-warning); stroke-dasharray: 5 4; }
 #impactguard-app .map-edge[data-confidence="unknown"] .edge-line { stroke: var(--ig-muted); stroke-dasharray: 2 3; }
 #impactguard-app .map-edge .edge-hit { fill: none; stroke: transparent; stroke-width: 16; pointer-events: stroke; }
