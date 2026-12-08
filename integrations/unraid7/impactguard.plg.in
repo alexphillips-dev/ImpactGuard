@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<PLUGIN name="impactguard" author="alexphillips-dev" version="@@VERSION@@" launch="ImpactGuard" min="7.2.9" pluginURL="https://raw.githubusercontent.com/alexphillips-dev/ImpactGuard/dev/impactguard.plg" support="https://github.com/alexphillips-dev/ImpactGuard">
+<PLUGIN name="impactguard" author="alexphillips-dev" version="@@VERSION@@" launch="ImpactGuard" icon="impactguard.png" min="7.2.9" pluginURL="https://raw.githubusercontent.com/alexphillips-dev/ImpactGuard/dev/impactguard.plg" support="https://github.com/alexphillips-dev/ImpactGuard">
   <CHANGES>
 ### @@VERSION@@
 - Development preview of the read-only ImpactGuard WebGUI plugin.
@@ -16,7 +16,7 @@ if [[ $key != version || ! $release =~ ^7\.[234]\.[0-9]+$ || $release =~ ^7\.2\.
     printf '%s\n' 'ImpactGuard dev requires x86-64 Unraid 7.2.9 or later in the 7.2, 7.3, or 7.4 series.' >&2
     exit 1
 fi
-for path in /boot/config/plugins/impactguard /usr/local/libexec/impactguard /usr/local/emhttp/plugins/impactguard /usr/local/emhttp/plugins/impactguard/assets; do
+for path in /boot/config/plugins/impactguard /usr/local/libexec/impactguard /usr/local/emhttp/plugins/impactguard /usr/local/emhttp/plugins/impactguard/assets /usr/local/emhttp/plugins/impactguard/images; do
     if [[ -L $path || ( -e $path && ! -d $path ) ]]; then
         printf '%s\n' 'ImpactGuard installation path is not an ordinary directory.' >&2
         exit 1

@@ -36,6 +36,7 @@ if manifest.tag != "PLUGIN" or any(
     for key, value in {
         "name": "impactguard",
         "launch": "ImpactGuard",
+        "icon": "impactguard.png",
         "min": "7.2.9",
         "pluginURL": f"{base}/impactguard.plg",
     }.items()
@@ -79,6 +80,8 @@ expected = {
     f"{web}/api.php",
     f"{web}/bridge.php",
     f"{web}/i18n.php",
+    f"{web}/README.md",
+    f"{web}/images/impactguard.png",
 }
 assets_dir = f"{web}/assets/{version}"
 static_assets = {asset for asset in static.iterdir() if asset.suffix in {".js", ".css"}}
@@ -101,7 +104,7 @@ if locale_manifest.stat().st_size > 32768 or any(path.stat().st_size > 1048576 f
     raise SystemExit("A locale asset exceeds the native WebGUI reader limit")
 static_assets.update(locale_assets)
 expected.update(f"{assets_dir}/{asset.relative_to(static).as_posix()}" for asset in static_assets)
-expected_directories = {web, f"{web}/assets", assets_dir, f"{assets_dir}/locales", libexec}
+expected_directories = {web, f"{web}/images", f"{web}/assets", assets_dir, f"{assets_dir}/locales", libexec}
 with tarfile.open(archive, "r:xz") as package:
     seen_files, seen_dirs = set(), set()
     for member in package:
@@ -122,10 +125,13 @@ with tarfile.open(archive, "r:xz") as package:
     if seen_files != expected or seen_dirs != expected_directories:
         raise SystemExit("Package is missing expected files or directories")
 
-    for name in ("ImpactGuard.page", "ImpactGuardNavigation.page", "api.php", "bridge.php", "i18n.php"):
+    for name in ("ImpactGuard.page", "ImpactGuardNavigation.page", "api.php", "bridge.php", "i18n.php", "README.md"):
         source = (root / "integrations/unraid7/web" / name).read_bytes().replace(b"\r\n", b"\n")
         if package.extractfile(f"{web}/{name}").read() != source:
             raise SystemExit(f"Packaged {name} differs from the reviewed source")
+    source_icon = (root / "integrations/unraid7/web/images/impactguard.png").read_bytes()
+    if not source_icon.startswith(b"\x89PNG\r\n\x1a\n") or package.extractfile(f"{web}/images/impactguard.png").read() != source_icon:
+        raise SystemExit("Packaged Plugins tab icon differs from the source PNG")
     page = package.extractfile(f"{web}/ImpactGuard.page").read()
     header, separator, _ = page.partition(b"\n---\n")
     if not separator:

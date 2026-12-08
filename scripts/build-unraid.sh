@@ -55,8 +55,9 @@ output=$(realpath -m -- "$output")
 source_dir=integrations/unraid7/web
 static_dir=internal/server/static
 template=integrations/unraid7/impactguard.plg.in
-native_sources=("$source_dir/ImpactGuard.page" "$source_dir/ImpactGuardNavigation.page" "$source_dir/api.php" "$source_dir/bridge.php" "$source_dir/i18n.php")
-for source in LICENSE "$template" "$static_dir/index.html" "$static_dir/impactguard.svg" "$static_dir/navigation.css" "$static_dir/locales/manifest.json" "${native_sources[@]}"; do
+native_sources=("$source_dir/ImpactGuard.page" "$source_dir/ImpactGuardNavigation.page" "$source_dir/api.php" "$source_dir/bridge.php" "$source_dir/i18n.php" "$source_dir/README.md")
+icon="$source_dir/images/impactguard.png"
+for source in LICENSE "$template" "$static_dir/index.html" "$static_dir/impactguard.svg" "$static_dir/navigation.css" "$static_dir/locales/manifest.json" "$icon" "${native_sources[@]}"; do
     if [[ ! -f $source || -L $source ]]; then
         printf 'Missing or invalid package source: %s\n' "$source" >&2
         exit 1
@@ -74,7 +75,7 @@ trap cleanup EXIT
 files=$stage/files
 web=$files/usr/local/emhttp/plugins/impactguard
 libexec=$files/usr/local/libexec/impactguard
-mkdir -p -- "$web/assets/$version/locales" "$libexec" "$files/install"
+mkdir -p -- "$web/assets/$version/locales" "$web/images" "$libexec" "$files/install"
 
 for source in "${native_sources[@]}"; do
     # The WebGUI requires a literal LF around the .page header separator.
@@ -105,6 +106,7 @@ for source in "$static_dir/locales/"*.json; do
     install -m 0644 -- "$source" "$web/assets/$version/locales/${source##*/}"
 done
 install -m 0644 -- "$static_dir/impactguard.svg" "$web/assets/$version/"
+install -m 0644 -- "$icon" "$web/images/"
 install -m 0644 -- "$static_dir/index.html" "$libexec/index.html"
 sed 's/\r$//' LICENSE > "$libexec/LICENSE"
 printf '%s\n' "$version" > "$libexec/version"

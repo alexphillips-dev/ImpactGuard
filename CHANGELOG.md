@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026.12.08.14 — ImpactGuard shield and description on the Plugins tab
+
+Unraid’s installed Plugins list shows the ImpactGuard shield logo and a short description. See the [release notes](docs/releases/2026.12.08.14.md).
+
 ## 2026.12.08.13 — Resource colors in the dependency diagram
 
 Container, storage path, network, share, pool, and disk titles use distinct colors that adapt to the active Unraid theme. See the [release notes](docs/releases/2026.12.08.13.md).
