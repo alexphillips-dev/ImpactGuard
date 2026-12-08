@@ -124,6 +124,7 @@
 
 ### IG-013 — Export/share offline plan (read-only)
 - [x] Browser-local JSON and Markdown report export with redaction by default.
+- [x] Browser-local PDF of the active Dependency Map or Maintenance Planner view, including the displayed simulation and evidence.
 - [ ] Include evidence timestamps, graph hash, source freshness and unknowns.
 - **Accept:** deterministic report from the same snapshot/scenario.
 

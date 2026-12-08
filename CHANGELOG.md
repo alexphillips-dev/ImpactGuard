@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026.12.08.38 — Dependency Map and Planner PDF export
+
+Download the current map or an active maintenance simulation as a PDF. See the [release notes](docs/releases/2026.12.08.38.md).
+
 ## 2026.12.08.37 — Remove the workspace badge
 
 Removed the **Local workspace** badge from the ImpactGuard header area. See the [release notes](docs/releases/2026.12.08.37.md).

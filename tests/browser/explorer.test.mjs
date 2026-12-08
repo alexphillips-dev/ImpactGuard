@@ -8,6 +8,7 @@ import {dirname, join, resolve} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import {test} from 'node:test';
 import './map-filter.test.mjs';
+import './pdf-format.test.mjs';
 
 const assets = new URL('../../internal/server/static/', import.meta.url);
 const paths = [
@@ -163,7 +164,7 @@ function json(response, data, status = 200, headers = {}) {
 const browserAssets = new Set([
   '/app.js', '/explorer.js', '/presentation.js', '/diagnostics.js', '/map.js', '/map-model.js', '/map-viewport.js', '/map-evidence-facts.js',
   '/comparison.js', '/backend-text.js', '/i18n.js', '/result-filters.js', '/planner.js', '/styles.css', '/impactguard.png',
-  '/native-activity.js',
+  '/native-activity.js', '/workspace-pdf.js', '/pdf-diagram.js', '/pdf-format.js',
 ]);
 const nativeShieldPath = '/plugins/impactguard/images/impactguard.png';
 const localeManifest = JSON.parse(await readFile(new URL('locales/manifest.json', assets), 'utf8'));
@@ -396,6 +397,148 @@ test('native activity refreshes new captures without changing a pinned plan and 
   await verifyMapFocus('1', poolCard);
 
   assert.equal(initialCaptures, 1, 'Change events should not initiate browser captures');
+  assert.deepEqual(runtimeErrors, []);
+});
+
+test('PDF downloads preserve the visible map view and a failed-disk simulation', {timeout: 45_000}, async t => {
+  const disk = {id: 'disk:test', kind: 'disk', name: 'Cache member'};
+  const pool = {id: 'pool:test', kind: 'pool', name: 'Example pool'};
+  const app = {id: 'container:test', kind: 'container', name: 'Résumé fixture'};
+  const extra = {id: 'path:extra', kind: 'storage_path', name: '/mnt/user/inferred-fixture'};
+  const member = {...edge, from: pool.id, to: disk.id, relation: 'pool_member'};
+  const mount = {...edge, from: app.id, to: pool.id, relation: 'mounts'};
+  const inferred = {...edge, from: extra.id, to: pool.id, relation: 'hosted_on', confidence: 'inferred'};
+  const graph = {...initialGraph, nodes: [disk, pool, app, extra], edges: [member, mount, inferred]};
+  const snapshotID = 'e'.repeat(64);
+  let previewRequests = 0;
+  const html = nativePage(await readFile(new URL('index.html', assets), 'utf8'));
+  const server = createServer(async (request, response) => {
+    const url = new URL(request.url, 'http://localhost');
+    if (await serveBrowserAsset(url.pathname, response)) return;
+    if (url.pathname === '/') {
+      response.writeHead(200, {'Content-Type': 'text/html',
+        'Content-Security-Policy': "default-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'"});
+      return response.end(html);
+    }
+    const headers = {'X-ImpactGuard-Snapshot-ID': snapshotID};
+    switch (url.searchParams.get('route')) {
+      case 'refresh':
+        return json(response, {status: 'ok'});
+      case 'graph':
+        return json(response, {...graph, snapshot_id: snapshotID}, 200, headers);
+      case 'status':
+        return json(response, {snapshot_id: snapshotID, freshness: 'fresh', collected_at: capture, coverage}, 200, headers);
+      case 'planner':
+        previewRequests++;
+        assert.equal(url.searchParams.get('node'), disk.id);
+        assert.equal(url.searchParams.get('snapshot'), snapshotID);
+        assert.equal(url.searchParams.get('action'), 'fail_disk');
+        return json(response, {snapshot_id: snapshotID, action: 'fail_disk', storage_assessment: 'pool_expected_unavailable',
+          report: {selected: disk, impacts: [], coverage_state: 'complete'},
+          components: [{id: pool.id, state: 'affected'}, {id: app.id, state: 'affected'}],
+          relationships: [{...member, state: 'broken'}, {...mount, state: 'affected'}],
+        }, 200, headers);
+      default:
+        return response.writeHead(404).end();
+    }
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => { server.close(); server.closeAllConnections(); });
+  const downloads = await mkdtemp(join(tmpdir(), 'impactguard-pdf-download-'));
+  t.after(() => rm(downloads, {recursive: true, force: true, maxRetries: 4, retryDelay: 100}));
+  const {cdp, evaluate, runtimeErrors} = await launchBrowser(t);
+  await cdp('Browser.setDownloadBehavior', {behavior: 'allow', downloadPath: downloads});
+  await cdp('Emulation.setDeviceMetricsOverride', {width: 1440, height: 1000, deviceScaleFactor: 1, mobile: false});
+  const query = selector => `document.querySelector(${JSON.stringify(selector)})`;
+  const click = selector => evaluate(`${query(selector)}.click()`);
+  const choose = (selector, value) => evaluate(`{
+    const select = ${query(selector)};
+    select.value = ${JSON.stringify(value)};
+    select.dispatchEvent(new Event('change', {bubbles: true}));
+  }`);
+  const figure = (prefix = '') => evaluate(`${query(`#${prefix}network-plot`)}.getAttribute('transform')`);
+  await cdp('Page.navigate', {url: `http://127.0.0.1:${server.address().port}/`});
+  await until(() => evaluate("!document.querySelector('#map-download-pdf').disabled"), 'Dependency Map export did not become available');
+  await evaluate(`{
+    window.pdfFixture = {text: [], diagrams: [], violations: []};
+    document.addEventListener('securitypolicyviolation', event => pdfFixture.violations.push(event.violatedDirective));
+    const {drawImage, fillText} = CanvasRenderingContext2D.prototype;
+    CanvasRenderingContext2D.prototype.drawImage = function(image, ...args) {
+      if (image.src?.startsWith('data:image/svg+xml')) pdfFixture.diagrams.push(image.src);
+      return drawImage.call(this, image, ...args);
+    };
+    CanvasRenderingContext2D.prototype.fillText = function(text, ...args) {
+      pdfFixture.text.push(text);
+      return fillText.call(this, text, ...args);
+    };
+  }`);
+
+  async function exportPDF(selector, filename) {
+    await evaluate('pdfFixture.text.length = pdfFixture.diagrams.length = 0');
+    const destination = join(downloads, filename);
+    await rm(destination, {force: true});
+    await click(selector);
+    const file = await until(() => readFile(destination), `Missing PDF download ${filename}`);
+    assert.ok(file.subarray(0, 8).toString().startsWith('%PDF-1.'));
+    assert.ok(file.includes(Buffer.from('/Filter /DCTDecode')));
+    assert.match(file.subarray(-30).toString(), /%%EOF\s*$/);
+    const recorded = await evaluate('pdfFixture');
+    assert.deepEqual(recorded.violations, []);
+    return {text: recorded.text.join(' '), svg: recorded.diagrams.map(uri => decodeURIComponent(uri.split(',').slice(1).join(',')))};
+  }
+
+  const explorerDownload = 'impactguard-dependency-map.pdf';
+  await choose('#component', pool.id);
+  await choose('#map-confidence', 'observed');
+  await click('#map-zoom-in');
+  const poolCard = `#network-plot [data-node-id="${pool.id}"]`;
+  await evaluate(`${query(poolCard)}.dispatchEvent(new KeyboardEvent('keydown', {key: 'ArrowDown', bubbles: true}))`);
+  await evaluate(`${query('#map-diagram')}.dispatchEvent(new KeyboardEvent('keydown', {key: 'ArrowLeft', bubbles: true}))`);
+  const camera = await figure();
+  const cardPosition = await evaluate(`${query(poolCard)}.getAttribute('transform')`);
+  const diagram = await exportPDF('#map-download-pdf', explorerDownload);
+  assert.equal(diagram.svg.length, 1);
+  assert.ok(diagram.svg[0].includes(camera));
+  assert.ok(diagram.svg[0].includes(cardPosition));
+  assert.match(diagram.svg[0], /Résumé fixture/);
+  assert.doesNotMatch(diagram.svg[0], /inferred-fixture/);
+  assert.equal(await figure(), camera);
+
+  await click('#map-mode [data-map-mode=list]');
+  const list = await exportPDF('#map-download-pdf', explorerDownload);
+  assert.equal(list.svg.length, 0);
+  assert.match(list.text, /List .*Résumé fixture/);
+  assert.doesNotMatch(list.text, /inferred-fixture/);
+  await click('#map-mode [data-map-mode=overview]');
+  await click('#map-overview-types [data-overview-kind=container]');
+  const overview = await exportPDF('#map-download-pdf', explorerDownload);
+  assert.equal(overview.svg.length, 0);
+  assert.match(overview.text, /System overview .*Résumé fixture/);
+  assert.doesNotMatch(overview.text, /inferred-fixture/);
+
+  await click('#planner-tab');
+  await choose('#planner-kind', 'disk');
+  await click('[data-planner-action=fail_disk]');
+  await until(() => evaluate(`${query('#planner-status')}.textContent === 'Simulation updated.'`), 'The disk failure fixture did not finish');
+  const simulation = await exportPDF('#planner-map-download-pdf', 'impactguard-planner.pdf');
+  assert.equal(previewRequests, 1, 'Export should use the displayed preview without running it again');
+  assert.match(simulation.text, /Maintenance Planner.*Cache member.*Simulate disk failure/s);
+  assert.match(simulation.text, /make the pool unavailable/);
+  assert.equal(simulation.svg.length, 1);
+  assert.match(simulation.svg[0], /edge-break-tail/);
+  assert.match(simulation.svg[0], /map-simulation-glyph/);
+  await evaluate(`{
+    const original = HTMLCanvasElement.prototype.toBlob;
+    HTMLCanvasElement.prototype.toBlob = function(callback) {
+      HTMLCanvasElement.prototype.toBlob = original;
+      callback(null);
+    };
+  }`);
+  await click('#planner-map-download-pdf');
+  await until(() => evaluate(`${query('#planner-map-pdf-status')}.textContent.includes('Could not create the PDF') &&
+    !${query('#planner-map-download-pdf')}.disabled`), 'A failed PDF export should show a retryable error');
+  assert.equal(previewRequests, 1);
   assert.deepEqual(runtimeErrors, []);
 });
 

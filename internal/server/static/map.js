@@ -1,10 +1,12 @@
 import {backendText} from './backend-text.js';
-import {componentName, coverageReasonLabel, coverageSourceLabel, coverageStateLabel, dateText, displayLabel, evidenceSourceLabel, filterNodes} from './explorer.js';
+import {captureStateLabel, componentName, coverageReasonLabel, coverageSourceLabel, coverageStateLabel, dateText, displayLabel, evidenceSourceLabel, filterNodes} from './explorer.js';
 import {direction, locale, number, p, t} from './i18n.js';
 import {componentEvidenceFacts, dockerTemplateStatusLabel, isComparableDockerTemplate} from './map-evidence-facts.js';
 import {element, kindLabel} from './presentation.js';
 import {cardHeight, compareNodes, edgeKey, exactEdgeIndex, groupRelationships, layoutMap, minCardWidth, projectMap} from './map-model.js';
 import {createMapViewport, maxMapScale} from './map-viewport.js';
+import {captureDiagram} from './pdf-diagram.js';
+import {bindWorkspacePDF, pdfText} from './workspace-pdf.js';
 
 const svgNS = 'http://www.w3.org/2000/svg';
 const narrowScreen = '(max-width: 760px)';
@@ -213,7 +215,7 @@ function simulationBadge(state) {
 }
 
 export function createDependencyMap(root, {
-  selectComponent, containerIconURL, idPrefix = '', canFocusComponent = () => true, focusLabel = t('Focus component'),
+  selectComponent, containerIconURL, pdf, idPrefix = '', canFocusComponent = () => true, focusLabel = t('Focus component'),
 }) {
   const find = id => root.querySelector(`#${idPrefix}${id}`);
   const topology = find('map-topology');
@@ -276,6 +278,39 @@ export function createDependencyMap(root, {
   let mode;
   let display = media.matches ? 'list' : 'diagram';
   const viewport = createMapViewport(diagram, svg, plot, {moveNode, onScale: updateZoomControls});
+  const setPDFReady = bindWorkspacePDF(find('map-download-pdf'), find('map-pdf-status'), capturePDF, pdf.filename);
+
+  function capturePDF() {
+    const showingOverview = !overview.hidden;
+    const viewLabel = modeButtons.find(button => button.getAttribute('aria-pressed') === 'true')?.textContent;
+    const timestamp = dateText(facts.capturedAt);
+    const currentCapture = timestamp ? t('Captured {time}', {time: timestamp}) : t('Capture time unavailable');
+    const selected = showingOverview ? undefined : index.nodes.get(selection);
+    const summary = [[captureStateLabel(facts.captureState), currentCapture].filter(Boolean).join(' · '),
+      selected && nodeName(selected),
+      simulation?.label, ...pdf.facts()].filter(Boolean);
+    const blocks = [{text: viewLabel, heading: true}];
+    if (showingOverview) {
+      const type = overviewTypes.querySelector('[aria-pressed="true"]');
+      const filters = [type?.firstElementChild?.textContent, overviewSearch.value, overviewCount.textContent].filter(Boolean);
+      blocks.push({text: filters.join(' · ')}, ...pdfText(overviewRows), ...pdfText(overviewEmpty));
+    } else {
+      const filters = [t('Confidence'), confidence.selectedOptions[0]?.textContent,
+        t('Relationship'), relation.selectedOptions[0]?.textContent];
+      blocks.push({text: filters.join(' · ')});
+      if (!diagram.hidden) {
+        const viewportImage = captureDiagram(svg);
+        if (!viewportImage) throw new Error('The PDF diagram viewport is unavailable.');
+        blocks.push({diagram: viewportImage});
+      } else {
+        blocks.push(...pdfText(graphList));
+      }
+      blocks.push(...pdfText(root.querySelector('.graph-footer')), ...pdfText(impactPanel), ...pdfText(inspector));
+    }
+    for (const section of pdf.sections) blocks.push(...pdfText(section));
+    blocks.push(...pdfText(find('snapshot-comparison')));
+    return {title: `ImpactGuard · ${pdf.title}`, facts: summary, blocks};
+  }
 
   function edgeSources(edge) {
     const ids = new Set();
@@ -1071,8 +1106,10 @@ export function createDependencyMap(root, {
     find('graph-empty').hidden = hasSelection;
     find('map-zoom').hidden = !hasSelection || view !== 'diagram';
     for (const button of modeButtons) button.setAttribute('aria-pressed', String(button.dataset.mapMode === view));
+    setPDFReady(view === 'overview' ? overviewNodes.length > 0 : hasSelection);
     if (openingOverview) renderOverviewRows();
   }
+
 
   function updateZoomControls(scale, minimumScale) {
     zoomStatus.textContent = number(scale, scale >= 0.01

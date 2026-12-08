@@ -365,6 +365,8 @@ html:not(:where(.Theme--white, .Theme--black, .Theme--azure, .Theme--gray)) #imp
   padding: 12px 14px;
   border-bottom: 1px solid var(--ig-border);
 }
+#impactguard-app .map-header-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+#impactguard-app .map-pdf-status { margin: 8px 14px; }
 #impactguard-app .map-segments {
   display: inline-flex;
   align-items: center;

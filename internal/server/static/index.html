@@ -84,8 +84,12 @@
                 <button data-map-mode="list" type="button" aria-controls="graph-alternative" aria-pressed="false">List</button>
                 <button data-map-mode="overview" type="button" aria-controls="map-overview" aria-pressed="false">System overview</button>
               </div>
-              <button id="comparison-toggle" class="secondary" type="button" aria-controls="snapshot-comparison" aria-expanded="false">Compare snapshots</button>
+              <div class="map-header-actions">
+                <button id="comparison-toggle" class="secondary" type="button" aria-controls="snapshot-comparison" aria-expanded="false">Compare snapshots</button>
+                <button id="map-download-pdf" class="secondary" type="button" title="The PDF includes the names and paths shown in this view." disabled>Download PDF</button>
+              </div>
             </header>
+            <p id="map-pdf-status" class="impact-note map-pdf-status" role="status" hidden></p>
             <section id="snapshot-comparison" class="snapshot-comparison" aria-labelledby="comparison-heading" hidden>
               <h3 id="comparison-heading">Compare snapshots</h3>
               <div class="comparison-controls">

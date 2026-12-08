@@ -40,6 +40,12 @@ const planner = createPlanner(root, {
 const dependencyMap = createDependencyMap(root, {
   selectComponent: chooseFromGraph,
   containerIconURL,
+  pdf: {
+    title: t('Dependency Map'),
+    filename: 'impactguard-dependency-map.pdf',
+    facts: () => [elements.scenario.selectedOptions[0]?.textContent],
+    sections: [elements.results],
+  },
 });
 const resultFilters = createResultFilters(root.querySelector('#result-filters'), isHidden => {
   dependencyMap.setResultExclusions(isHidden);

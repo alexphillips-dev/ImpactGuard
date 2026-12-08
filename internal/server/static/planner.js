@@ -332,6 +332,12 @@ export function createPlanner(root, {request, reloadSnapshot, containerIconURL})
       idPrefix: 'planner-', selectComponent: chooseTarget, containerIconURL,
       canFocusComponent: node => supportedKinds.has(node.kind),
       focusLabel: t('Choose for simulation'),
+      pdf: {
+        title: t('Maintenance Planner'),
+        filename: 'impactguard-planner.pdf',
+        facts: () => [status.textContent],
+        sections: [summary],
+      },
     });
     if (latest) installBaseline(preferred);
     else status.textContent = t('Waiting for snapshot');
