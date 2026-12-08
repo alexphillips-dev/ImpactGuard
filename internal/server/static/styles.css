@@ -19,6 +19,12 @@ body.ig-standalone { margin: 0; background: Canvas; color-scheme: light dark; }
   --ig-warning-surface: #fff1db;
   --ig-danger: #902723;
   --ig-danger-surface: #fceae8;
+  --ig-kind-container: #14558b;
+  --ig-kind-storage-path: #805000;
+  --ig-kind-network: #00665f;
+  --ig-kind-share: #683a9e;
+  --ig-kind-pool: #305d25;
+  --ig-kind-disk: #8b244b;
   display: grid;
   grid-template-columns: 200px minmax(0, 1fr);
   min-height: 100%;
@@ -48,6 +54,12 @@ html:not(:where(.Theme--white, .Theme--black, .Theme--azure, .Theme--gray)) #imp
   --ig-warning-surface: #3c2d19;
   --ig-danger: #ffafaa;
   --ig-danger-surface: #452b28;
+  --ig-kind-container: #87c8ff;
+  --ig-kind-storage-path: #ffcb78;
+  --ig-kind-network: #72decf;
+  --ig-kind-share: #cdb3ff;
+  --ig-kind-pool: #b5dc7d;
+  --ig-kind-disk: #ffa8c4;
 }
 
 html.Theme--white #impactguard-app,
@@ -109,6 +121,12 @@ html:not(:where(.Theme--white, .Theme--black, .Theme--azure, .Theme--gray)) #imp
     --ig-warning-surface: #3c2d19;
     --ig-danger: #ffafaa;
     --ig-danger-surface: #452b28;
+    --ig-kind-container: #87c8ff;
+    --ig-kind-storage-path: #ffcb78;
+    --ig-kind-network: #72decf;
+    --ig-kind-share: #cdb3ff;
+    --ig-kind-pool: #b5dc7d;
+    --ig-kind-disk: #ffa8c4;
   }
 }
 .ig-standalone #impactguard-app { min-height: 100vh; }
@@ -339,8 +357,14 @@ html:not(:where(.Theme--white, .Theme--black, .Theme--azure, .Theme--gray)) #imp
 }
 #impactguard-app #network-svg { display: block; width: 100%; height: 100%; overflow: hidden; }
 #impactguard-app .map-node-box { fill: var(--ig-panel); stroke: var(--ig-control-border); stroke-width: 1.25; }
-#impactguard-app .map-kind-dot { fill: var(--ig-muted); }
-#impactguard-app .map-node-kind { fill: var(--ig-muted); font-size: 10px; font-weight: 650; }
+#impactguard-app .map-node[data-kind="container"] { --ig-kind-label: var(--ig-kind-container); }
+#impactguard-app .map-node[data-kind="storage_path"] { --ig-kind-label: var(--ig-kind-storage-path); }
+#impactguard-app .map-node[data-kind="network"] { --ig-kind-label: var(--ig-kind-network); }
+#impactguard-app .map-node[data-kind="share"] { --ig-kind-label: var(--ig-kind-share); }
+#impactguard-app .map-node[data-kind="pool"] { --ig-kind-label: var(--ig-kind-pool); }
+#impactguard-app .map-node[data-kind="disk"] { --ig-kind-label: var(--ig-kind-disk); }
+#impactguard-app :is(.map-kind-dot, .map-node-kind) { fill: var(--ig-kind-label, var(--ig-muted)); }
+#impactguard-app .map-node-kind { font-size: 10px; font-weight: 650; }
 #impactguard-app .map-node-name {
   width: max-content;
   margin: 0;

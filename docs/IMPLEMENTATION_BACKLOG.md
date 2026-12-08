@@ -24,6 +24,7 @@
 - [x] Focus the map on one component, inspect evidence, highlight scenario paths, and browse categories from the same workspace.
 - [x] Display all captured direct and indirect dependents and prerequisites automatically, including diagrams above the old display limits.
 - [x] Use Unraid's active Black, White, Azure, or Gray theme throughout the WebGUI workspace. Cover native theme selection, neutral surfaces, and standalone light/dark mode in Chromium.
+- [x] Distinguish container, storage path, network, share, pool, and disk titles with theme-aware colors and readable text labels.
 - [x] Render the SVG on the ImpactGuard entry across the native top bar and sidebar using scoped WebGUI navigation styles.
 - [x] Keep diagram zoom inside a fixed viewport, support mouse and touch dragging with live edge geometry, and support keyboard panning and card movement.
 - [x] Allow manual diagram zoom up to 300% while capping automatic framing and Fit at 113%.

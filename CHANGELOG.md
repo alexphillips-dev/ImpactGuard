@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026.12.08.13 — Resource colors in the dependency diagram
+
+Container, storage path, network, share, pool, and disk titles use distinct colors that adapt to the active Unraid theme. See the [release notes](docs/releases/2026.12.08.13.md).
+
 ## 2026.12.08.12 — Unraid WebGUI language support
 
 ImpactGuard follows Unraid’s language setting across the dependency map, reports, comparisons, and diagnostics. See the [release notes](docs/releases/2026.12.08.12.md).

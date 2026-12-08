@@ -351,6 +351,7 @@ function readTheme() {
     '#impact-results', '.impact-row', '.diagnostic-card', '#diagnostic-preview',
   ].map(selector => [selector, background(document.querySelector(selector))]));
   const list = !document.querySelector('#graph-alternative').hidden;
+  const kinds = {};
   const checks = Object.fromEntries([
     ['.metric strong', '.metric'], ['#node-search', '#node-search'], ['#component', '#component'],
     ['#map-evidence-heading', '#map-inspector'], ['#comparison-heading', '#snapshot-comparison'],
@@ -363,6 +364,19 @@ function readTheme() {
     surfaces['SVG node'] = cardSurface.slice(0, 3);
     const label = card.querySelector('.map-node-name');
     checks['Diagram node name'] = contrast(rgb(getComputedStyle(label).color), cardSurface);
+    const selectedSurface = rgb(getComputedStyle(document.querySelector('.map-node[data-anchor="true"] .map-node-box')).fill);
+    for (const node of document.querySelectorAll('#network-svg .map-node')) {
+      const label = node.querySelector('.map-node-kind');
+      const fill = rgb(getComputedStyle(label).fill);
+      const marker = node.querySelector('.map-kind-dot');
+      const nodeSurface = rgb(getComputedStyle(node.querySelector('.map-node-box')).fill);
+      kinds[node.dataset.kind] = {
+        color: fill,
+        dot: marker ? rgb(getComputedStyle(marker).fill) : null,
+        contrast: Math.min(contrast(fill, cardSurface), contrast(fill, selectedSurface)),
+        surface: nodeSurface.slice(0, 3),
+      };
+    }
   }
   const links = [...document.querySelectorAll('.map-edge .edge-line')].map(line => {
     const style = getComputedStyle(line);
@@ -373,7 +387,7 @@ function readTheme() {
     };
   });
   return {
-    scheme: getComputedStyle(app).colorScheme, surfaces, checks, links,
+    scheme: getComputedStyle(app).colorScheme, surfaces, checks, links, kinds,
     browser: matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light',
     overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
     list,
@@ -384,7 +398,13 @@ test('the four stock Unraid themes drive the complete workspace palette', {timeo
   const html = await readFile(new URL('index.html', assets), 'utf8');
   const assetID = 'd'.repeat(64);
   const possible = {...edge, confidence: 'inferred', relation: 'requires'};
-  const graph = {...initialGraph, edges: [edge, possible]};
+  const extraKinds = ['storage_path', 'network', 'share', 'disk', 'service'];
+  const extraNodes = extraKinds.map(kind => ({id: `${kind}:fixture`, kind, name: `Fixture ${kind}`}));
+  const graph = {
+    ...initialGraph,
+    nodes: [...initialGraph.nodes, ...extraNodes],
+    edges: [edge, possible, ...extraNodes.map(node => ({...edge, from: first.id, to: node.id, relation: 'requires'}))],
+  };
   const server = createServer(async (request, response) => {
     const url = new URL(request.url, 'http://localhost');
     const route = url.pathname === '/gateway' ? url.searchParams.get('route') : url.pathname.split('/').at(-1);
@@ -435,6 +455,7 @@ test('the four stock Unraid themes drive the complete workspace palette', {timeo
     await evaluate("document.querySelector('#explorer-tab').click()");
   };
   const signatures = new Set();
+  const titlePalettes = new Map();
   for (const [name, expected] of Object.entries(themeCases)) {
     await resize(1440);
     await cdp('Emulation.setEmulatedMedia', {features: [{name: 'prefers-color-scheme', value: expected.browser}]});
@@ -449,6 +470,20 @@ test('the four stock Unraid themes drive the complete workspace palette', {timeo
     assert.equal(desktop.list, false, `${name} opens desktop diagram`);
     for (const [selector, surface] of Object.entries(desktop.surfaces)) neutral(surface, `${name} ${selector}`);
     for (const [selector, ratio] of Object.entries(desktop.checks)) assert.ok(ratio >= 4.5, `${name} ${selector} text has ${ratio.toFixed(2)}:1 contrast`);
+    const categoryColors = ['container', 'storage_path', 'network', 'share', 'pool', 'disk'].map(kind => {
+      const sample = desktop.kinds[kind];
+      assert.ok(sample, `${name} is missing the ${kind} title`);
+      assert.ok(sample.contrast >= 4.5, `${name} ${kind} title has ${sample.contrast.toFixed(2)}:1 contrast`);
+      if (sample.dot) assert.deepEqual(sample.dot, sample.color, `${name} ${kind} dot must match its title`);
+      neutral(sample.surface, `${name} ${kind} card`);
+      return sample.color.join(',');
+    });
+    assert.equal(new Set(categoryColors).size, 6, `${name} category titles must use six distinct colors`);
+    assert.deepEqual(desktop.kinds.service.color, desktop.kinds.service.dot, `${name} unstyled kind retains its matching dot`);
+    assert.ok(!categoryColors.includes(desktop.kinds.service.color.join(',')), `${name} unstyled kind keeps the neutral color`);
+    const palette = categoryColors.join('|');
+    if (titlePalettes.has(desktop.scheme)) assert.equal(palette, titlePalettes.get(desktop.scheme));
+    else titlePalettes.set(desktop.scheme, palette);
     const observed = desktop.links.find(link => link.confidence === 'observed');
     const inferred = desktop.links.find(link => link.confidence === 'inferred');
     assert.equal(observed?.dash, 'none', `${name} observed links remain solid`);
@@ -465,6 +500,7 @@ test('the four stock Unraid themes drive the complete workspace palette', {timeo
     }
   }
   assert.equal(signatures.size, 4, 'The four stock theme palettes render distinctly');
+  assert.notEqual(titlePalettes.get('light'), titlePalettes.get('dark'), 'Resource title colors adapt to light and dark themes');
   await resize(1440);
   await cdp('Emulation.setEmulatedMedia', {features: [{name: 'prefers-color-scheme', value: 'dark'}]});
   await cdp('Emulation.setScriptExecutionDisabled', {value: true});
