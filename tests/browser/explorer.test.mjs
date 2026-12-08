@@ -1367,7 +1367,8 @@ test('browser and Unraid locales drive the live workspace while diagnostics JSON
 
 test('discovery evidence keeps installed workloads, saved templates, share policy and mount observations distinct', {timeout: 25_000}, async t => {
   const installed = {id: 'container:app', name: 'Example-app', kind: 'container', attributes: {
-    state: 'running', image: 'example/app:1.0', network_mode: 'bridge',
+    state: 'running', image: 'ghcr.io/example/long-container-image:1.0', network_mode: 'bridge',
+    ports_configured: JSON.stringify({'7878/tcp': [{HostIP: '', HostPort: '7878'}]}),
     ports_live: JSON.stringify({'7878/tcp': [{HostIP: '', HostPort: '8787'}]}),
   }};
   const saved = {id: 'template:app', name: installed.name, kind: 'docker_template', attributes: {
@@ -1405,7 +1406,8 @@ test('discovery evidence keeps installed workloads, saved templates, share polic
     links(engine, verified, 'hosted_on', 'Docker engine mount', 'The local Docker data root is backed by this loop image.'),
     links(verified, first, 'hosted_on', 'Unraid disks.ini and kernel mount table', 'The configured path is on the verified fixture pool.'),
   ], coverage: [...coverage, {source: 'docker-templates', status: 'complete'}]};
-  const html = await readFile(new URL('index.html', assets), 'utf8');
+  const html = (await readFile(new URL('index.html', assets), 'utf8'))
+    .replace('<head>', '<head><link rel="stylesheet" href="/native-definition-lists.css">');
   let templateRequests = 0;
   const server = createServer(async (request, response) => {
     const url = new URL(request.url, 'http://localhost');
@@ -1415,6 +1417,15 @@ test('discovery evidence keeps installed workloads, saved templates, share polic
       if (url.searchParams.get('node') === saved.id) templateRequests += 1;
       return json(response, {selected: installed, scenario: 'failure', impacts: [],
         risk: 'low', observed_count: 0, inferred_count: 0});
+    }
+    if (url.pathname === '/native-definition-lists.css') {
+      // Unraid 7.4.1 default-base.css applies its desktop definition-list rules page-wide.
+      response.writeHead(200, {'Content-Type': 'text/css'});
+      return response.end(`@media (min-width: 769px) {
+        dl { grid-template-columns: 35% 1fr; align-items: baseline; }
+        dt { text-align: right; }
+        dd { display: flex; flex-direction: column; gap: .5rem; }
+      }`);
     }
     if (await serveBrowserAsset(url.pathname, response)) return;
     if (url.pathname !== '/') return response.writeHead(404).end();
@@ -1431,6 +1442,28 @@ test('discovery evidence keeps installed workloads, saved templates, share polic
   const click = selector => evaluate(`document.querySelector(${JSON.stringify(selector)}).click()`);
   const evidence = () => evaluate("document.querySelector('#map-evidence').textContent");
   const evidenceSection = name => evaluate(`document.querySelector('#map-evidence [data-evidence-section="${name}"]').textContent`);
+  const assertStackedDetails = async () => {
+    const {left, width, rows} = await evaluate(`{
+      const facts = document.querySelector('#map-evidence .map-node-facts');
+      const {left, width} = facts.getBoundingClientRect();
+      const rows = [...facts.children].map(row => ({
+        row: row.getBoundingClientRect().toJSON(),
+        label: row.firstElementChild.getBoundingClientRect().toJSON(),
+        value: row.lastElementChild.getBoundingClientRect().toJSON(),
+        alignment: getComputedStyle(row.firstElementChild).textAlign,
+        overflow: row.lastElementChild.scrollWidth - row.lastElementChild.clientWidth,
+      }));
+      ({left, width, rows});
+    }`);
+    assert.equal(rows.length, 4);
+    for (const [index, {row, label, value, alignment, overflow}] of rows.entries()) {
+      assert.ok(Math.abs(row.left - left) < 1 && Math.abs(row.width - width) < 1, 'Each detail must use the full row');
+      assert.ok(index === 0 || row.top >= rows[index - 1].row.bottom, 'Details must be stacked without overlap');
+      assert.equal(alignment, 'start');
+      assert.ok(Math.abs(label.left - value.left) < 1 && value.top >= label.bottom, 'The value must start directly below its label');
+      assert.ok(overflow <= 1, 'Long values must wrap inside the pane');
+    }
+  };
   const pick = id => evaluate(`{
     const select = document.querySelector('#component');
     select.value = ${JSON.stringify(id)};
@@ -1439,7 +1472,11 @@ test('discovery evidence keeps installed workloads, saved templates, share polic
   await cdp('Emulation.setDeviceMetricsOverride', {width: 1440, height: 920, deviceScaleFactor: 1, mobile: false});
   await cdp('Page.navigate', {url: `http://127.0.0.1:${server.address().port}/`});
   await until(() => evaluate("document.querySelector('#selected-badge')?.textContent === 'Example-app'"), 'Installed workload did not load');
-  assert.match(await evidenceSection('details'), /Container imageexample\/app:1\.0.*Published ports at capture8787 → 7878\/tcp/);
+  assert.match(await evidenceSection('details'), /Container imageghcr\.io\/example\/long-container-image:1\.0.*Published ports at capture8787 → 7878\/tcp/);
+  await assertStackedDetails();
+  await cdp('Emulation.setDeviceMetricsOverride', {width: 320, height: 920, deviceScaleFactor: 1, mobile: false});
+  await assertStackedDetails();
+  await cdp('Emulation.setDeviceMetricsOverride', {width: 1440, height: 920, deviceScaleFactor: 1, mobile: false});
 
   await click('#map-evidence [data-focus-target="template:app"]');
   assert.match(await evidence(), /Configuration differs.*Paths and Ports.*bridge.*8787 → 7878\/tcp/);

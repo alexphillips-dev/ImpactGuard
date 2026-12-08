@@ -602,6 +602,16 @@ html:not(:where(.Theme--white, .Theme--black, .Theme--azure, .Theme--gray)) #imp
 }
 #impactguard-app .map-inspector :is(.map-evidence-list, .map-evidence-links) { list-style: none; }
 #impactguard-app .map-evidence-list > li { display: grid; gap: 3px; }
+#impactguard-app .map-inspector :is(.map-node-facts, .map-evidence-endpoints) {
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
+}
+#impactguard-app .map-inspector :is(.map-node-facts, .map-evidence-endpoints) > div {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 2px;
+  min-inline-size: 0;
+}
 #impactguard-app .map-evidence-list > li + li,
 #impactguard-app .map-inspector :is(.map-node-facts, .map-evidence-endpoints) > div + div {
   padding-block-start: 6px;
@@ -611,8 +621,20 @@ html:not(:where(.Theme--white, .Theme--black, .Theme--azure, .Theme--gray)) #imp
 #impactguard-app .map-evidence-list small { font-size: 11px; }
 #impactguard-app .map-evidence-row-heading .map-status[data-state="complete"] { background: var(--ig-success-surface); color: var(--ig-success); }
 #impactguard-app .map-evidence-row-heading .map-status[data-state="partial"] { background: var(--ig-warning-surface); color: var(--ig-warning); }
-#impactguard-app .map-inspector :is(.map-node-facts, .map-evidence-endpoints) dt { color: var(--ig-muted); font-size: 12px; font-weight: 650; }
-#impactguard-app .map-inspector :is(.map-node-facts, .map-evidence-endpoints) dd { margin: 1px 0 0; color: var(--ig-text); overflow-wrap: anywhere; }
+#impactguard-app .map-inspector :is(.map-node-facts, .map-evidence-endpoints) dt {
+  color: var(--ig-muted);
+  font-size: 12px;
+  font-weight: 650;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+#impactguard-app .map-inspector :is(.map-node-facts, .map-evidence-endpoints) dd {
+  display: block;
+  margin: 0;
+  color: var(--ig-text);
+  text-align: start;
+  overflow-wrap: anywhere;
+}
 #impactguard-app .map-evidence-endpoints .component-button { max-inline-size: 100%; }
 #impactguard-app .map-evidence-link.component-button { display: grid; gap: 3px; inline-size: 100%; padding: 6px 8px; }
 #impactguard-app .map-evidence-note { border-inline-start: 2px solid var(--ig-border); padding-inline-start: 7px; font-size: 12px; }
