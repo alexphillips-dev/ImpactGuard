@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026.12.08.36 — Hide results menu spacing
+
+The Dependency Map filter menu has wider confidence columns and larger checkbox rows on Unraid. See the [release notes](docs/releases/2026.12.08.36.md).
+
 ## 2026.12.08.35 — Capture, evidence, and WebGUI reliability
 
 Capture workers have a bounded lifetime, upgrades verify watcher readiness, and the package gate scans the shipped Go executable. History, Planner, and recovery use the available evidence at the correct scope. The WebGUI preserves keyboard focus, refreshes Diagnostics with inventory changes, and relays native task outcomes. See the [release notes](docs/releases/2026.12.08.35.md).

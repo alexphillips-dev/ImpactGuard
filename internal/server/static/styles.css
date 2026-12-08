@@ -283,8 +283,9 @@ html:not(:where(.Theme--white, .Theme--black, .Theme--azure, .Theme--gray)) #imp
   inset-block-start: calc(100% + 5px);
   inset-inline-end: 0;
   z-index: 5;
-  inline-size: min(24rem, calc(100vw - 44px));
-  max-block-size: min(70vh, 28rem);
+  inline-size: 360px;
+  max-inline-size: calc(100vw - 44px);
+  max-block-size: min(70vh, 440px);
   overflow: auto;
   padding: 12px;
   border: 1px solid var(--ig-control-border);
@@ -292,11 +293,21 @@ html:not(:where(.Theme--white, .Theme--black, .Theme--azure, .Theme--gray)) #imp
   background: var(--ig-panel);
   color: var(--ig-text);
 }
-#impactguard-app .result-filter-menu p { margin: 0 0 9px; color: var(--ig-muted); font-size: 12px; }
-#impactguard-app .result-filter-menu table { width: 100%; table-layout: auto; margin: 0 0 9px; border-collapse: collapse; }
-#impactguard-app .result-filter-menu :is(th, td) { padding: 5px 3px; border-block-end: 1px solid var(--ig-border); font-size: 13px; overflow-wrap: anywhere; text-align: center; }
+#impactguard-app .result-filter-menu p { margin: 0 0 12px; color: var(--ig-muted); font-size: 13px; }
+#impactguard-app .result-filter-menu table { width: 100%; table-layout: auto; margin: 0 0 12px; border-collapse: collapse; background: var(--ig-inset); }
+#impactguard-app .result-filter-menu :is(th, td) {
+  block-size: auto;
+  padding: 8px 7px;
+  border-block-end: 1px solid var(--ig-border);
+  font-size: 13px;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+  text-align: center;
+}
 #impactguard-app .result-filter-menu th:first-child { text-align: start; }
-#impactguard-app .controls .result-filter-check { display: grid; place-items: center; min-block-size: 28px; margin: 0; cursor: pointer; }
+#impactguard-app .result-filter-menu thead th:not(:first-child) { min-inline-size: 74px; }
+#impactguard-app .result-filter-menu td { padding: 0; }
+#impactguard-app .controls .result-filter-check { display: grid; place-items: center; min-block-size: 44px; margin: 0; cursor: pointer; }
 #impactguard-app .result-filter-menu input[type="checkbox"] {
   inline-size: 18px;
   block-size: 18px;
@@ -927,7 +938,7 @@ html:not(:where(.Theme--white, .Theme--black, .Theme--azure, .Theme--gray)) #imp
   #impactguard-app .controls { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   #impactguard-app .map-actions { grid-column: 1 / -1; justify-content: space-between; position: relative; }
   #impactguard-app .result-filters { position: static; }
-  #impactguard-app .result-filter-menu { inset-inline: 0 auto; inline-size: min(24rem, 100%); }
+  #impactguard-app .result-filter-menu { inset-inline: 0 auto; max-inline-size: 100%; }
   #impactguard-app .map-topology { grid-template-columns: minmax(0, 1fr); }
   #impactguard-app .map-inspector { border-inline-start: 0; border-top: 1px solid var(--ig-border); }
 }

@@ -33,6 +33,7 @@
 - [x] Allow manual diagram zoom up to 300% while capping automatic framing and Fit at 113%.
 - [x] Give the diagram more vertical space on desktop and phones and reserve more desktop width for the canvas.
 - [x] Hide displayed results by resource type and confidence in Diagram, List and affected components while retaining full analysis and export.
+- [x] Keep the Hide results menu readable under native WebGUI font sizing and within narrow viewports.
 - [x] Compact the automatic diagram layout and refit when filters change its visible cards.
 - [x] Separate evidence identity, captured component facts, direct relationships, recorded observations, and source coverage in the inspector.
 - [x] Show Unraid’s cached Docker artwork on container cards and keep column headings in List view.

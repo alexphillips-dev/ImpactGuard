@@ -2048,9 +2048,16 @@ test('hide results filters inferred disks across the diagram, list, and impact r
       {...possible, classification: 'inferred', depth: 2, path: [possible.id, path.id, anchor.id], hops: [edges[2], edges[1]]}]};
   const snapshot = 'd'.repeat(64);
   let requests = 0;
-  const html = await readFile(new URL('index.html', assets), 'utf8');
+  const html = (await readFile(new URL('index.html', assets), 'utf8'))
+    .replace('<html lang="en">', '<html lang="en" class="Theme--black">')
+    .replace('<head>', '<head><link rel="stylesheet" href="/fixture-webgui.css">');
   const server = createServer(async (request, response) => {
     const url = new URL(request.url, 'http://localhost');
+    if (url.pathname === '/fixture-webgui.css') {
+      // The Unraid 7.4.1 base styles set a 10px root and size table rows in rems.
+      response.writeHead(200, {'Content-Type': 'text/css'});
+      return response.end('html {font-size: 62.5%} tbody td {height: 2.6rem; line-height: 2.6rem}');
+    }
     if (url.pathname === '/api/v1/graph') return json(response, graph, 200, {'X-ImpactGuard-Snapshot-ID': snapshot});
     if (url.pathname === '/api/v1/status') return json(response, {snapshot_id: snapshot, freshness: 'fresh', coverage});
     if (url.pathname === '/api/v1/impact') {
@@ -2079,6 +2086,18 @@ test('hide results filters inferred disks across the diagram, list, and impact r
   }`);
   const scale = () => evaluate("document.querySelector('#network-plot').getCTM().a");
   const rows = '#results-content .impact-list';
+  const filterLayout = () => evaluate(`{
+    const menu = document.querySelector('.result-filter-menu');
+    const {left, right, width} = menu.getBoundingClientRect();
+    const headingLines = ['#hide-observed', '#hide-inferred'].map(selector => {
+      const text = document.createRange();
+      text.selectNodeContents(document.querySelector(selector));
+      return text.getClientRects().length;
+    });
+    const checkbox = document.querySelector('.result-filter-check').getBoundingClientRect();
+    ({width, headingLines, checkboxHeight: checkbox.height,
+      fits: left >= 0 && right <= document.documentElement.clientWidth && menu.scrollWidth <= menu.clientWidth});
+  }`);
 
   await cdp('Emulation.setDeviceMetricsOverride', {width: 1440, height: 920, deviceScaleFactor: 1, mobile: false});
   await cdp('Page.navigate', {url: `http://127.0.0.1:${server.address().port}/`});
@@ -2092,6 +2111,10 @@ test('hide results filters inferred disks across the diagram, list, and impact r
     new KeyboardEvent('keydown', {key: 'ArrowDown', bubbles: true, cancelable: true}))`);
   const movedPosition = await position(certain.id);
   await click(summary);
+  const desktopFilter = await filterLayout();
+  assert.ok(desktopFilter.width >= 340, `WebGUI menu is only ${desktopFilter.width}px wide`);
+  assert.deepEqual(desktopFilter.headingLines, [1, 1], 'Confidence headings must stay on one line');
+  assert.ok(desktopFilter.checkboxHeight >= 40 && desktopFilter.fits, 'Checkbox rows need space and must fit the menu');
   await click(inferred);
   assert.equal(await textAt('#result-filter-count'), '1');
   assert.ok(!(await displayedTargets()).includes(possible.id));
@@ -2120,10 +2143,9 @@ test('hide results filters inferred disks across the diagram, list, and impact r
   await cdp('Emulation.setDeviceMetricsOverride', {width: 320, height: 820, deviceScaleFactor: 1, mobile: false});
   await click(summary);
   assert.equal(await evaluate(`document.querySelector(${JSON.stringify(inferred)}).checked`), true);
-  assert.ok(await evaluate(`{
-    const {left, right} = document.querySelector('.result-filter-menu').getBoundingClientRect();
-    left >= 0 && right <= document.documentElement.clientWidth
-  }`), 'The filter menu must fit within the phone viewport');
+  const phoneFilter = await filterLayout();
+  assert.ok(phoneFilter.fits, 'The filter menu must fit within the phone viewport without horizontal scrolling');
+  assert.deepEqual(phoneFilter.headingLines, [1, 1], 'Confidence headings must stay on one line on a phone');
   await click(observed);
   assert.match(await textAt(rows), /No affected components match the current filters/);
   assert.equal(await textAt('.impact-metrics'), originalTotals);
