@@ -12,6 +12,13 @@ const operations = {
   remove_disk: {kind: 'disk', label: msg('Simulate disk removal')},
 };
 const supportedKinds = new Set(Object.values(operations).map(operation => operation.kind));
+const storageActions = new Set(['offline_pool', 'fail_disk', 'remove_disk']);
+const storageAssessments = new Map([
+  ['pool_expected_available', msg('With the captured pool layout and health, the pool is expected to remain available after this member is lost.')],
+  ['pool_expected_unavailable', msg('With the captured pool layout and health, losing this member is expected to make the pool unavailable.')],
+  ['pool_outcome_unknown', msg('The captured pool layout or health leaves the outcome of this member loss uncertain.')],
+  ['array_slot_emulated', msg('The array slot was already mounted through parity emulation at capture time.')],
+]);
 
 function cloneMap(source) {
   const map = source.cloneNode(true);
@@ -53,6 +60,7 @@ export function createPlanner(root, {request, reloadSnapshot, containerIconURL})
   let delay;
   let conflicted = false;
   let rebasing = false;
+  let storageChanging = false;
 
   function availableActions(node) {
     return Object.entries(operations).filter(([, action]) => action.kind === node?.kind);
@@ -144,10 +152,14 @@ export function createPlanner(root, {request, reloadSnapshot, containerIconURL})
       legend.append(entry);
     }
     summary.append(legend);
+    const storageAssessment = storageAssessments.get(preview.storage_assessment);
+    if (storageAssessment) {
+      summary.append(element('p', t(storageAssessment), 'planner-uncertainty'));
+    }
     if (preview.storage_outcome_unknown) {
       summary.append(element('p', t('Disk redundancy, emulation and pool health are unverified. Review the affected storage paths before acting.'), 'planner-uncertainty'));
     }
-    if (preview.action === 'remove_disk') {
+    if (preview.action === 'remove_disk' && preview.report.selected.attributes?.storage_device_class !== 'pool_member') {
       summary.append(element('p', t('Disk removal assumes the array slot is unavailable after removal.'), 'planner-uncertainty'));
     }
   }
@@ -185,10 +197,18 @@ export function createPlanner(root, {request, reloadSnapshot, containerIconURL})
           || !Array.isArray(value.components) || !Array.isArray(value.relationships)) {
           throw new TypeError('Unexpected simulation response.');
         }
-        map.setSimulation({...value, label: t(operations[action].label)});
-        showCapture(value.capture_freshness);
-        showSummary(value);
-        status.textContent = t('Simulation updated.');
+        const refreshPlacement = storageActions.has(action) && (storageChanging || value.storage_changing === true);
+        const preview = refreshPlacement ? {
+          ...value,
+          storage_verification: undefined,
+          storage_assessment: undefined,
+          components: value.components.map(item => item.state === 'partial' ? {...item, state: 'uncertain'} : item),
+          relationships: value.relationships.map(item => item.state === 'partial' ? {...item, state: 'uncertain'} : item),
+        } : value;
+        map.setSimulation({...preview, label: t(operations[action].label)});
+        showCapture(preview.capture_freshness);
+        showSummary(preview);
+        status.textContent = refreshPlacement ? t('Storage evidence needs rechecking.') : t('Simulation updated.');
       } catch (error) {
         if (pending !== controller) return;
         if (error.status === 409) {
@@ -336,5 +356,11 @@ export function createPlanner(root, {request, reloadSnapshot, containerIconURL})
     }
   }
 
-  return {open, setLatest};
+  function setStorageChanging(value) {
+    if (storageChanging === value) return;
+    storageChanging = value;
+    if (map && storageActions.has(plan.action)) startPreview();
+  }
+
+  return {open, setLatest, setStorageChanging};
 }

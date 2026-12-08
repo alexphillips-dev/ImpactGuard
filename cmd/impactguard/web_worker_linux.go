@@ -62,6 +62,9 @@ func webWorker(args []string) error {
 			defer snapshot.Close()
 			cmd.Stdin = snapshot
 		}
+		if args[0] == "planner" && nativeStorageChanging() {
+			cmd.Args = append(cmd.Args, nativeStorageChangingFlag)
+		}
 	}
 	cmd.Stdout = os.Stdout
 	// Keep the authenticated worker's privileged host access out of analysis.

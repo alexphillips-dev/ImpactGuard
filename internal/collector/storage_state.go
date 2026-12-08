@@ -15,7 +15,7 @@ import (
 
 var diskStateFields = map[string]bool{
 	"name": true, "type": true, "status": true, "device": true, "fsType": true,
-	"fsMountpoint": true, "fsStatus": true,
+	"fsMountpoint": true, "fsStatus": true, "spundown": true, "rotational": true,
 }
 
 var shareStateFields = map[string]bool{

@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/alexphillips-dev/ImpactGuard/internal/graph"
@@ -21,6 +22,17 @@ type Providers struct {
 	DockerTemplates      func(context.Context, model.Graph) (model.Graph, error)
 	DockerEngine         func(context.Context, model.Graph) (model.Graph, error)
 	OperatorDependencies func(context.Context, model.Graph) (model.Graph, error)
+	UnraidAPI            func(context.Context, model.Graph) (model.Graph, error)
+	RefreshDocker        func(context.Context, model.Graph, []string) (model.Graph, error)
+	RefreshLibvirt       func(context.Context, model.Graph, []string) (model.Graph, error)
+}
+
+// Scope selects sources invalidated by native event hints. A missing or stale
+// cached source always falls back to its complete collection.
+type Scope struct {
+	Docker, Libvirt, Storage bool
+	DockerIDs, LibvirtNames  []string
+	DeferStorage             bool
 }
 
 type sourceResult struct {
@@ -41,19 +53,49 @@ type stagedSource struct {
 // share inventory failure permits fresh disk and path observations.
 // The caller provides a verified private directory and serializes captures.
 func Capture(ctx context.Context, dir string, providers Providers, captured time.Time, open stateFileOpener) (model.Graph, error) {
+	return CaptureScoped(ctx, dir, providers, captured, open, Scope{Docker: true, Libvirt: true, Storage: true})
+}
+
+// CaptureScoped assembles a new generation and keeps existing observations
+// for unaffected sources. An existing plan can continue to pin its snapshot.
+func CaptureScoped(ctx context.Context, dir string, providers Providers, captured time.Time, open stateFileOpener, scope Scope) (model.Graph, error) {
 	previous, err := loadGeneration(open)
 	if err != nil {
 		return model.Graph{}, err
 	}
 	results := make(chan sourceResult, 2)
-	go func() {
-		g, err := providers.Docker(ctx)
-		results <- sourceResult{"docker", g, err}
-	}()
-	go func() {
-		g, err := providers.Libvirt(ctx)
-		results <- sourceResult{"libvirt", g, err}
-	}()
+	type workload struct {
+		name  string
+		dirty bool
+		ids   []string
+		full  func(context.Context) (model.Graph, error)
+		part  func(context.Context, model.Graph, []string) (model.Graph, error)
+	}
+	for _, item := range []workload{
+		{"docker", scope.Docker, scope.DockerIDs, providers.Docker, providers.RefreshDocker},
+		{"libvirt", scope.Libvirt, scope.LibvirtNames, providers.Libvirt, providers.RefreshLibvirt},
+	} {
+		go func() {
+			cached, usable := currentSource(previous, item.name, item.name, captured)
+			if usable && !item.dirty && len(item.ids) == 0 {
+				results <- sourceResult{id: item.name, graph: cached}
+				return
+			}
+			if usable && !item.dirty && item.part != nil && len(item.ids) > 0 {
+				if g, err := item.part(ctx, cached, item.ids); err == nil && g.Validate() == nil &&
+					hasCurrentCoverage(g, item.name) {
+					// A targeted update must not extend the lifetime of the
+					// complete identity/relationship census. Its new edges
+					// retain their own independent observations.
+					g.CollectedAt = cached.CollectedAt
+					results <- sourceResult{id: item.name, graph: g}
+					return
+				}
+			}
+			g, err := item.full(ctx)
+			results <- sourceResult{id: item.name, graph: g, err: err}
+		}()
+	}
 	timestamp := captured.UTC().Format(time.RFC3339Nano)
 	first := make(map[string]stagedSource, 2)
 	var freshDocker model.Graph
@@ -104,7 +146,12 @@ func Capture(ctx context.Context, dir string, providers Providers, captured time
 			}
 		}
 	}
-	storage, err := providers.Storage(ctx, paths)
+	storage, available := currentSource(previous, "storage", "unraid-storage", captured)
+	if scope.DeferStorage {
+		storage, err = model.Graph{}, errors.New("storage verification deferred during native activity")
+	} else if scope.Storage || !available || !sameStoragePaths(storage, currentPaths) {
+		storage, err = providers.Storage(ctx, paths)
+	}
 	stagedStorage := stage(previous, sourceResult{"storage", storage, err}, "unraid-storage", timestamp)
 	if !stagedStorage.cache {
 		pruneOldStoragePaths(&stagedStorage.graph, currentPaths)
@@ -147,6 +194,10 @@ func Capture(ctx context.Context, dir string, providers Providers, captured time
 	for _, n := range nodes {
 		g.Nodes = append(g.Nodes, n)
 	}
+	if providers.UnraidAPI != nil {
+		g.Normalize()
+		mergeUnraidAPI(ctx, &g, providers.UnraidAPI)
+	}
 	g.Normalize()
 	if err := g.Validate(); err != nil {
 		return model.Graph{}, errors.New("combined inventory validation failed")
@@ -163,6 +214,76 @@ func Capture(ctx context.Context, dir string, providers Providers, captured time
 		return model.Graph{}, err
 	}
 	return g, nil
+}
+
+const maxScopedSourceAge = 5 * time.Minute
+
+func currentSource(previous sourceGeneration, source, primary string, captured time.Time) (model.Graph, bool) {
+	raw := previous.Sources[source]
+	row := previous.visible[primary]
+	if len(raw) == 0 || row.Stale || row.Status != "complete" {
+		return model.Graph{}, false
+	}
+	when, err := time.Parse(time.RFC3339Nano, row.ObservedAt)
+	if err != nil || captured.Before(when) || captured.Sub(when) >= maxScopedSourceAge {
+		return model.Graph{}, false
+	}
+	g, err := graph.Decode(bytes.NewReader(raw))
+	return g, err == nil && g.CollectedAt == row.ObservedAt && hasCurrentCoverage(g, primary)
+}
+
+func hasCurrentCoverage(g model.Graph, source string) bool {
+	return slices.ContainsFunc(g.Coverage, func(row model.Coverage) bool {
+		return row.Source == source && row.Status == "complete" && !row.Stale
+	})
+}
+
+func sameStoragePaths(storage model.Graph, paths map[string]string) bool {
+	var count int
+	for _, node := range storage.Nodes {
+		if node.Kind != "storage_path" {
+			continue
+		}
+		count++
+		if paths[node.ID] != node.Name {
+			return false
+		}
+	}
+	return count == len(paths)
+}
+
+func mergeUnraidAPI(ctx context.Context, g *model.Graph, collect func(context.Context, model.Graph) (model.Graph, error)) {
+	extra, err := collect(ctx, *g)
+	if err != nil || extra.SchemaVersion != "" && extra.Validate() != nil {
+		g.Coverage = append(g.Coverage, model.Coverage{Source: "unraid-api", Status: "unavailable",
+			Detail: "Unraid API status could not be read."})
+		return
+	}
+	for _, row := range extra.Coverage {
+		if row.Source == "unraid-api" {
+			g.Coverage = append(g.Coverage, row)
+		}
+	}
+	for _, observed := range extra.Nodes {
+		i, found := slices.BinarySearchFunc(g.Nodes, observed.ID, func(node model.Node, id string) int {
+			return strings.Compare(node.ID, id)
+		})
+		if !found || g.Nodes[i].Kind != observed.Kind || g.Nodes[i].Name != observed.Name {
+			continue
+		}
+		node := &g.Nodes[i]
+		for key, value := range observed.Attributes {
+			if !strings.HasPrefix(key, "unraid_api_") || len(value) > 256 {
+				continue
+			}
+			if node.Attributes == nil {
+				node.Attributes = make(map[string]string)
+			}
+			if _, exists := node.Attributes[key]; !exists {
+				node.Attributes[key] = value
+			}
+		}
+	}
 }
 
 func stage(previous sourceGeneration, src sourceResult, primary, timestamp string) stagedSource {

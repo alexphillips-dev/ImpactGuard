@@ -1,0 +1,21 @@
+#!/usr/bin/php
+<?php
+declare(strict_types=1);
+require_once dirname(__DIR__) . '/native.php';
+
+if (!ig_native_cli() || $argc !== 2) {
+    exit(2);
+}
+$command = ig_native_notification($argv[1], ig_notifications_enabled());
+if ($command === null) {
+    exit;
+}
+if (!is_executable(IG_NOTIFY_COMMAND)) {
+    exit(1);
+}
+$process = @proc_open($command, [
+    ['file', '/dev/null', 'r'],
+    ['file', '/dev/null', 'a'],
+    ['file', '/dev/null', 'a'],
+], $pipes, '/', ['PATH' => '/usr/sbin:/usr/bin:/sbin:/bin', 'LANG' => 'C']);
+exit(is_resource($process) ? proc_close($process) : 1);

@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026.12.08.33 — Native Unraid activity and storage health
+
+Native events refresh affected inventory, and Planner uses observed storage topology and health for supported member failure scenarios. See the [release notes](docs/releases/2026.12.08.33.md).
+
 ## 2026.12.08.32 — Verified file impact in Planner
 
 Pool outage previews distinguish files verified on the selected pool from uncertain share backing. See the [release notes](docs/releases/2026.12.08.32.md).

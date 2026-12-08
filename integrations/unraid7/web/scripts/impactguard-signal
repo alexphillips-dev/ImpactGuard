@@ -1,0 +1,9 @@
+#!/usr/bin/php
+<?php
+declare(strict_types=1);
+require_once dirname(__DIR__) . '/native.php';
+
+if (!ig_native_cli() || $argc !== 1) {
+    exit(2);
+}
+ig_publish_capture_hint();

@@ -163,6 +163,7 @@ function json(response, data, status = 200, headers = {}) {
 const browserAssets = new Set([
   '/app.js', '/explorer.js', '/presentation.js', '/diagnostics.js', '/map.js', '/map-model.js', '/map-viewport.js', '/map-evidence-facts.js',
   '/comparison.js', '/backend-text.js', '/i18n.js', '/result-filters.js', '/planner.js', '/styles.css', '/impactguard.png',
+  '/native-activity.js',
 ]);
 const nativeShieldPath = '/plugins/impactguard/images/impactguard.png';
 const localeManifest = JSON.parse(await readFile(new URL('locales/manifest.json', assets), 'utf8'));
@@ -191,6 +192,131 @@ function nativePage(html) {
     .replace('data-csrf-token=""', 'data-csrf-token="fixture-csrf-token"')
     .replace('src="./impactguard.png"', `src="${nativeShieldPath}"`);
 }
+
+test('native activity refreshes new captures without changing a pinned plan and reports tray progress', {timeout: 30_000}, async t => {
+  const pool = {id: 'pool:cache', kind: 'pool', name: 'Fixture cache',
+    attributes: {storage_health: 'healthy', storage_redundancy: 'mirror', storage_members: '2'}};
+  const disk = {id: 'device:member', kind: 'disk', name: 'Fixture pool member',
+    attributes: {storage_device_class: 'pool_member', storage_smart: 'passed', storage_smart_observed_at: capture}};
+  const files = {id: 'path:files', kind: 'storage_path', name: '/mnt/user/example/files'};
+  const backing = {...edge, from: files.id, to: pool.id, relation: 'hosted_on', confidence: 'inferred'};
+  const membership = {...edge, from: pool.id, to: disk.id, relation: 'pool_member'};
+  const graph = {...initialGraph, nodes: [pool, files, disk], edges: [backing, membership]};
+  const firstID = 'a'.repeat(64);
+  let snapshotID = firstID;
+  let mover = 'idle';
+  let pending = false;
+  const streams = new Set();
+  const signal = () => { for (const stream of streams) stream.write('data: ready\n\n'); };
+  let initialCaptures = 0;
+  let queuedCaptures = 0;
+  let taskPolls = 0;
+  const taskID = '123456789abcd';
+  const html = nativePage(await readFile(new URL('index.html', assets), 'utf8'))
+    .replace('data-activity-enabled=""', 'data-activity-enabled="true"')
+    .replace('data-refresh-task=""', 'data-refresh-task="/gateway?route=refresh-task"')
+    .replace('data-refresh-events=""', 'data-refresh-events="/sub/impactguard-capture"');
+  const server = createServer(async (request, response) => {
+    const url = new URL(request.url, 'http://localhost');
+    if (await serveBrowserAsset(url.pathname, response)) return;
+    if (url.pathname === '/') {
+      response.writeHead(200, {'Content-Type': 'text/html', 'Content-Security-Policy': "default-src 'self'"});
+      return response.end(html);
+    }
+    if (url.pathname === '/sub/impactguard-capture') {
+      response.writeHead(200, {'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache'});
+      response.write(': connected\n\n');
+      streams.add(response);
+      response.on('close', () => streams.delete(response));
+      return;
+    }
+    const headers = {'X-ImpactGuard-Snapshot-ID': snapshotID};
+    switch (url.searchParams.get('route')) {
+      case 'refresh':
+        initialCaptures++;
+        return json(response, {status: 'ok'});
+      case 'refresh-task':
+        if (request.method === 'POST') {
+          let body = '';
+          for await (const chunk of request) body += chunk;
+          if (new URLSearchParams(body).get('csrf_token') !== 'fixture-csrf-token') return json(response, {}, 403);
+          queuedCaptures++;
+          return json(response, {status: 'queued', task_id: taskID}, 202);
+        }
+        if (url.searchParams.get('task') !== taskID) return json(response, {}, 404);
+        taskPolls++;
+        if (taskPolls === 1) return json(response, {status: 'running'});
+        snapshotID = 'c'.repeat(64);
+        return json(response, {status: 'done'});
+      case 'activity':
+        return json(response, {snapshot_id: snapshotID, mover, pending_storage: pending, refreshing: pending});
+      case 'graph':
+        return json(response, {...graph, snapshot_id: snapshotID}, 200, headers);
+      case 'status':
+        return json(response, {snapshot_id: snapshotID, freshness: 'fresh', collected_at: capture, coverage}, 200, headers);
+      case 'impact':
+        return json(response, {selected: pool, scenario: 'failure', snapshot_id: snapshotID, impacts: []}, 200, headers);
+      case 'planner': {
+        if (url.searchParams.get('snapshot') !== snapshotID) return json(response, {code: 'snapshot_changed'}, 409, headers);
+        if (url.searchParams.get('node') === disk.id) {
+          return json(response, {snapshot_id: snapshotID, action: 'fail_disk', storage_assessment: 'pool_expected_available',
+            report: {selected: disk, impacts: [], coverage_state: 'complete'}, components: [], relationships: [],
+          }, 200, headers);
+        }
+        const verified = snapshotID === firstID;
+        return json(response, {snapshot_id: snapshotID, action: 'offline_pool',
+          report: {selected: pool, impacts: [], coverage_state: 'partial'},
+          components: [{id: files.id, state: verified ? 'partial' : 'uncertain'}],
+          relationships: [{...backing, state: verified ? 'partial' : 'uncertain'}],
+          storage_verification: verified ? [{path_id: files.id, observed_at: capture, files_on_pool: 2,
+            files_elsewhere: 1, multiple_locations: 0, unverified: 0, complete: true}] : [],
+        }, 200, headers);
+      }
+      default:
+        return response.writeHead(404).end();
+    }
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => { server.close(); server.closeAllConnections(); });
+  const {cdp, evaluate, runtimeErrors} = await launchBrowser(t);
+  const text = id => evaluate(`document.getElementById(${JSON.stringify(id)}).textContent`);
+  const click = selector => evaluate(`document.querySelector(${JSON.stringify(selector)}).click()`);
+  await cdp('Page.navigate', {url: `http://127.0.0.1:${server.address().port}/`});
+  await until(async () => streams.size > 0 && initialCaptures === 1 && (await text('node-count')) === '3', 'Native workspace did not start');
+  await click('#planner-tab');
+  await click('[data-planner-action=offline_pool]');
+  await until(async () => (await text('planner-summary')).includes('1 path with verified file impact'), 'Initial storage proof missing');
+  mover = 'active';
+  pending = true;
+  signal();
+  await until(async () => (await text('planner-status')).includes('Storage evidence needs rechecking'), 'Mover did not invalidate displayed proof');
+  assert.doesNotMatch(await text('planner-summary'), /path with verified file impact/);
+  assert.match(await text('native-activity-status'), /Mover is active/);
+  mover = 'idle';
+  pending = false;
+  snapshotID = 'b'.repeat(64);
+  signal();
+  await until(async () => (await text('planner-status')).includes('A newer snapshot is available'), 'New capture displaced or failed to reach the pinned plan');
+  await click('#planner-latest');
+  await until(async () => (await text('planner-status')).includes('Simulation updated'), 'Planner did not rebase');
+  await click('#refresh');
+  await until(async () => (await text('refresh-status')).includes('queued in the Unraid task tray'), 'Native queue status was not displayed');
+  await until(async () => taskPolls >= 2 && (await text('planner-status')).includes('A newer snapshot is available'), 'Completed tray task did not offer the updated capture');
+  await click('#planner-latest');
+  await until(async () => (await text('planner-status')).includes('Simulation updated'), 'Planner did not accept the tray capture');
+  await evaluate(`{
+    const kind = document.getElementById('planner-kind');
+    kind.value = 'disk';
+    kind.dispatchEvent(new Event('change', {bubbles: true}));
+  }`);
+  await click('[data-planner-action=fail_disk]');
+  await until(async () => (await text('planner-summary')).includes('expected to remain available'), 'Planner omitted the qualified pool member forecast');
+  assert.match(await text('planner-map-evidence'), /Cached SMART status.*Passed.*SMART observed at/s);
+  assert.equal(queuedCaptures, 1);
+  assert.equal(initialCaptures, 1, 'Change events should not initiate browser captures');
+  assert.deepEqual(runtimeErrors, []);
+});
 
 test('the Unraid navigation icon replaces fallback glyphs only for the ImpactGuard tab', {timeout: 25_000}, async t => {
   const assetPath = '/plugins/impactguard/assets/2026.12.08.99/';

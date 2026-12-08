@@ -9,7 +9,7 @@
   <script type="module" src="./app.js"></script>
 </head>
 <body class="ig-standalone">
-  <div id="impactguard-app" class="app" data-api-gateway="" data-refresh-action="" data-csrf-token="" data-unraid-theme="" data-locale="" data-i18n-rendered="">
+  <div id="impactguard-app" class="app" data-api-gateway="" data-refresh-action="" data-activity-enabled="" data-refresh-task="" data-refresh-events="" data-csrf-token="" data-unraid-theme="" data-locale="" data-i18n-rendered="">
     <aside class="sidebar" aria-label="About ImpactGuard">
       <div class="brand"><img class="mark" src="./impactguard.png" width="30" height="30" alt=""><strong>ImpactGuard</strong></div>
       <div class="workspace"><span class="status-dot" aria-hidden="true"></span><strong id="workspace-name">Read-only workspace</strong></div>
@@ -29,6 +29,7 @@
           <button id="refresh" type="button" class="secondary" hidden>Refresh</button>
         </div>
         <p id="refresh-status" class="state-notice refresh-notice" role="status" hidden></p>
+        <p id="native-activity-status" class="state-notice refresh-notice" role="status" hidden></p>
       </header>
       <div id="explorer-panel" class="content" role="tabpanel" aria-labelledby="explorer-tab" tabindex="0">
         <div class="title-row">

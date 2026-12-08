@@ -78,6 +78,9 @@ const context = new Map([
   ['Unraid share inventory and configured storage policy', 'Unraid user share inventory and configured storage policy'],
   ['Files found only on this pool', 'Files whose only reported storage location was verified on this storage pool'],
   ['Entries with unverified backing', 'Entries whose storage location could not be verified'],
+  ['Pool members', 'Number of devices in the storage pool'],
+  ['pool member', 'member device of a storage pool'],
+  ['Mirror', 'Mirrored storage layout'],
 ]);
 
 if (print) {

@@ -71,7 +71,7 @@
       "properties": {
         "source": {
           "enum": ["docker", "docker-dependencies", "docker-engine", "docker-templates", "operator-dependencies",
-            "libvirt", "libvirt-dependencies", "unraid", "unraid-storage", "unraid-shares", "storage-path-resolution", "other", "unknown"]
+            "libvirt", "libvirt-dependencies", "unraid", "unraid-storage", "unraid-shares", "storage-path-resolution", "unraid-api", "other", "unknown"]
         },
         "status": {
           "enum": ["complete", "partial", "unavailable", "demo", "unknown"]
@@ -238,7 +238,7 @@
         "sources": {
           "type": "array",
           "items": {"$ref": "#/$defs/sourceStep"},
-          "maxItems": 6
+          "maxItems": 7
         }
       }
     },
@@ -248,7 +248,7 @@
       "required": ["source", "duration", "outcome"],
       "properties": {
         "source": {
-          "enum": ["docker", "libvirt", "unraid-storage", "docker-engine", "docker-templates", "operator-dependencies", "unknown"]
+          "enum": ["docker", "libvirt", "unraid-storage", "docker-engine", "docker-templates", "operator-dependencies", "unraid-api", "unknown"]
         },
         "duration": {"$ref": "#/$defs/duration"},
         "outcome": {

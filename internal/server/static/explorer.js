@@ -78,6 +78,7 @@ const coverageSourceLabels = new Map([
   ['operator-dependencies', msg('Operator dependencies')],
   ['libvirt', msg('VM definitions')], ['libvirt-dependencies', msg('VM dependencies')],
   ['unraid', msg('Unraid')], ['unraid-storage', msg('Pools and disks')], ['unraid-shares', msg('Shares')],
+  ['unraid-api', msg('Native Unraid API')], ['storage-topology', msg('Pool and array health')],
   ['storage-path-resolution', msg('Storage paths')], ['other', msg('Other sources')], ['unknown', msg('Unknown source')],
 ]);
 const evidenceSourceLabels = new Map([
@@ -91,6 +92,7 @@ const evidenceSourceLabels = new Map([
   ['Unraid disks.ini and kernel mount table', msg('Unraid disks.ini and kernel mount table')],
   ['Unraid exclusive share and kernel mount table', msg('Unraid exclusive share and kernel mount table')],
   ['Unraid share entry location and kernel mount table', msg('Unraid share entry location and kernel mount table')],
+  ['Native filesystem topology', msg('Native filesystem topology')],
 ]);
 const displayLabels = new Map([
   ['backup', msg('backup')], ['container', msg('container')], ['disk', msg('disk')], ['filesystem', msg('filesystem')],
@@ -99,6 +101,7 @@ const displayLabels = new Map([
   ['service', msg('service')], ['share', msg('share')], ['storage_path', msg('storage path')], ['vm', msg('vm')],
   ['attached_to', msg('attached to')], ['configured_for', msg('configured for')], ['disk_on', msg('disk on')],
   ['hosted_on', msg('hosted on')], ['mounts', msg('mounts')], ['protected_by', msg('protected by')],
+  ['pool_member', msg('pool member')],
   ['reads_from', msg('reads from')], ['requires', msg('requires')], ['routes_to', msg('routes to')],
   ['shares_network_namespace', msg('shares network namespace')], ['within_share', msg('within share')],
   ['complete', msg('complete')], ['partial', msg('partial')], ['unavailable', msg('unavailable')], ['demo', msg('demo')],

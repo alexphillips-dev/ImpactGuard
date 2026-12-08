@@ -16,6 +16,7 @@ type Simulation struct {
 	Components            []SimulationComponent    `json:"components"`
 	Relationships         []SimulationRelationship `json:"relationships"`
 	StorageOutcomeUnknown bool                     `json:"storage_outcome_unknown"`
+	StorageAssessment     string                   `json:"storage_assessment,omitempty"`
 	StorageVerification   []PoolPathVerification   `json:"storage_verification,omitempty"`
 }
 
@@ -65,6 +66,19 @@ func SimulateWithStorageVerification(g model.Graph, selectedID, action string, i
 	if !supported {
 		return Simulation{}, fmt.Errorf("unsupported simulation action %q", action)
 	}
+	assessment := ""
+	var protectedPool string
+	if definition.kind == "disk" {
+		assessment, protectedPool = assessSimulationStorage(g, selectedID, action, includeStorageVerification)
+	}
+	if protectedPool != "" {
+		// A supported redundant layout can tolerate the selected member
+		// loss. Preserve the captured graph and exclude just this path from
+		// the simulated failure traversal.
+		g.Edges = slices.DeleteFunc(slices.Clone(g.Edges), func(edge model.Edge) bool {
+			return edge.From == protectedPool && edge.To == selectedID && edge.Relation == "pool_member"
+		})
+	}
 	report, trace, err := analyze(g, selectedID, definition.scenario)
 	if err != nil {
 		return Simulation{}, err
@@ -75,7 +89,8 @@ func SimulateWithStorageVerification(g model.Graph, selectedID, action string, i
 
 	simulation := Simulation{
 		Action: action, Report: report, Components: make([]SimulationComponent, 0, len(trace.affected)),
-		StorageOutcomeUnknown: definition.kind == "disk",
+		StorageOutcomeUnknown: definition.kind == "disk" && assessment != "pool_expected_available" && assessment != "pool_expected_unavailable",
+		StorageAssessment:     assessment,
 	}
 	var verifiedPaths map[string]PoolPathVerification
 	if includeStorageVerification && action == "offline_pool" {
@@ -89,7 +104,8 @@ func SimulateWithStorageVerification(g model.Graph, selectedID, action string, i
 	}
 	// Disk hardware failure does not establish whether the array still exposes the slot.
 	// Removal assumes the slot is absent from the resulting configuration.
-	conditional := action == "fail_disk"
+	conditional := action == "fail_disk" && assessment != "pool_expected_unavailable" ||
+		action == "remove_disk" && report.Selected.Attributes["storage_device_class"] == "pool_member"
 	relationships := make(map[Hop]string)
 	visited := make(map[*pathState]bool)
 	for id, path := range trace.affected {
@@ -146,15 +162,90 @@ func isInferredPoolBacking(edge *model.Edge) bool {
 	return edge.Relation == "hosted_on" && edge.Confidence == "inferred"
 }
 
+func freshStorageObservation(g model.Graph, sourceName string) (time.Time, bool) {
+	source := coverageBySource(g)[sourceName]
+	capturedAt, captureErr := time.Parse(time.RFC3339, g.CollectedAt)
+	observedAt, err := time.Parse(time.RFC3339, source.ObservedAt)
+	if captureErr != nil || err != nil || capturedAt.Sub(observedAt) >= CaptureStaleAfter || observedAt.Sub(capturedAt) >= CaptureStaleAfter ||
+		source.Stale || (source.Status != "complete" && source.Status != "partial") {
+		return time.Time{}, false
+	}
+	return observedAt, true
+}
+
+func assessSimulationStorage(g model.Graph, selectedID, action string, include bool) (string, string) {
+	var selected model.Node
+	for _, node := range g.Nodes {
+		if node.ID == selectedID {
+			selected = node
+			break
+		}
+	}
+	if selected.Kind != "disk" {
+		return "", ""
+	}
+	poolMember := selected.Attributes["storage_device_class"] == "pool_member"
+	unknownAssessment := ""
+	if poolMember {
+		unknownAssessment = "pool_outcome_unknown"
+	}
+	if !include || action != "fail_disk" {
+		return unknownAssessment, ""
+	}
+	storageTime, current := freshStorageObservation(g, "unraid-storage")
+	pathTime, pathCurrent := freshStorageObservation(g, "storage-path-resolution")
+	observed, err := time.Parse(time.RFC3339, selected.Attributes["storage_topology_observed_at"])
+	if !current || !pathCurrent || err != nil || !observed.Equal(storageTime) || !observed.Equal(pathTime) {
+		return unknownAssessment, ""
+	}
+	if !poolMember {
+		if selected.Attributes["storage_array_access"] == "emulated" && selected.Attributes["mount_state"] == "mounted" {
+			return "array_slot_emulated", ""
+		}
+		return "", ""
+	}
+	poolID := ""
+	for _, edge := range g.Edges {
+		if edge.To != selectedID || edge.Relation != "pool_member" {
+			continue
+		}
+		if poolID != "" || edge.Confidence != "observed" {
+			return unknownAssessment, ""
+		}
+		for _, evidence := range edge.Evidence {
+			at, err := time.Parse(time.RFC3339, evidence.ObservedAt)
+			if err == nil && at.Equal(observed) && evidence.Source == "Native filesystem topology" {
+				poolID = edge.From
+				break
+			}
+		}
+		if poolID == "" {
+			return unknownAssessment, ""
+		}
+	}
+	for _, node := range g.Nodes {
+		if node.ID != poolID || node.Kind != "pool" {
+			continue
+		}
+		switch selected.Attributes["storage_member_outcome"] {
+		case "available":
+			if node.Attributes["storage_health"] == "healthy" {
+				return "pool_expected_available", poolID
+			}
+		case "unavailable":
+			return "pool_expected_unavailable", ""
+		}
+		break
+	}
+	return unknownAssessment, ""
+}
+
 func poolPathVerifications(g model.Graph, connections []*model.Edge, poolID string) map[string]PoolPathVerification {
 	if len(connections) == 0 {
 		return nil
 	}
-	source := coverageBySource(g)["storage-path-resolution"]
-	capturedAt, captureErr := time.Parse(time.RFC3339, g.CollectedAt)
-	sourceObservedAt, err := time.Parse(time.RFC3339, source.ObservedAt)
-	if captureErr != nil || err != nil || sourceObservedAt.Before(capturedAt) ||
-		source.Stale || (source.Status != "complete" && source.Status != "partial") {
+	sourceObservedAt, current := freshStorageObservation(g, "storage-path-resolution")
+	if !current {
 		return nil
 	}
 	candidates := make(map[string]bool, len(connections))

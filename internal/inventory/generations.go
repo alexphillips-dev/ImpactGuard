@@ -28,6 +28,7 @@ type stateFileOpener func(name string, maxBytes int64) (*os.File, error)
 type sourceGeneration struct {
 	Snapshot string                     `json:"snapshot"`
 	Sources  map[string]json.RawMessage `json:"sources"`
+	visible  map[string]model.Coverage
 }
 
 type captureGenerations struct {
@@ -40,6 +41,15 @@ func loadGeneration(open stateFileOpener) (sourceGeneration, error) {
 	snapshot, err := readStateFile(open, snapshotFile, graph.MaxBytes)
 	if err == nil {
 		current.Snapshot = snapshotDigest(snapshot)
+		var header struct {
+			Coverage []model.Coverage `json:"coverage"`
+		}
+		if json.Unmarshal(snapshot, &header) == nil {
+			current.visible = make(map[string]model.Coverage, len(header.Coverage))
+			for _, row := range header.Coverage {
+				current.visible[row.Source] = row
+			}
+		}
 	} else if errors.Is(err, errStateTooLarge) {
 		// An oversized file passed the owner, mode and regular-file checks.
 		// A fresh capture can replace it without using its data or caches.

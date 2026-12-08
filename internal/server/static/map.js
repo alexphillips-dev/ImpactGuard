@@ -34,6 +34,7 @@ const evidenceSources = new Map([
   ['Unraid disks.ini and kernel mount table', ['unraid-storage', 'storage-path-resolution']],
   ['Unraid exclusive share and kernel mount table', ['unraid-shares', 'unraid-storage', 'storage-path-resolution']],
   ['Unraid share entry location and kernel mount table', ['unraid-shares', 'unraid-storage', 'storage-path-resolution']],
+  ['Native filesystem topology', ['unraid-storage', 'storage-path-resolution']],
 ]);
 const confidenceValues = new Set(['observed', 'inferred']);
 const pathLabels = {observed: t('observed path'), inferred: t('inferred path'), unknown: t('unknown path')};

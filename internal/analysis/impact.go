@@ -273,6 +273,8 @@ func impactRelation(relation, scenario, selectedKind string, direct bool) (allow
 	switch relation {
 	case "configured_for", "protected_by":
 		return false, true // Saved settings and backup associations describe planning context.
+	case "pool_member":
+		return direct && selectedKind == "disk" && (scenario == "failure" || scenario == "remove"), true
 	}
 	switch relation {
 	case "requires", "routes_to", "shares_network_namespace":

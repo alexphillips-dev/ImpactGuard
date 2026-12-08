@@ -6,15 +6,21 @@ import {createPlanner} from './planner.js';
 import {createSnapshotComparison} from './comparison.js';
 import {createResultFilters} from './result-filters.js';
 import {msg, number, p, t} from './i18n.js';
+import {finishNativeCapture, watchNativeActivity} from './native-activity.js';
 
 const historyCopyWarning = msg('Inventory refreshed. The history copy could not be saved.');
 const savedTemplatePrompt = msg('Saved templates are available for configuration review.');
+const activitySources = new Map([
+  ['mover', t('Mover')], ['storage', t('Storage paths')], ['hardware', t('Hardware')],
+  ['docker', t('Docker')], ['libvirt', t('VM definitions')], ['network', t('Networks')],
+  ['configuration', t('Configuration')], ['array-log', t('Array log signal')], ['storage-log', t('Storage log signal')],
+]);
 
 const root = document.getElementById('impactguard-app');
 const elements = Object.fromEntries(Object.entries({
   mode: 'mode', workspace: 'workspace-name', refresh: 'refresh', search: 'node-search', kind: 'kind-filter',
   component: 'component', scenario: 'scenario', run: 'run', nodeCount: 'node-count', edgeCount: 'edge-count',
-  observedCount: 'observed-count', inferredCount: 'inferred-count', refreshStatus: 'refresh-status',
+  observedCount: 'observed-count', inferredCount: 'inferred-count', refreshStatus: 'refresh-status', activityStatus: 'native-activity-status',
   results: 'impact-results', resultsStatus: 'results-status',
   resultsContent: 'results-content', selectedBadge: 'selected-badge', risk: 'risk',
 }).map(([name, id]) => [name, root.querySelector(`#${id}`)]));
@@ -252,7 +258,7 @@ async function analyze() {
   }
 }
 
-async function loadSnapshot({keepPreviousReport = false} = {}) {
+async function loadSnapshot({keepPreviousReport = false, quiet = false} = {}) {
   state.snapshotRequest?.abort();
   const request = new AbortController();
   state.snapshotRequest = request;
@@ -278,7 +284,7 @@ async function loadSnapshot({keepPreviousReport = false} = {}) {
     } else resetReport(t('No component is available to analyze.'));
     return true;
   } catch (error) {
-    if (state.snapshotRequest !== request) return;
+    if (state.snapshotRequest !== request || quiet) return false;
     if (!state.graph) elements.mode.textContent = t('Snapshot unavailable');
     const message = state.graph
       ? t('Could not reload the snapshot. Showing the previously loaded data.')
@@ -292,16 +298,25 @@ async function loadSnapshot({keepPreviousReport = false} = {}) {
   }
 }
 
-async function refreshSnapshot() {
+async function refreshSnapshot(useTask = false) {
   if (elements.refresh.disabled) return;
   elements.refresh.disabled = true;
   elements.refresh.textContent = t('Refreshing…');
   try {
-    const {value: result} = await fetchJSON(routeURL(location.href, root.dataset.refreshAction, 'refresh'), {
-      method: 'POST',
-      body: new URLSearchParams({csrf_token: root.dataset.csrfToken}),
-      signal: AbortSignal.timeout(45_000),
-    }, 'refresh').finally(diagnostics.inventoryChanged);
+    const signal = AbortSignal.timeout(45_000);
+    const taskRoute = useTask && root.dataset.refreshTask;
+    const options = {method: 'POST', body: new URLSearchParams({csrf_token: root.dataset.csrfToken}), signal};
+    const result = await (async () => {
+      if (!taskRoute) {
+        const {value} = await fetchJSON(routeURL(location.href, root.dataset.refreshAction, 'refresh'), options, 'refresh');
+        return value;
+      }
+      const {value} = await fetchJSON(taskRoute, options, 'refresh-task');
+      if (value?.status === 'queued') showRefreshNotice(t('Inventory refresh is queued in the Unraid task tray.'));
+      return finishNativeCapture(value, async (task, requestSignal) => (
+        await fetchJSON(apiURL('refresh-task', {task}), {signal: requestSignal}, 'refresh-task')
+      ).value, signal);
+    })().finally(diagnostics.inventoryChanged);
     const reloaded = await loadSnapshot();
     if (reloaded && typeof result.warning === 'string' && result.warning.trim()) {
       const warning = result.warning === historyCopyWarning
@@ -340,6 +355,31 @@ function showRefreshNotice(message) {
   elements.refreshStatus.hidden = !message;
 }
 
+function updateNativeActivity(activity) {
+  if (!activity || typeof activity !== 'object') return;
+  const moverActive = activity.mover === 'active';
+  const storageChanging = moverActive || activity.pending_storage === true;
+  const changes = Array.isArray(activity.changes)
+    ? [...new Set(activity.changes.map(source => activitySources.get(source)).filter(Boolean))]
+    : [];
+  const logSignal = Array.isArray(activity.changes) && activity.changes.some(source => source === 'array-log' || source === 'storage-log');
+  const minutesSinceChange = (Date.now() - Date.parse(activity.last_change_at)) / 60_000;
+  const message = moverActive ? t('Mover is active. File placement needs rechecking.')
+    : storageChanging ? t('Storage changed. ImpactGuard is waiting for new evidence.')
+      : activity.refreshing === true ? (changes.length
+        ? t('Refreshing inventory for {sources}.', {sources: changes.join(' · ')})
+        : t('Refreshing inventory after an Unraid change.'))
+        : logSignal && minutesSinceChange >= 0 && minutesSinceChange < 1
+          ? t('Unraid logged recent storage activity.') : '';
+  if (elements.activityStatus.textContent !== message) elements.activityStatus.textContent = message;
+  elements.activityStatus.hidden = !message;
+  planner.setStorageChanging(storageChanging);
+  if (typeof activity.snapshot_id === 'string' && /^[0-9a-f]{64}$/.test(activity.snapshot_id) &&
+      activity.snapshot_id !== state.snapshotID && !state.snapshotRequest && !elements.refresh.disabled) {
+    void loadSnapshot({keepPreviousReport: true, quiet: true});
+  }
+}
+
 elements.search.addEventListener('input', () => updateOptions());
 elements.kind.addEventListener('change', () => updateOptions());
 elements.component.addEventListener('change', () => syncSelection());
@@ -347,7 +387,15 @@ elements.scenario.addEventListener('change', () => syncSelection(true));
 elements.run.addEventListener('click', analyze);
 if (root.dataset.refreshAction && root.dataset.csrfToken) {
   elements.refresh.hidden = false;
-  elements.refresh.addEventListener('click', refreshSnapshot);
+  elements.refresh.addEventListener('click', () => refreshSnapshot(true));
+  if (root.dataset.activityEnabled === 'true') {
+    void loadSnapshot({keepPreviousReport: true, quiet: true});
+    watchNativeActivity({
+      eventURL: root.dataset.refreshEvents,
+      request: async signal => (await fetchJSON(apiURL('activity'), {signal}, 'activity')).value,
+      update: updateNativeActivity,
+    });
+  }
   void refreshSnapshot();
 } else {
   void loadSnapshot();

@@ -1,0 +1,22 @@
+#!/usr/bin/php
+<?php
+declare(strict_types=1);
+require_once dirname(__DIR__) . '/native.php';
+
+if (!ig_native_cli() || $argc !== 2 || $argv[1] !== 'nchan') {
+    exit(2);
+}
+$id = getenv('NCHAN_TASK');
+if (!ig_native_task_id($id) || !ig_load_task_queue() ||
+    (ig_native_task_result(task_read($id), $id)['status'] ?? '') !== 'running') {
+    exit(1);
+}
+
+ig_publish_native('plugins', ig_escape(ig_t('Refresh ImpactGuard inventory')));
+$response = ig_run(['capture-unraid'], 32);
+if (($response[0] ?? 0) !== 200) {
+    ig_publish_native('plugins', '_ERROR_');
+    exit(1);
+}
+ig_publish_native('plugins', '_DONE_');
+ig_publish_capture_hint();

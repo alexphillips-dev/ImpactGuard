@@ -1,3 +1,4 @@
+import {dateText} from './explorer.js';
 import {locale, number, t} from './i18n.js';
 
 const shareReasons = new Map([
@@ -62,6 +63,32 @@ const workloadStates = new Map([
 const autostartStates = new Map([['enable', t('Enabled')], ['disable', t('Disabled')]]);
 const mountStates = new Map([
   ['mounted', t('Mounted')], ['unmounted', t('Unmounted')], ['unknown', t('Mount state unknown')],
+]);
+const storageHealth = new Map([
+  ['healthy', t('Healthy')], ['degraded', t('Degraded')], ['unavailable', t('Unavailable')],
+  ['unknown', t('Unknown')], ['standby', t('Standby')], ['warning', t('Warning')],
+]);
+const storageLayouts = new Map([
+  ['single', t('Single device')], ['mirror', t('Mirror')], ['mixed', t('Mixed profiles')], ['unknown', t('Unknown')],
+  ['raidz1', 'RAIDZ1'], ['raidz2', 'RAIDZ2'], ['raidz3', 'RAIDZ3'],
+  ['raid0', 'RAID 0'], ['raid1', 'RAID 1'], ['raid1c3', 'RAID1C3'], ['raid1c4', 'RAID1C4'], ['raid10', 'RAID 10'],
+  ['raid5', 'RAID 5'], ['raid6', 'RAID 6'], ['dup', t('Duplicated blocks')],
+]);
+const arrayAccess = new Map([['direct', t('Mounted directly')], ['emulated', t('Mounted with parity emulation')]]);
+const smartStates = new Map([
+  ['passed', t('Passed')], ['warning', t('Warning')], ['attributes_only', t('Attributes available')],
+]);
+const nativeRuntime = new Map([
+  ['started', t('Started')], ['stopped', t('Stopped')], ['shutoff', t('Shut off')],
+  ['shutdown', t('Shutting down')], ['nostate', t('Unknown')],
+  ['new_array', t('New array')], ['recon_disk', t('Disk reconstruction')],
+  ['disable_disk', t('Array disk disabled')], ['swap_dsbl', t('Disabled disk swap')],
+  ['invalid_expansion', t('Invalid array expansion')], ['parity_not_biggest', t('Parity disk too small')],
+  ['too_many_missing_disks', t('Too many missing disks')], ['new_disk_too_small', t('Replacement disk too small')],
+  ['no_data_disks', t('No data disks')],
+  ['disk_ok', t('Healthy')], ['disk_np', t('Missing')], ['disk_np_missing', t('Missing')],
+  ['disk_dsbl', t('Disabled')], ['disk_np_dsbl', t('Disabled')], ['disk_dsbl_new', t('Disabled replacement')],
+  ['disk_new', t('New disk')], ['disk_wrong', t('Unexpected disk')], ['disk_invalid', t('Invalid')],
 ]);
 const networkManagers = new Map([
   ['docker', t('Docker')], ['docker-template', t('Saved Docker template')], ['libvirt', t('libvirt')],
@@ -183,6 +210,12 @@ export function componentEvidenceFacts(node, connectedEdges = []) {
     fields = [
       [t('Filesystem'), attributes.filesystem],
       [t('Expected mount point'), attributes.mount_point],
+      [t('Storage health'), storageHealth.get(attributes.storage_health)],
+      [t('Redundancy profile'), storageLayouts.get(attributes.storage_redundancy)],
+      [t('Pool members'), /^\d{1,3}$/.test(attributes.storage_members) ? number(Number(attributes.storage_members)) : ''],
+      [t('Array slot access'), arrayAccess.get(attributes.storage_array_access)],
+      [t('Cached SMART status'), smartStates.get(attributes.storage_smart)],
+      [t('SMART observed at'), dateText(attributes.storage_smart_observed_at)],
     ];
     break;
   case 'network':
@@ -198,5 +231,11 @@ export function componentEvidenceFacts(node, connectedEdges = []) {
     }
     break;
   }
+  const apiState = attributes.unraid_api_docker_state || attributes.unraid_api_vm_state;
+  fields.push(
+    [t('Unraid API array state'), nativeRuntime.get(attributes.unraid_api_array_state)],
+    [t('Unraid API disk status'), nativeRuntime.get(attributes.unraid_api_disk_status)],
+    [t('Unraid API workload state'), workloadStates.get(apiState) ?? nativeRuntime.get(apiState)],
+  );
   return {badges: badge ? [badge] : [], fields: fields.filter(([, value]) => typeof value === 'string' && value.trim()), notes};
 }

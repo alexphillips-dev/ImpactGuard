@@ -31,6 +31,7 @@ var assets embed.FS
 type Server struct {
 	Graph             model.Graph
 	NativeDiagnostics *diagnostics.Native
+	StorageChanging   bool
 }
 
 const (
@@ -229,7 +230,7 @@ func (s *snapshot) impact(w http.ResponseWriter, query url.Values, id string) {
 	}{result, s.metadata(now), recovery.Build(s.graph, result, recovery.Catalog{}, now)})
 }
 
-func (s *snapshot) planner(w http.ResponseWriter, query url.Values, id string) {
+func (s *snapshot) planner(w http.ResponseWriter, query url.Values, id string, storageChanging bool) {
 	capture := query.Get("snapshot")
 	if !history.ValidID(capture) {
 		writeAPIError(w, http.StatusBadRequest, id, "invalid_query", "Choose a valid snapshot for the simulation.")
@@ -239,9 +240,21 @@ func (s *snapshot) planner(w http.ResponseWriter, query url.Values, id string) {
 		writeAPIError(w, http.StatusConflict, id, "snapshot_changed", "The inventory snapshot changed. Load the latest snapshot to continue planning.")
 		return
 	}
-	metadata := s.metadata(time.Now())
-	includeStorageVerification := metadata.Freshness != "unknown" &&
+	now := time.Now()
+	metadata := s.metadata(now)
+	includeStorageVerification := !storageChanging && metadata.Freshness != "unknown" &&
 		(metadata.CaptureFreshness == "fresh" || metadata.CaptureFreshness == "demo")
+	if includeStorageVerification && metadata.CaptureFreshness != "demo" {
+		for _, row := range s.graph.Coverage {
+			if row.Source != "storage-path-resolution" && row.Source != "storage-topology" {
+				continue
+			}
+			if observed, err := time.Parse(time.RFC3339, row.ObservedAt); err == nil &&
+				(now.Before(observed) || now.Sub(observed) >= staleAfter) {
+				includeStorageVerification = false
+			}
+		}
+	}
 	result, err := analysis.SimulateWithStorageVerification(s.graph, query.Get("node"), query.Get("action"), includeStorageVerification)
 	if err != nil {
 		writeAPIError(w, http.StatusBadRequest, id, "invalid_selection", "Choose a component and supported action for this snapshot.")
@@ -250,7 +263,8 @@ func (s *snapshot) planner(w http.ResponseWriter, query url.Values, id string) {
 	response := struct {
 		analysis.Simulation
 		snapshotMetadata
-	}{result, metadata}
+		StorageChanging bool `json:"storage_changing,omitempty"`
+	}{result, metadata, storageChanging}
 	payload, err := json.Marshal(response)
 	if err != nil || len(payload) > maxPlannerResponseBytes {
 		writeAPIError(w, http.StatusServiceUnavailable, id, "preview_unavailable", "The simulation result could not be displayed.")
@@ -278,7 +292,10 @@ func (s Server) Handler() http.Handler {
 		"/api/v1/status":     {serve: snap.status},
 		"/api/v1/components": {params: map[string]int{"kind": 64, "offset": 10, "limit": 3}, serve: snap.components},
 		"/api/v1/impact":     {params: map[string]int{"node": 256, "scenario": 64}, serve: snap.impact},
-		"/api/v1/planner":    {params: map[string]int{"node": 256, "action": 64, "snapshot": 64}, serve: snap.planner},
+		"/api/v1/planner": {params: map[string]int{"node": 256, "action": 64, "snapshot": 64},
+			serve: func(w http.ResponseWriter, query url.Values, id string) {
+				snap.planner(w, query, id, s.StorageChanging)
+			}},
 		"/api/v1/diagnostics": {serve: func(w http.ResponseWriter, _ url.Values, _ string) {
 			var g model.Graph
 			size := -1

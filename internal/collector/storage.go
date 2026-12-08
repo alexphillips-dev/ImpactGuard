@@ -41,7 +41,7 @@ type storageReadPathMetadata func(string) (string, error)
 // metadata for collected paths and bounded share descendants after establishing
 // a supported local mount root.
 func CollectStorage(ctx context.Context, paths []model.Node) (model.Graph, error) {
-	return collectStorageWithVerification(ctx, paths, readStorageState, storageLstat, storageReadlink, readShareLocations, storageVerificationReaders)
+	return collectStorageWithReaders(ctx, paths, readStorageState, storageLstat, storageReadlink, readShareLocations, storageVerificationReaders, nativeStorageHealth)
 }
 
 func readStorageState(ctx context.Context, name string) ([]byte, error) {
@@ -94,6 +94,12 @@ func collectStorage(ctx context.Context, paths []model.Node, read storageRead, p
 
 func collectStorageWithVerification(ctx context.Context, paths []model.Node, read storageRead, probe storageProbe,
 	readLink, readLocations storageReadPathMetadata, verification storageFileReaders,
+) (model.Graph, error) {
+	return collectStorageWithReaders(ctx, paths, read, probe, readLink, readLocations, verification, storageHealthReaders{})
+}
+
+func collectStorageWithReaders(ctx context.Context, paths []model.Node, read storageRead, probe storageProbe,
+	readLink, readLocations storageReadPathMetadata, verification storageFileReaders, health storageHealthReaders,
 ) (model.Graph, error) {
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	g := model.Graph{SchemaVersion: "1.0", CollectedAt: now, Origin: "unraid-storage"}
@@ -256,6 +262,9 @@ func collectStorageWithVerification(ctx context.Context, paths []model.Node, rea
 		g.Warnings = append(g.Warnings, model.VirtualShareBackingWarning)
 	}
 	verifyStorageFiles(ctx, &g, verificationPaths, nodes, volumes, mounts, mountReason, read, verification)
+	if disksWarning == "" {
+		enrichStorageHealth(ctx, &g, nodes, volumes, disks, mounts, mountReason, read, health)
+	}
 	g.Coverage = append(g.Coverage, coverage)
 	for _, n := range nodes {
 		g.Nodes = append(g.Nodes, n)
@@ -303,7 +312,7 @@ func unraidVolume(name string, fields map[string]string) (storageVolume, bool) {
 	var kind string
 	switch fields["type"] {
 	case "Data":
-		if !unraidDataDisk.MatchString(name) || strings.HasPrefix(fields["status"], "DISK_NP") {
+		if !unraidDataDisk.MatchString(name) || strings.HasPrefix(fields["status"], "DISK_NP") && fields["status"] != "DISK_NP_DSBL" {
 			return storageVolume{}, false
 		}
 		kind = "disk"

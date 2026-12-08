@@ -30,6 +30,10 @@ The `report` describes the simulated scenario and its coverage. `components` ide
 
 For `offline_pool`, optional `storage_verification` records available file-placement counts on affected paths. `path_id` refers to a captured node, and `observed_at` timestamps the metadata check. `files_on_pool` counts checked files with a single verified backing on the selected pool. `files_elsewhere` counts checked files with a single verified backing on another volume. `multiple_locations` counts checked entries reported at more than one location. This count leaves content equivalence unknown. `unverified` counts inspected entries whose placement could not be established. `complete` records completion of the bounded path check, with an interrupted or exhausted check reporting false. The totals describe inspected entries only. Older captures can omit these records. Stale or unknown captures and retained stale storage evidence exclude these records and the corresponding `partial` overlay states.
 
+The native Planner response can set `storage_changing` during Mover activity or pending storage revalidation. The response then omits file-placement verification and native topology forecasts. `storage_assessment` reports a qualified pool member forecast or a currently emulated array slot when current, scoped evidence supports it.
+
+The Unraid WebGUI also provides authenticated `GET ?route=activity` for fixed native change categories, Mover state, pending storage, and the latest capture ID. On compatible WebGUI builds `POST ?route=refresh-task` queues a fixed ImpactGuard capture using native CSRF protection. `GET ?route=refresh-task&task=…` reports only the status of that job. Native Nchan publishes a fixed wake-up hint and the browser reads current state through the authenticated routes.
+
 Planner reads the evidence from the supplied capture. Native inventory refresh collects the metadata for the next capture. Results too large for the native transport return `503 preview_unavailable`.
 
 ## Native snapshot comparison

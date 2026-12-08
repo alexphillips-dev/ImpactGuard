@@ -269,7 +269,7 @@ func coverageReason(value string) string {
 
 func sourceGroup(value string) string {
 	return group(value, "docker", "docker-dependencies", "docker-engine", "docker-templates", "operator-dependencies",
-		"libvirt", "libvirt-dependencies", "unraid", "unraid-storage", "unraid-shares", "storage-path-resolution")
+		"libvirt", "libvirt-dependencies", "unraid", "unraid-storage", "unraid-shares", "storage-path-resolution", "unraid-api")
 }
 
 func describeCoverage(records []model.Coverage, now time.Time) []Coverage {
@@ -339,7 +339,7 @@ func recentAttempts(captures []Capture, now time.Time) []Attempt {
 		}
 		seen := map[string]bool{}
 		for _, step := range capture.Sources[:min(8, len(capture.Sources))] {
-			name := category(step.Source, "", "docker", "libvirt", "unraid-storage", "docker-engine", "docker-templates", "operator-dependencies")
+			name := category(step.Source, "", "docker", "libvirt", "unraid-storage", "docker-engine", "docker-templates", "operator-dependencies", "unraid-api")
 			if name == "" || seen[name] {
 				continue
 			}
@@ -564,7 +564,7 @@ func evidenceGroup(value string) string {
 		return "operator_dependencies"
 	case "libvirt domain XML":
 		return "libvirt"
-	case "Unraid disks.ini and kernel mount table", "Unraid exclusive share and kernel mount table":
+	case "Unraid disks.ini and kernel mount table", "Unraid exclusive share and kernel mount table", "Native filesystem topology":
 		return "storage_inventory"
 	case "Unraid user share path", "Unraid share entry location and kernel mount table":
 		return "storage_virtual_share"

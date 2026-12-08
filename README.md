@@ -24,7 +24,8 @@ The dev installer targets x86-64 Unraid 7.2.9+, 7.3.x, and 7.4.x within those re
 - Add [operator-defined application dependencies](docs/integrations/OPERATOR_DEPENDENCIES.md). Shared network membership alone creates separate container-to-network links.
 - Review evidence-based preflight findings, export reports with identifiers redacted by default, and view a manual recovery checklist. Recovery becomes verified only with operator evidence of a successful drill for the same artifact and scope.
 - Use **Compare snapshots** in the WebGUI to compare two captures saved during the current boot. For history across reboots, the local CLI supports an opt-in private history directory.
-- The authenticated WebGUI exposes fixed analysis reads and a rate-limited inventory refresh. ImpactGuard performs analysis and records snapshots. It has no workload control operations and requires no separate network listener.
+- A local event watcher coalesces Unraid lifecycle, Mover, workload, configuration, device, network, and selected log signals. It refreshes affected inventory and keeps verified snapshots available between changes. On compatible WebGUI versions, manual refresh progress appears in Unraid’s task tray.
+- The authenticated WebGUI exposes fixed analysis reads and a rate-limited inventory refresh. ImpactGuard performs analysis and records snapshots. It has no workload control operations and requires no separate network listener. [Native activity and health integration](docs/integrations/UNRAID_NATIVE_ACTIVITY.md)
 
 Coverage varies with host state and permissions. The preview uses local read-only collectors. GraphQL capability discovery, production history tooling, and external backup integrations are tracked in the [implementation backlog](docs/IMPLEMENTATION_BACKLOG.md).
 

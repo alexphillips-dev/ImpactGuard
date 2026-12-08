@@ -18,8 +18,9 @@ import (
 )
 
 const (
-	nativeDiagnosticsFlag = "--native-diagnostics"
-	nativeDiagnosticsMax  = 32 << 10
+	nativeDiagnosticsFlag     = "--native-diagnostics"
+	nativeDiagnosticsMax      = 32 << 10
+	nativeStorageChangingFlag = "--storage-changing"
 )
 
 func webRoute(args []string) (string, error) {
@@ -38,6 +39,10 @@ func webRoute(args []string) (string, error) {
 // The route, query and stream cannot open a host file or spawn a command.
 func runWebQuery(args []string, input io.Reader, output io.Writer) error {
 	var native *diagnostics.Native
+	storageChanging := len(args) == 3 && args[0] == "planner" && args[2] == nativeStorageChangingFlag
+	if storageChanging {
+		args = args[:2]
+	}
 	if len(args) == 3 && args[0] == "diagnostics" && args[2] == nativeDiagnosticsFlag {
 		args = args[:2]
 		meta, err := readNativeDiagnostics(input)
@@ -80,7 +85,7 @@ func runWebQuery(args []string, input io.Reader, output io.Writer) error {
 	}
 	req.URL.RawQuery = args[1]
 	response := httptest.NewRecorder()
-	server.Server{Graph: snapshot, NativeDiagnostics: native}.Handler().ServeHTTP(response, req)
+	server.Server{Graph: snapshot, NativeDiagnostics: native, StorageChanging: storageChanging}.Handler().ServeHTTP(response, req)
 	if _, err := fmt.Fprintf(output, "%d\n%s\n", response.Code, response.Header().Get("X-ImpactGuard-Snapshot-ID")); err != nil {
 		return err
 	}

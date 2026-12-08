@@ -136,9 +136,14 @@ func TestSimulatePoolVerifiesOnlyPartOfOrdinarySharePaths(t *testing.T) {
 	}
 	graph.CollectedAt = "2026-12-08T16:26:00Z"
 	graph.Coverage[0] = model.Coverage{Source: "storage-path-resolution", Status: "partial", ObservedAt: observed}
+	reused, err := Simulate(graph, "pool", "offline_pool")
+	if err != nil || !slices.Equal(reused.StorageVerification, wantVerification) {
+		t.Fatalf("a workload-only capture lost current storage verification: %+v, %v", reused, err)
+	}
+	graph.CollectedAt = "2026-12-08T16:45:00Z"
 	retained, err := Simulate(graph, "pool", "offline_pool")
 	if err != nil || len(retained.StorageVerification) != 0 {
-		t.Fatalf("file verification from a previous capture affected Planner: %+v, %v", retained, err)
+		t.Fatalf("expired file verification affected Planner: %+v, %v", retained, err)
 	}
 }
 

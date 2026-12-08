@@ -1,7 +1,7 @@
 <?php
 declare(strict_types=1);
 
-require_once __DIR__ . '/bridge.php';
+require_once __DIR__ . '/native.php';
 
 header('Content-Type: application/json; charset=utf-8');
 header('Cache-Control: no-store');
@@ -16,7 +16,7 @@ if ($method !== 'GET' && $method !== 'POST') {
     header('Allow: GET, POST');
     ig_api_error(405, 'Unsupported request method.');
 }
-$params = ig_query($_SERVER['QUERY_STRING'] ?? '', ['route', 'node', 'scenario', 'action', 'snapshot', 'offset', 'limit', 'kind', 'base', 'target', 'name']);
+$params = ig_query($_SERVER['QUERY_STRING'] ?? '', ['route', 'node', 'scenario', 'action', 'snapshot', 'offset', 'limit', 'kind', 'base', 'target', 'name', 'task']);
 if ($params === null || !isset($params['route'])) {
     ig_api_error(400, 'Invalid ImpactGuard request.');
 }
@@ -42,15 +42,46 @@ if ($route === 'container-icon' && $method === 'GET') {
 if ($route !== 'container-icon' && isset($params['name'])) {
     ig_api_error(400, 'Invalid ImpactGuard request.');
 }
+if ($route === 'refresh-task' && $method === 'GET') {
+    if (array_keys($params) !== ['task'] || !ig_native_task_id($params['task'])) {
+        ig_api_error(400, 'Invalid ImpactGuard task.');
+    }
+    $task = ig_load_task_queue() ? ig_native_task_result(task_read($params['task']), $params['task']) : null;
+    if ($task === null) {
+        ig_api_error(404, 'ImpactGuard task was not found.');
+    }
+    echo json_encode($task);
+    exit;
+}
+if (isset($params['task'])) {
+    ig_api_error(400, 'Invalid ImpactGuard task.');
+}
 
-if ($route === 'refresh' && $method === 'POST') {
+if (in_array($route, ['refresh', 'refresh-task'], true) && $method === 'POST') {
     if (!ig_host_checked_csrf()) {
         ig_api_error(403, 'Unraid request verification is required.');
     }
     if ($params !== [] || $_POST !== []) {
         ig_api_error(400, 'Invalid inventory refresh request.');
     }
+    if ($route === 'refresh-task' && ig_load_task_queue()) {
+        $task = ig_create_capture_task('task_create');
+        if ($task === null) {
+            ig_api_error(503, 'ImpactGuard could not queue the inventory refresh.');
+        }
+        http_response_code(202);
+        echo json_encode(['status' => 'queued', 'task_id' => $task['task_id']]);
+        exit;
+    }
     $response = ig_run(['capture-unraid'], 32);
+    if (($response[0] ?? 0) === 200) {
+        ig_publish_capture_hint();
+    }
+} elseif ($route === 'activity' && $method === 'GET') {
+    if ($params !== []) {
+        ig_api_error(400, 'Invalid ImpactGuard request.');
+    }
+    $response = ig_run(['host-activity'], 5);
 } elseif ($method === 'GET' && in_array($route, ['health', 'status', 'graph', 'components', 'impact', 'planner', 'diagnostics', 'history', 'compare'], true)) {
     $query = http_build_query($params, '', '&', PHP_QUERY_RFC3986);
     $response = ig_run(['web-api', $route, $query], 10);

@@ -62,6 +62,15 @@ func TestWebQueryPlannerKeepsSnapshotIdentityOnTheWire(t *testing.T) {
 			t.Fatalf("unexpected Planner response for status %s: %s", tc.status, output.String())
 		}
 	}
+	output.Reset()
+	query := "node=pool%3Acache_apps&action=offline_pool&snapshot=" + capture
+	if err := runWebQuery([]string{"planner", query, nativeStorageChangingFlag}, bytes.NewReader(fixture), &output); err != nil ||
+		!strings.HasPrefix(output.String(), "200\n"+capture+"\n") || !strings.Contains(output.String(), `"storage_changing":true`) {
+		t.Fatalf("native storage-change response: %v, %s", err, output.String())
+	}
+	if err := runWebQuery([]string{"graph", "", nativeStorageChangingFlag}, bytes.NewReader(fixture), &bytes.Buffer{}); err == nil {
+		t.Fatal("accepted the storage flag for a different route")
+	}
 }
 
 func TestNativeDiagnosticWireSurvivesInvalidSnapshot(t *testing.T) {

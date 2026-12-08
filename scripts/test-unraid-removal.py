@@ -1,3 +1,4 @@
+import hashlib
 import os
 import shlex
 import subprocess
@@ -8,7 +9,9 @@ from pathlib import Path
 
 
 template = Path(__file__).resolve().parent.parent / "integrations/unraid7/impactguard.plg.in"
-removal = xml.parse(template).getroot().findtext("FILE[@Method='remove']/INLINE")
+manifest = xml.parse(template).getroot()
+removal = manifest.findtext("FILE[@Method='remove']/INLINE")
+activation = manifest.findall("FILE")[2].findtext("INLINE")
 version = "2026.12.08.17"
 prior_version = "2026.12.08.16"
 
@@ -26,6 +29,8 @@ class RemovalTest(unittest.TestCase):
         self.runtime = self.root / "runtime"
         self.records = self.root / "packages"
         self.stub = self.root / "removepkg"
+        self.watch = self.root / "impactguard-watch"
+        self.watcher_log = self.root / "watcher-called"
         self.called = self.root / "removepkg-called"
         self.cache.mkdir()
         self.runtime.mkdir(mode=0o700)
@@ -36,10 +41,12 @@ class RemovalTest(unittest.TestCase):
         self.checksum = self.archive.with_suffix(".txz.sha256")
         self.owned = [self.archive, self.checksum] + [
             self.runtime / name for name in (
-                "snapshot.json", "capture-generations.json", "docker.json", "libvirt.json", "storage.json"
+                "snapshot.json", "capture-generations.json", "docker.json", "libvirt.json", "storage.json",
+                "host-watch.lock", "host-watch.stop", "host-activity.json", "native-mount-event", "native-docker-event",
+                "unraid-api.key",
             )
         ]
-        self.unrelated = [self.runtime / "unrelated", self.cache / "unrelated"]
+        self.unrelated = [self.runtime / "unrelated", self.cache / "unrelated", self.cache / "notifications.cfg"]
         for path in self.owned + self.unrelated:
             path.write_text("fixture\n")
 
@@ -49,9 +56,11 @@ class RemovalTest(unittest.TestCase):
                   .replace("/run/impactguard", shlex.quote(str(self.runtime)))
                   .replace("/var/lib/pkgtools/packages", shlex.quote(str(self.records)))
                   .replace("/sbin/removepkg", shlex.quote(str(self.stub)))
+                  .replace("/usr/local/emhttp/plugins/impactguard/scripts/impactguard-watch", shlex.quote(str(self.watch)))
                   .replace("0:0:700", f"{os.geteuid()}:{os.getegid()}:700"))
         return subprocess.run(["bash"], input=script, text=True, capture_output=True,
-                              env={**os.environ, "IMPACTGUARD_REMOVAL_LOG": str(self.called)})
+                              env={**os.environ, "IMPACTGUARD_REMOVAL_LOG": str(self.called),
+                                   "IMPACTGUARD_WATCH_LOG": str(self.watcher_log)})
 
     def assert_cleaned(self, result, installed_version=None):
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -92,6 +101,88 @@ class RemovalTest(unittest.TestCase):
     def test_unsafe_record(self):
         (self.records / package_name(version)).symlink_to(self.root / "missing")
         self.assert_preserved(self.run_removal())
+
+    def test_waits_for_watcher_stop_before_removing_package(self):
+        (self.records / package_name(version)).touch()
+        self.watch.write_text('#!/bin/bash\n[[ "$1" == stop ]] || exit 2\nprintf "stopped\n" > "$IMPACTGUARD_WATCH_LOG"\n')
+        self.watch.chmod(0o700)
+        self.stub.write_text('#!/bin/bash\n[[ -f "$IMPACTGUARD_WATCH_LOG" ]] || exit 1\nprintf "%s\n" "$1" >> "$IMPACTGUARD_REMOVAL_LOG"\n')
+        self.assert_cleaned(self.run_removal(), version)
+        self.assertEqual(self.watcher_log.read_text(), "stopped\n")
+
+    def test_failed_watcher_stop_preserves_package_and_runtime(self):
+        (self.records / package_name(version)).touch()
+        self.watch.write_text('#!/bin/bash\nexit 1\n')
+        self.watch.chmod(0o700)
+        result = self.run_removal()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("could not stop the inventory watcher", result.stderr)
+        self.assertFalse(self.called.exists())
+        self.assertTrue(all(file.exists() for file in self.owned))
+
+
+class ActivationTest(unittest.TestCase):
+    def setUp(self):
+        work = tempfile.TemporaryDirectory(prefix="impactguard-activation-check-")
+        self.addCleanup(work.cleanup)
+        self.root = Path(work.name)
+        self.cache = self.root / "cache"
+        self.records = self.root / "records"
+        self.cache.mkdir()
+        self.records.mkdir()
+        self.current = self.cache / (package_name(version) + ".txz")
+        self.current.write_text("new package fixture")
+        self.previous = self.cache / (package_name(prior_version) + ".txz")
+        self.previous.write_text("previous package fixture")
+        self.previous.with_suffix(".txz.sha256").write_text(hashlib.sha256(self.previous.read_bytes()).hexdigest() + "\n")
+        (self.records / package_name(prior_version)).touch()
+        self.binary = self.root / "impactguard"
+        self.binary.write_text("synthetic executable")
+        self.binary.chmod(0o700)
+        self.page = self.root / "ImpactGuard.page"
+        self.page.touch()
+        self.log = self.root / "steps"
+        self.watch = self.root / "impactguard-watch"
+        self.watch.write_text('#!/bin/bash\nprintf "%s\n" "$1" >> "$IG_FIXTURE_LOG"\n'
+                              '[[ "$1" != "stop" || "$IG_FAIL_STOP" != "1" ]]\n')
+        self.watch.chmod(0o700)
+        self.upgrade = self.root / "upgradepkg"
+        self.upgrade.write_text('#!/bin/bash\narchive=${@: -1}\n'
+                                'printf "%s\n" "${archive##*/}" >> "$IG_FIXTURE_LOG"\n'
+                                '[[ "$archive" != "$IG_CURRENT" || "$IG_FAIL_INSTALL" != "1" ]]\n')
+        self.upgrade.chmod(0o700)
+
+    def run_activation(self, fail_stop=False, fail_install=False):
+        script = (activation.replace("@@VERSION@@", version)
+                  .replace("@@SHA256@@", hashlib.sha256(self.current.read_bytes()).hexdigest())
+                  .replace("/boot/config/plugins/impactguard", shlex.quote(str(self.cache)))
+                  .replace("/var/lib/pkgtools/packages", shlex.quote(str(self.records)))
+                  .replace("/usr/local/emhttp/plugins/impactguard/scripts/impactguard-watch", shlex.quote(str(self.watch)))
+                  .replace("/usr/local/emhttp/plugins/impactguard/ImpactGuard.page", shlex.quote(str(self.page)))
+                  .replace("/usr/local/libexec/impactguard/impactguard", shlex.quote(str(self.binary)))
+                  .replace("/sbin/upgradepkg", shlex.quote(str(self.upgrade)))
+                  .replace("/sbin/removepkg", "false"))
+        return subprocess.run(["bash"], input=script, text=True, capture_output=True, env={
+            **os.environ, "IG_FIXTURE_LOG": str(self.log), "IG_CURRENT": str(self.current),
+            "IG_FAIL_STOP": str(int(fail_stop)), "IG_FAIL_INSTALL": str(int(fail_install)),
+        })
+
+    def test_upgrade_restarts_only_after_installation(self):
+        result = self.run_activation()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.log.read_text().splitlines(), ["stop", self.current.name, "start"])
+
+    def test_failed_upgrade_restores_previous_watcher(self):
+        result = self.run_activation(fail_install=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Restored the previous ImpactGuard package", result.stdout)
+        self.assertEqual(self.log.read_text().splitlines(), ["stop", self.current.name, self.previous.name, "start"])
+
+    def test_failed_stop_prevents_installation(self):
+        result = self.run_activation(fail_stop=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("could not stop the previous inventory watcher", result.stderr)
+        self.assertEqual(self.log.read_text().splitlines(), ["stop"])
 
 
 if __name__ == "__main__":

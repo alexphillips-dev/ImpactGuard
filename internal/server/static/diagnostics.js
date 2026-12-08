@@ -11,8 +11,8 @@ const freshness = ['demo', 'fresh', 'stale', 'unknown'];
 const ages = ['under_1m', '1m_to_15m', '15m_to_1h', '1h_to_1d', '1d_to_7d', 'over_7d', 'future', 'unknown'];
 const durations = ['under_100ms', '100ms_to_1s', '1s_to_5s', '5s_to_15s', '15s_to_30s', 'over_30s', 'unknown'];
 const sources = ['docker', 'docker-dependencies', 'docker-engine', 'docker-templates', 'operator-dependencies',
-  'libvirt', 'libvirt-dependencies', 'unraid', 'unraid-storage', 'unraid-shares', 'storage-path-resolution', 'other', 'unknown'];
-const discoverySources = ['docker', 'docker-engine', 'docker-templates', 'operator-dependencies', 'libvirt', 'unraid-storage'];
+  'libvirt', 'libvirt-dependencies', 'unraid', 'unraid-storage', 'unraid-shares', 'storage-path-resolution', 'unraid-api', 'other', 'unknown'];
+const discoverySources = ['docker', 'docker-engine', 'docker-templates', 'operator-dependencies', 'libvirt', 'unraid-storage', 'unraid-api'];
 const coverageStates = ['complete', 'partial', 'unavailable', 'demo', 'unknown'];
 const completeness = ['complete', 'partial', 'unknown'];
 const operations = ['graph', 'status', 'impact', 'planner', 'refresh', 'diagnostics', 'history', 'compare'];

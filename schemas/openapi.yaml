@@ -359,6 +359,12 @@ components:
                   confidence: {type: string, enum: [observed, inferred]}
                   state: {type: string, enum: [broken, affected, uncertain, partial]}
             storage_outcome_unknown: {type: boolean}
+            storage_changing:
+              type: boolean
+              description: The native host reports Mover activity or pending storage revalidation.
+            storage_assessment:
+              type: string
+              enum: [pool_expected_available, pool_expected_unavailable, pool_outcome_unknown, array_slot_emulated]
             storage_verification:
               type: array
               description: File-placement observations available for the selected pool outage.

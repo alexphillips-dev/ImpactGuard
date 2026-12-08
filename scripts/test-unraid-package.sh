@@ -74,20 +74,24 @@ if installer != expected_installer:
     raise SystemExit("Packaged manifest differs from the reviewed installer template")
 
 static = root / "internal/server/static"
+native_sources = {
+    "ImpactGuard.page", "ImpactGuardNavigation.page", "ImpactGuardDashboard.page",
+    "api.php", "bridge.php", "native.php", "i18n.php", "dashboard.js", "README.md",
+}
+native_workers = {
+    "scripts/impactguard-capture", "scripts/impactguard-signal", "scripts/impactguard-notify", "scripts/impactguard-watch",
+    "event/disks_mounted/impactguard", "event/unmounting_disks/impactguard", "event/docker_started/impactguard",
+}
 expected = {
     "install/slack-desc",
     f"{libexec}/impactguard",
     f"{libexec}/index.html",
     f"{libexec}/LICENSE",
     f"{libexec}/version",
-    f"{web}/ImpactGuard.page",
-    f"{web}/ImpactGuardNavigation.page",
-    f"{web}/api.php",
-    f"{web}/bridge.php",
-    f"{web}/i18n.php",
-    f"{web}/README.md",
     f"{web}/images/impactguard.png",
 }
+expected.update(f"{web}/{member}" for member in native_sources | native_workers)
+executable = {f"{libexec}/impactguard"} | {f"{web}/{worker}" for worker in native_workers}
 assets_dir = f"{web}/assets/{version}"
 static_assets = {asset for asset in static.iterdir() if asset.suffix in {".js", ".css"}}
 static_assets.update({static / "impactguard.svg", static / "navigation.css"})
@@ -110,6 +114,7 @@ if locale_manifest.stat().st_size > 32768 or any(path.stat().st_size > 1048576 f
 static_assets.update(locale_assets)
 expected.update(f"{assets_dir}/{asset.relative_to(static).as_posix()}" for asset in static_assets)
 expected_directories = {web, f"{web}/images", f"{web}/assets", assets_dir, f"{assets_dir}/locales", libexec}
+expected_directories.update(f"{web}/{parent.as_posix()}" for worker in native_workers for parent in Path(worker).parents if parent != Path("."))
 with tarfile.open(archive, "r:xz") as package:
     seen_files, seen_dirs = set(), set()
     for member in package:
@@ -123,14 +128,14 @@ with tarfile.open(archive, "r:xz") as package:
             continue
         if not member.isfile() or name not in expected or name in seen_files:
             raise SystemExit(f"Unexpected or duplicate package member {name}")
-        mode = 0o755 if name == f"{libexec}/impactguard" else 0o644
+        mode = 0o755 if name in executable else 0o644
         if member.mode != mode:
             raise SystemExit(f"Unexpected archive permissions for {name}")
         seen_files.add(name)
     if seen_files != expected or seen_dirs != expected_directories:
         raise SystemExit("Package is missing expected files or directories")
 
-    for name in ("ImpactGuard.page", "ImpactGuardNavigation.page", "api.php", "bridge.php", "i18n.php", "README.md"):
+    for name in sorted(native_sources | native_workers):
         source = (root / "integrations/unraid7/web" / name).read_bytes().replace(b"\r\n", b"\n")
         if package.extractfile(f"{web}/{name}").read() != source:
             raise SystemExit(f"Packaged {name} differs from the reviewed source")
@@ -155,6 +160,14 @@ with tarfile.open(archive, "r:xz") as package:
     metadata.read_string("[page]\n" + header.decode("utf-8"))
     if metadata["page"].get("Menu") != '"Buttons"' or metadata["page"].get("Link") != '"impactguard-navigation-assets"':
         raise SystemExit("Navigation stylesheet hook is missing from the global WebGUI layout")
+    dashboard = package.extractfile(f"{web}/ImpactGuardDashboard.page").read()
+    header, separator, _ = dashboard.partition(b"\n---\n")
+    if not separator:
+        raise SystemExit("Dashboard tile is missing the WebGUI header separator")
+    metadata.clear()
+    metadata.read_string("[page]\n" + header.decode("utf-8"))
+    if metadata["page"].get("Menu") != '"Dashboard:0"':
+        raise SystemExit("Dashboard tile is missing from the native tile hook")
     for asset in sorted(static_assets):
         relative = asset.relative_to(static).as_posix()
         if package.extractfile(f"{assets_dir}/{relative}").read() != asset.read_bytes():

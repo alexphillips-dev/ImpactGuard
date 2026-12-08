@@ -15,7 +15,9 @@ import (
 	"github.com/alexphillips-dev/ImpactGuard/internal/diagnostics"
 	"github.com/alexphillips-dev/ImpactGuard/internal/graph"
 	"github.com/alexphillips-dev/ImpactGuard/internal/history"
+	"github.com/alexphillips-dev/ImpactGuard/internal/hostevents"
 	"github.com/alexphillips-dev/ImpactGuard/internal/inventory"
+	"github.com/alexphillips-dev/ImpactGuard/internal/model"
 )
 
 const (
@@ -75,19 +77,46 @@ func captureHost(args []string) error {
 	if len(args) != 0 || os.Geteuid() != 0 {
 		return errors.New("native collection requires the Unraid WebGUI worker")
 	}
-	status, body := refreshInventory(hostStateDir, inventory.Providers{
-		Docker:               collector.CollectUnraidDocker,
-		Libvirt:              collector.CollectLibvirt,
-		Storage:              collector.CollectStorage,
-		DockerTemplates:      collector.CollectDockerTemplates,
-		DockerEngine:         collector.CollectDockerEngine,
-		OperatorDependencies: collector.CollectOperatorDependencies,
-	})
+	status, body := refreshInventory(hostStateDir, hostInventoryProviders())
 	_, err := fmt.Fprintf(os.Stdout, "%d\n\n%s\n", status, body)
 	return err
 }
 
+func hostInventoryProviders() inventory.Providers {
+	return inventory.Providers{
+		Docker:  collector.CollectUnraidDocker,
+		Libvirt: collector.CollectLibvirt,
+		Storage: func(ctx context.Context, paths []model.Node) (model.Graph, error) {
+			return captureStableStorage(ctx, paths, hostevents.ReadMover, collector.CollectStorage)
+		},
+		DockerTemplates:      collector.CollectDockerTemplates,
+		DockerEngine:         collector.CollectDockerEngine,
+		OperatorDependencies: collector.CollectOperatorDependencies,
+		UnraidAPI:            collector.CollectUnraidGraphQL,
+		RefreshDocker:        collector.RefreshUnraidDocker,
+		RefreshLibvirt:       collector.RefreshLibvirtDomains,
+	}
+}
+
+func captureStableStorage(ctx context.Context, paths []model.Node, readMover func() hostevents.Mover,
+	collect func(context.Context, []model.Node) (model.Graph, error),
+) (model.Graph, error) {
+	unstable := errors.New("storage verification deferred during native activity")
+	if readMover().State != "idle" {
+		return model.Graph{}, unstable
+	}
+	snapshot, err := collect(ctx, paths)
+	if err == nil && readMover().State != "idle" {
+		return model.Graph{}, unstable
+	}
+	return snapshot, err
+}
+
 func refreshInventory(dir string, providers inventory.Providers) (int, string) {
+	return refreshInventoryScoped(context.Background(), dir, providers, inventory.Scope{Docker: true, Libvirt: true, Storage: true})
+}
+
+func refreshInventoryScoped(parent context.Context, dir string, providers inventory.Providers, scope inventory.Scope) (int, string) {
 	const unavailable = `{"error":"Unable to publish inventory. Check plugin state and try again."}`
 	if err := runtimeDirectory(dir, true); err != nil {
 		return 503, unavailable
@@ -132,11 +161,11 @@ func refreshInventory(dir string, providers inventory.Providers) (int, string) {
 			saveCaptureJournal(dir, entries)
 		}()
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 28*time.Second)
+	ctx, cancel := context.WithTimeout(parent, 28*time.Second)
 	defer cancel()
-	snapshot, err := inventory.Capture(ctx, dir, providers, now, func(name string, limit int64) (*os.File, error) {
+	snapshot, err := inventory.CaptureScoped(ctx, dir, providers, now, func(name string, limit int64) (*os.File, error) {
 		return openRuntimeFile(dir, name, syscall.O_RDONLY, limit)
-	})
+	}, scope)
 	if err != nil {
 		if errors.Is(err, context.DeadlineExceeded) {
 			outcome = "timed_out"

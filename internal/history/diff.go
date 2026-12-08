@@ -109,6 +109,12 @@ func Diff(before, after model.Graph) (Report, error) {
 func configurationNodes(nodes []model.Node) map[string]model.Node {
 	result := make(map[string]model.Node, len(nodes))
 	for _, node := range nodes {
+		for _, transient := range []string{
+			"unraid_api_array_state", "unraid_api_disk_status", "unraid_api_docker_state", "unraid_api_vm_state",
+			"storage_health", "storage_array_access", "storage_smart", "storage_smart_observed_at", "storage_topology_observed_at", "storage_member_outcome",
+		} {
+			delete(node.Attributes, transient)
+		}
 		switch node.Kind {
 		case "container":
 			delete(node.Attributes, "state")

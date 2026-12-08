@@ -150,7 +150,7 @@ func validCaptures(entries []diagnostics.Capture) bool {
 		return false
 	}
 	for _, capture := range entries {
-		if capture.At.IsZero() || capture.DurationMS < 0 || capture.DurationMS > maxCaptureDurationMS || len(capture.Sources) > 6 {
+		if capture.At.IsZero() || capture.DurationMS < 0 || capture.DurationMS > maxCaptureDurationMS || len(capture.Sources) > 7 {
 			return false
 		}
 		switch capture.Outcome {
@@ -166,7 +166,7 @@ func validCaptures(entries []diagnostics.Capture) bool {
 		seen := map[string]bool{}
 		for _, source := range capture.Sources {
 			switch source.Source {
-			case "docker", "libvirt", "unraid-storage", "docker-templates", "docker-engine", "operator-dependencies":
+			case "docker", "libvirt", "unraid-storage", "docker-templates", "docker-engine", "operator-dependencies", "unraid-api":
 			default:
 				return false
 			}
@@ -254,7 +254,7 @@ func observeProvider(ctx context.Context, name string, started time.Time, g mode
 }
 
 func instrumentCaptureProviders(providers inventory.Providers) (inventory.Providers, []diagnostics.CaptureSource) {
-	sources := make([]diagnostics.CaptureSource, 0, 6)
+	sources := make([]diagnostics.CaptureSource, 0, 7)
 	sources = append(sources,
 		diagnostics.CaptureSource{Source: "docker", Outcome: "unknown"},
 		diagnostics.CaptureSource{Source: "libvirt", Outcome: "unknown"},
@@ -298,6 +298,20 @@ func instrumentCaptureProviders(providers inventory.Providers) (inventory.Provid
 	result.DockerTemplates = wrap("docker-templates", providers.DockerTemplates)
 	result.DockerEngine = wrap("docker-engine", providers.DockerEngine)
 	result.OperatorDependencies = wrap("operator-dependencies", providers.OperatorDependencies)
+	result.UnraidAPI = wrap("unraid-api", providers.UnraidAPI)
+	wrapRefresh := func(index int, name string, refresh func(context.Context, model.Graph, []string) (model.Graph, error)) func(context.Context, model.Graph, []string) (model.Graph, error) {
+		if refresh == nil {
+			return nil
+		}
+		return func(ctx context.Context, baseline model.Graph, ids []string) (model.Graph, error) {
+			started := time.Now()
+			g, err := refresh(ctx, baseline, ids)
+			sources[index] = observeProvider(ctx, name, started, g, err)
+			return g, err
+		}
+	}
+	result.RefreshDocker = wrapRefresh(0, "docker", providers.RefreshDocker)
+	result.RefreshLibvirt = wrapRefresh(1, "libvirt", providers.RefreshLibvirt)
 	return result, sources
 }
 

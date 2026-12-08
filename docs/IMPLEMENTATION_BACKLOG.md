@@ -45,6 +45,7 @@
 - [x] Full Docker IDs and an allowlisted template excluding environment, labels, credentials and logs.
 - [x] Capture local user templates separately from installed containers. Compare supported path, port, and network settings and represent saved-only settings without introducing live impact edges.
 - [x] Read Unraid Docker image/directory intent and verify active engine backing with local mount evidence. Link installed containers only with a complete current Docker inventory.
+- [x] Re-inspect workloads affected by observed Docker runtime events and fall back to a complete source capture when a targeted update cannot be reconciled.
 - **Accept:** sanitized real lab capture plus fixture tests; at least 2 containers with shared network and **no peer edge**.
 
 ### IG-005 — Storage/path collector (critical correctness item)
@@ -61,18 +62,21 @@
 - [x] Record fixed share-level reason codes for the first failed backing check. Preserve the distinction between multiple locations, unavailable metadata, and an unverified direct path.
 - [x] Verify each reported exact-entry backing candidate within a capture budget and show share placement and Mover policy separately. Recognize covering SMB, NFS and supported local mounts, managed symlink targets and the existing parent of a missing path.
 - [x] Verify regular file locations under configured user-share paths within a separate capture budget. Preserve bounded aggregate evidence across the snapshot and show positively verified file impact for a simulated pool outage.
+- [x] Capture supported ZFS and Btrfs topology, mounted array emulation, and bounded observations from Unraid's existing SMART cache.
 - **Accept:** test cache_apps and cache_data, multi-pool share, share with mover, symbolic link; no false pool attribution.
 
 ### IG-006 — Libvirt VM collector
 - [ ] Read-only VM domain metadata; parse disks, backing chains, virtual networks and auto-start without changing libvirt state.
 - [ ] Validate domain IDs, offline VMs, escaped XML, missing disk path, RBD/network volumes; do not fetch guest credentials.
 - [x] Distinguish explicit VM Manager disablement, local service failures, timeouts, and a successfully enumerated empty inventory.
+- [x] Re-inspect VM definitions identified by libvirt events, with full inspection on insufficient evidence.
 - **Accept:** fixture VM vdisk on cache_apps is found; VM under `/mnt/user/domains` remains ambiguous pending share resolution.
 
 ### IG-007 — Unraid native API adapter
 - [ ] Negotiate GraphQL capabilities through documented schema/introspection for exact tested version; avoid hardcoded unverified queries.
 - [ ] Use scoped read permissions and local secret store; no key in logs, snapshots or browser.
 - [ ] Gracefully fallback to approved local collectors, report source coverage and distinguish duplicates.
+- [x] Optional native Unix-socket status read with a private key and fixed queries for the three explicitly verified API versions.
 - **Accept:** documented integration run on named 7.2+ versions, no secrets leak and no GraphQL mutation request.
 
 ### IG-008 — Scheduling, coverage and snapshot handoff
@@ -80,6 +84,7 @@
 - [x] Retain complete source snapshots after partial refresh, and mark retained observations stale.
 - [x] Publish generation-matched source caches and retain fresh direct storage evidence during a shares-only failure.
 - [x] One capture request per native page load, manual refresh, server rate limiting, and separate privileged capture and unprivileged analysis processes.
+- [x] Coalesce native lifecycle, Mover, workload, configuration, device and network events, reuse unaffected verified sources, and expose updated captures through an authenticated activity feed.
 - **Accept:** simulated collector timeout leaves last-good data intact and flags it stale.
 
 ## Phase 2: preflight / scenario engine
@@ -90,6 +95,7 @@
 - [x] Show impact evidence, checks, recovery, warnings, and export controls directly in the report.
 - [x] Preview a container stop or removal, pool outage, or disk failure or removal on a pinned capture. Reuse the diagram and list, show severed and uncertain links, and support Undo, Reset plan, and explicit capture rebasing.
 - [x] Narrow Planner's component dropdown by captured resource type and keep the selection aligned with diagram navigation, Undo, and snapshot rebasing.
+- [x] Evaluate supported abrupt pool-member failure scenarios and show observed array emulation. Hold back new verification claims during storage changes.
 - [ ] Model proposed replacement paths and evaluate multiple staged changes together.
 - **Accept:** changing port on proxy differs from failing cache pool; tables in phase spec pass.
 

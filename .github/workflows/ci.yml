@@ -48,15 +48,21 @@ jobs:
       - name: Check bundled translations and plural forms
         run: node scripts/localize.mjs --check
       - name: Browser workflows
-        run: node --test tests/browser/explorer.test.mjs
+        run: node --test tests/browser/explorer.test.mjs tests/browser/native-dashboard.test.mjs
       - name: HTTP smoke
         run: bash scripts/smoke.sh
       - name: Native syntax and package integrity
         run: |
           php -l integrations/unraid7/web/ImpactGuard.page
           php -l integrations/unraid7/web/ImpactGuardNavigation.page
+          php -l integrations/unraid7/web/ImpactGuardDashboard.page
           php -l integrations/unraid7/web/bridge.php
           php -l integrations/unraid7/web/api.php
+          php -l integrations/unraid7/web/native.php
           php -l integrations/unraid7/web/i18n.php
+          php -l integrations/unraid7/web/scripts/impactguard-capture
+          php -l integrations/unraid7/web/scripts/impactguard-notify
+          php -l integrations/unraid7/web/scripts/impactguard-signal
+          php scripts/test-unraid-native.php
           python3 scripts/test-unraid-removal.py
           bash scripts/test-unraid-package.sh

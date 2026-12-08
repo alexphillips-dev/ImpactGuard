@@ -1,0 +1,2 @@
+#!/bin/bash
+exec /usr/local/libexec/impactguard/impactguard host-event docker_started

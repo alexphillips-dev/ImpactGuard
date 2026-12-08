@@ -1,0 +1,35 @@
+Menu="Dashboard:0"
+---
+<?php
+require_once '/usr/local/emhttp/plugins/impactguard/bridge.php';
+
+$igDashboardVersion = ig_installed_version();
+if ($igDashboardVersion === '') {
+    return;
+}
+$igDashboardDescription = ig_escape(ig_t('ImpactGuard inventory and evidence coverage'));
+$igDashboardPending = ig_escape(ig_t('Waiting for snapshot'));
+$igDashboardFresh = ig_escape(ig_t('Fresh capture'));
+$igDashboardStale = ig_escape(ig_t('Stale capture'));
+$igDashboardUnavailable = ig_escape(ig_t('Inventory unavailable'));
+$igDashboardComponents = ig_escape(ig_t('Components'));
+$igDashboardDependencies = ig_escape(ig_t('Dependencies'));
+$igDashboardReview = ig_escape(ig_t('Sources needing review'));
+$igDashboardLink = ig_escape(ig_t('Open the ImpactGuard tab'));
+$mytiles['impactguard']['column3'] = <<<HTML
+<tbody title="$igDashboardDescription" data-impactguard-dashboard
+  data-status-url="/plugins/impactguard/api.php?route=status"
+  data-fresh="$igDashboardFresh" data-stale="$igDashboardStale" data-unavailable="$igDashboardUnavailable">
+<tr><td>ImpactGuard</td></tr>
+<tr><td>
+<span data-ig-summary>$igDashboardPending</span>
+<div data-ig-coverage hidden>
+  <div>$igDashboardComponents <strong data-ig-components></strong></div>
+  <div>$igDashboardDependencies <strong data-ig-dependencies></strong></div>
+  <div>$igDashboardReview <strong data-ig-review></strong></div>
+</div>
+<a href="/ImpactGuard">$igDashboardLink</a>
+<script type="module" src="/plugins/impactguard/dashboard.js?v=$igDashboardVersion"></script>
+</td></tr>
+</tbody>
+HTML;

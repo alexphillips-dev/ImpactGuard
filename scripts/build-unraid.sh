@@ -55,9 +55,11 @@ output=$(realpath -m -- "$output")
 source_dir=integrations/unraid7/web
 static_dir=internal/server/static
 template=integrations/unraid7/impactguard.plg.in
-native_sources=("$source_dir/ImpactGuard.page" "$source_dir/ImpactGuardNavigation.page" "$source_dir/api.php" "$source_dir/bridge.php" "$source_dir/i18n.php" "$source_dir/README.md")
+native_sources=(ImpactGuard.page ImpactGuardNavigation.page ImpactGuardDashboard.page api.php bridge.php native.php i18n.php dashboard.js README.md)
+native_workers=(scripts/impactguard-capture scripts/impactguard-signal scripts/impactguard-notify scripts/impactguard-watch
+    event/disks_mounted/impactguard event/unmounting_disks/impactguard event/docker_started/impactguard)
 icon="$static_dir/impactguard.png"
-for source in LICENSE "$template" "$static_dir/index.html" "$static_dir/impactguard.svg" "$static_dir/navigation.css" "$static_dir/locales/manifest.json" "$icon" "${native_sources[@]}"; do
+for source in LICENSE "$template" "$static_dir/index.html" "$static_dir/impactguard.svg" "$static_dir/navigation.css" "$static_dir/locales/manifest.json" "$icon"; do
     if [[ ! -f $source || -L $source ]]; then
         printf 'Missing or invalid package source: %s\n' "$source" >&2
         exit 1
@@ -77,9 +79,18 @@ web=$files/usr/local/emhttp/plugins/impactguard
 libexec=$files/usr/local/libexec/impactguard
 mkdir -p -- "$web/assets/$version/locales" "$web/images" "$libexec" "$files/install"
 
-for source in "${native_sources[@]}"; do
+for relative in "${native_sources[@]}" "${native_workers[@]}"; do
+    source=$source_dir/$relative
+    if [[ ! -f $source || -L $source ]]; then
+        printf 'Missing or invalid package source: %s\n' "$source" >&2
+        exit 1
+    fi
+    mkdir -p -- "$web/$(dirname -- "$relative")"
     # The WebGUI requires a literal LF around the .page header separator.
-    sed 's/\r$//' "$source" > "$web/${source##*/}"
+    sed 's/\r$//' "$source" > "$web/$relative"
+done
+for relative in "${native_workers[@]}"; do
+    chmod 0755 -- "$web/$relative"
 done
 shopt -s nullglob
 assets=("$static_dir/"*.js "$static_dir/"*.css)

@@ -31,6 +31,14 @@ func run(args []string) error {
 		return analyzeRecovery(args[1:])
 	case "capture-unraid":
 		return captureHost(args[1:])
+	case "host-watch":
+		return hostWatch(args[1:])
+	case "host-watch-stop":
+		return hostWatchStop(args[1:])
+	case "host-event":
+		return hostEvent(args[1:])
+	case "host-activity":
+		return hostActivity(args[1:])
 	case "web-api":
 		return webWorker(args[1:])
 	case "web-query":
