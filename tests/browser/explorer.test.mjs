@@ -1467,17 +1467,22 @@ test('hide results filters inferred disks across the diagram, list, and impact r
   const certain = {id: 'disk:certain', name: 'Observed member', kind: 'disk'};
   const possible = {id: 'disk:possible', name: 'Possible member', kind: 'disk'};
   const path = {id: 'path:filter', name: '/mnt/user/example', kind: 'storage_path'};
+  const lastShare = {id: 'share:last', name: 'Z shared storage', kind: 'share'};
+  const possibleDisks = Array.from({length: 15}, (_, i) => ({
+    id: `disk:possible-${i}`, name: `Disk candidate ${i + 1}`, kind: 'disk',
+  }));
   const relationship = (from, to, confidence) => ({
     from: from.id, to: to.id, confidence, relation: 'requires',
     evidence: [{source: 'docker inspect', detail: 'Fixture evidence', observed_at: capture}],
   });
   const edges = [relationship(certain, anchor, 'observed'), relationship(path, anchor, 'observed'),
-    relationship(possible, path, 'inferred')];
-  const graph = {...initialGraph, nodes: [anchor, certain, possible, path], edges};
+    relationship(possible, path, 'inferred'), ...possibleDisks.map(disk => relationship(disk, path, 'inferred')),
+    relationship(lastShare, path, 'observed')];
+  const graph = {...initialGraph, nodes: [anchor, certain, possible, path, lastShare, ...possibleDisks], edges};
   const report = {selected: anchor, scenario: 'failure', risk: 'moderate', risk_score: 30,
     observed_count: 1, inferred_count: 1, coverage_state: 'complete',
     impacts: [{...certain, classification: 'observed', depth: 1, path: [certain.id, anchor.id], hops: edges.slice(0, 1)},
-      {...possible, classification: 'inferred', depth: 2, path: [possible.id, path.id, anchor.id], hops: edges.slice(1).reverse()}]};
+      {...possible, classification: 'inferred', depth: 2, path: [possible.id, path.id, anchor.id], hops: [edges[2], edges[1]]}]};
   const snapshot = 'd'.repeat(64);
   let requests = 0;
   const html = await readFile(new URL('index.html', assets), 'utf8');
@@ -1504,6 +1509,12 @@ test('hide results filters inferred disks across the diagram, list, and impact r
   const inferred = '#result-filter-options [data-kind="disk"][data-confidence="inferred"]';
   const observed = '#result-filter-options [data-kind="disk"][data-confidence="observed"]';
   const displayedTargets = () => evaluate("[...document.querySelectorAll('#network-plot .map-node')].map(node => node.dataset.nodeId)");
+  const card = id => `#network-plot [data-node-id="${id}"]`;
+  const position = id => evaluate(`{
+    const {e, f} = document.querySelector(${JSON.stringify(card(id))}).transform.baseVal.getItem(0).matrix;
+    [e, f];
+  }`);
+  const scale = () => evaluate("document.querySelector('#network-plot').getCTM().a");
   const rows = '#results-content .impact-list';
 
   await cdp('Emulation.setDeviceMetricsOverride', {width: 1440, height: 920, deviceScaleFactor: 1, mobile: false});
@@ -1512,12 +1523,20 @@ test('hide results filters inferred disks across the diagram, list, and impact r
   const baselineRequests = requests;
   const originalTotals = await textAt('.impact-metrics');
   assert.ok((await displayedTargets()).includes(possible.id));
+  const sharePosition = await position(lastShare.id);
+  const initialScale = await scale();
+  await evaluate(`document.querySelector(${JSON.stringify(card(certain.id))}).dispatchEvent(
+    new KeyboardEvent('keydown', {key: 'ArrowDown', bubbles: true, cancelable: true}))`);
+  const movedPosition = await position(certain.id);
   await click(summary);
   await click(inferred);
   assert.equal(await textAt('#result-filter-count'), '1');
   assert.ok(!(await displayedTargets()).includes(possible.id));
   assert.ok((await displayedTargets()).includes(certain.id));
-  assert.match(await textAt('#graph-scope'), /1 component hidden by filters/);
+  assert.match(await textAt('#graph-scope'), /16 components hidden by filters/);
+  assert.ok((await position(lastShare.id))[1] < sharePosition[1] - 800, 'The remaining share should move up through the vacated rows');
+  assert.ok(await scale() > initialScale, 'The compact diagram should be fitted to the same viewport immediately');
+  assert.deepEqual(await position(certain.id), movedPosition, 'Keep a card where the user moved it');
   assert.doesNotMatch(await textAt(rows), /Possible member/);
   assert.match(await textAt(rows), /Observed member/);
   assert.equal(await textAt('.impact-metrics'), originalTotals);
@@ -1527,6 +1546,10 @@ test('hide results filters inferred disks across the diagram, list, and impact r
   await click('[data-map-mode="list"]');
   assert.doesNotMatch(await textAt('#graph-relations'), /Possible member/);
   assert.match(await textAt('#graph-relations'), /Observed member/);
+  await click(inferred);
+  await click('[data-map-mode="diagram"]');
+  assert.deepEqual(await position(lastShare.id), sharePosition, 'Returning to Diagram should reflow a filter change made in List');
+  await click(inferred);
   await click('[data-map-mode="overview"]');
   assert.match(await textAt('#map-overview-rows'), /Possible member/);
   await cdp('Page.reload');

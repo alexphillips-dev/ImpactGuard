@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026.12.08.26 — Compact filtered diagrams
+
+The dependency diagram closes empty rows and fits the visible cards when filters change its layout. See the [release notes](docs/releases/2026.12.08.26.md).
+
 ## 2026.12.08.25 — Hide results by resource type and confidence
 
 The Dependency Map can hide selected types and confidence levels in Diagram, List, and the affected-component rows. See the [release notes](docs/releases/2026.12.08.25.md).

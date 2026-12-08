@@ -933,11 +933,18 @@ export function createDependencyMap(root, {selectComponent, containerIconURL}) {
     zoomIn.disabled = !selection || scale >= maxMapScale;
   }
 
-  function renderTopology() {
+  function renderTopology({reflow = false} = {}) {
     viewport.cancelDrag();
     setVisibility();
     const filter = {confidence: confidence.value, relation: relation.value};
+    const previousNodes = projection?.nodes;
     projection = projectMap(index, edges, selection, filter, trace, highlights, isResultHidden);
+    const layoutChanged = reflow && previousNodes && (previousNodes.size !== projection.nodes.size
+      || [...projection.nodes].some(([id, {layer}]) => previousNodes.get(id)?.layer !== layer));
+    if (layoutChanged) {
+      slots.clear();
+      viewport.reset();
+    }
     controls.clear();
     diagramCards.clear();
     diagramConnections.clear();
@@ -1065,7 +1072,7 @@ export function createDependencyMap(root, {selectComponent, containerIconURL}) {
       trace = null;
       if (inspection?.type === 'impact') inspection = {type: 'node', key: selection};
     }
-    renderTopology();
+    renderTopology({reflow: true});
   }
 
   for (const control of modeButtons) {
@@ -1087,7 +1094,7 @@ export function createDependencyMap(root, {selectComponent, containerIconURL}) {
   });
   overviewPrevious.addEventListener('click', () => changeOverviewPage(-1));
   overviewNext.addEventListener('click', () => changeOverviewPage(1));
-  for (const input of [confidence, relation]) input.addEventListener('change', renderTopology);
+  for (const input of [confidence, relation]) input.addEventListener('change', () => renderTopology({reflow: true}));
   zoomOut.addEventListener('click', () => viewport.zoomBy(0.8));
   zoomIn.addEventListener('click', () => viewport.zoomBy(1.25));
   find('map-fit').addEventListener('click', () => {
