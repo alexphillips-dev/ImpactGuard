@@ -129,7 +129,7 @@ with tarfile.open(archive, "r:xz") as package:
         source = (root / "integrations/unraid7/web" / name).read_bytes().replace(b"\r\n", b"\n")
         if package.extractfile(f"{web}/{name}").read() != source:
             raise SystemExit(f"Packaged {name} differs from the reviewed source")
-    source_icon = (root / "integrations/unraid7/web/images/impactguard.png").read_bytes()
+    source_icon = (static / "impactguard.png").read_bytes()
     if not source_icon.startswith(b"\x89PNG\r\n\x1a\n") or package.extractfile(f"{web}/images/impactguard.png").read() != source_icon:
         raise SystemExit("Packaged Plugins tab icon differs from the source PNG")
     page = package.extractfile(f"{web}/ImpactGuard.page").read()

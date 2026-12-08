@@ -157,18 +157,25 @@ function json(response, data, status = 200, headers = {}) {
 
 const browserAssets = new Set([
   '/app.js', '/explorer.js', '/presentation.js', '/diagnostics.js', '/map.js', '/map-model.js', '/map-viewport.js',
-  '/comparison.js', '/backend-text.js', '/i18n.js', '/styles.css',
+  '/comparison.js', '/backend-text.js', '/i18n.js', '/styles.css', '/impactguard.png',
 ]);
+const nativeShieldPath = '/plugins/impactguard/images/impactguard.png';
 const localeManifest = JSON.parse(await readFile(new URL('locales/manifest.json', assets), 'utf8'));
 const localeAssets = new Set(['/locales/manifest.json',
   ...Object.values(localeManifest).map(({tag}) => `/locales/${tag}.json`)]);
 
 async function serveBrowserAsset(pathname, response) {
+  if (pathname === nativeShieldPath) pathname = '/impactguard.png';
   const isLocale = localeAssets.has(pathname);
   if (!isLocale && !browserAssets.has(pathname)) return false;
   const body = await readFile(new URL(pathname.slice(1), assets));
-  const contentType = isLocale ? 'application/json' : pathname.endsWith('.css') ? 'text/css' : 'text/javascript';
-  response.writeHead(200, {'Content-Type': `${contentType}; charset=utf-8`});
+  const contentType = {
+    '.json': 'application/json; charset=utf-8',
+    '.css': 'text/css; charset=utf-8',
+    '.js': 'text/javascript; charset=utf-8',
+    '.png': 'image/png',
+  }[pathname.slice(pathname.lastIndexOf('.'))];
+  response.writeHead(200, {'Content-Type': contentType});
   response.end(body);
   return true;
 }
@@ -176,7 +183,8 @@ async function serveBrowserAsset(pathname, response) {
 function nativePage(html) {
   return html.replace('data-api-gateway=""', 'data-api-gateway="/gateway"')
     .replace('data-refresh-action=""', 'data-refresh-action="/gateway"')
-    .replace('data-csrf-token=""', 'data-csrf-token="fixture-csrf-token"');
+    .replace('data-csrf-token=""', 'data-csrf-token="fixture-csrf-token"')
+    .replace('src="./impactguard.png"', `src="${nativeShieldPath}"`);
 }
 
 test('the Unraid navigation icon replaces fallback glyphs only for the ImpactGuard tab', {timeout: 25_000}, async t => {
@@ -386,8 +394,12 @@ function readTheme() {
       contrast: contrast(rgb(style.stroke), surfaces['#map-diagram']),
     };
   });
+  const logo = app.querySelector('.brand img.mark');
+  assertElement(logo);
+  const {width, height} = logo.getBoundingClientRect();
   return {
     scheme: getComputedStyle(app).colorScheme, surfaces, checks, links, kinds,
+    logo: {path: new URL(logo.currentSrc).pathname, alt: logo.getAttribute('alt'), width, height, fit: getComputedStyle(logo).objectFit},
     browser: matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light',
     overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
     list,
@@ -462,7 +474,10 @@ test('the four stock Unraid themes drive the complete workspace palette', {timeo
     await cdp('Page.navigate', {url: `${address}/${name}`});
     await until(() => evaluate(`document.documentElement.dataset.themeFixture === ${JSON.stringify(name)} &&
       document.querySelector('#selected-badge')?.textContent === 'Cache apps'`), `${name} workspace did not load`);
+    await until(() => evaluate("document.querySelector('.brand img.mark')?.naturalWidth > 0"), `${name} sidebar shield did not load`);
     const desktop = await measure();
+    const logoPath = Object.hasOwn(expected, 'injected') ? nativeShieldPath : '/impactguard.png';
+    assert.deepEqual(desktop.logo, {path: logoPath, alt: '', width: 30, height: 30, fit: 'contain'}, name);
     assert.equal(desktop.browser, expected.browser, name);
     if (expected.scheme) assert.equal(desktop.scheme, expected.scheme, name);
     else assert.match(desktop.scheme, /^(light|dark)$/, name);
@@ -495,6 +510,7 @@ test('the four stock Unraid themes drive the complete workspace palette', {timeo
       await resize(390);
       await until(() => evaluate("!document.querySelector('#graph-alternative').hidden"), `${name} did not switch to List at phone width`);
       const phone = await measure();
+      assert.deepEqual(phone.logo, {...desktop.logo, width: 24, height: 24}, name);
       assert.equal(phone.scheme, desktop.scheme, name);
       assert.equal(phone.overflow, 0, `${name} overflows phone`);
     }
@@ -665,7 +681,8 @@ test('impact explorer works with Chromium and the native gateway contract', {tim
   assert.match(await state("document.querySelector('#coverage-list').textContent"), /partial/);
   assert.match(await state("document.querySelector('#coverage-list').textContent"), /VM Manager disabled/);
   assert.match(await state("document.querySelector('#snapshot-freshness').textContent"), /Captured/);
-  assert.equal(await state("document.querySelectorAll('#impactguard-app img, #results-content svg').length"), 0);
+  assert.deepEqual(await state("Array.from(document.querySelectorAll('#impactguard-app img'), img => img.getAttribute('src'))"), [nativeShieldPath]);
+  assert.equal(await state("document.querySelectorAll('#results-content svg').length"), 0);
   assert.match(await state("document.querySelector('.impact-row').textContent"), /<img src=x>/);
   assert.equal(await state("document.querySelectorAll('[marker-end]').length"), 1);
   await evaluate(`document.querySelector('[data-map-mode="list"]').click()`);

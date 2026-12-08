@@ -56,7 +56,7 @@ source_dir=integrations/unraid7/web
 static_dir=internal/server/static
 template=integrations/unraid7/impactguard.plg.in
 native_sources=("$source_dir/ImpactGuard.page" "$source_dir/ImpactGuardNavigation.page" "$source_dir/api.php" "$source_dir/bridge.php" "$source_dir/i18n.php" "$source_dir/README.md")
-icon="$source_dir/images/impactguard.png"
+icon="$static_dir/impactguard.png"
 for source in LICENSE "$template" "$static_dir/index.html" "$static_dir/impactguard.svg" "$static_dir/navigation.css" "$static_dir/locales/manifest.json" "$icon" "${native_sources[@]}"; do
     if [[ ! -f $source || -L $source ]]; then
         printf 'Missing or invalid package source: %s\n' "$source" >&2

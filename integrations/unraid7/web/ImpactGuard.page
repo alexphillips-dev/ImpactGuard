@@ -34,6 +34,7 @@ $igTheme = in_array($igTheme, ['black', 'white', 'azure', 'gray'], true) ? $igTh
 $igLocale = ig_locale();
 $igTag = ig_escape($igLocale['tag']);
 $igMarkup = strtr(ig_localize_markup($igBody[1]), [
+    'src="./impactguard.png"' => 'src="' . IG_WEB_ROOT . '/images/impactguard.png"',
     'data-api-gateway=""' => 'data-api-gateway="' . $igApi . '"',
     'data-refresh-action=""' => $igEscapedToken !== '' ? 'data-refresh-action="' . $igApi . '?route=refresh"' : 'data-refresh-action=""',
     'data-csrf-token=""' => 'data-csrf-token="' . $igEscapedToken . '"',

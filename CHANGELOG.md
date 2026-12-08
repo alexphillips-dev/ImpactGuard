@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026.12.08.15 — Shield logo in the ImpactGuard sidebar
+
+The ImpactGuard sidebar shows the shield logo beside the plugin name. See the [release notes](docs/releases/2026.12.08.15.md).
+
 ## 2026.12.08.14 — ImpactGuard shield and description on the Plugins tab
 
 Unraid’s installed Plugins list shows the ImpactGuard shield logo and a short description. See the [release notes](docs/releases/2026.12.08.14.md).

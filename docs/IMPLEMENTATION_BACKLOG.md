@@ -137,6 +137,7 @@
 ### IG-019 — Unraid 7 native adapter and packaging
 
 - [x] Show the ImpactGuard shield and description in Unraid’s installed Plugins list using package-owned assets.
+- [x] Use the same shield artwork in the ImpactGuard sidebar.
 - [ ] Authenticated WebGUI integration, permissions, read-only backend isolation, CSRF posture, secure same-origin proxy.
 - [x] Dev package uses the native authenticated PHP gateway, fixed local worker, privilege drop and versioned browser assets.
 - [x] Register ImpactGuard in the native main navigation and use the same route for the plugin launch link.
