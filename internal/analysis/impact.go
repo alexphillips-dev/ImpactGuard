@@ -114,7 +114,7 @@ type visitKey struct {
 }
 
 type dependencyTrace struct {
-	direct   []*model.Edge
+	incoming map[string][]*model.Edge
 	affected map[string]*pathState
 }
 
@@ -222,7 +222,7 @@ func analyze(g model.Graph, selectedID, scenario string) (Report, dependencyTrac
 	sort.Strings(report.Warnings)
 	report.Warnings = slices.Compact(report.Warnings)
 	scoreRisk(&report, ordered, nodes, definition, report.CoverageState != "complete")
-	return report, dependencyTrace{direct: reverse[selected.ID], affected: found}, nil
+	return report, dependencyTrace{incoming: reverse, affected: found}, nil
 }
 
 func hopForEdge(edge *model.Edge) Hop {

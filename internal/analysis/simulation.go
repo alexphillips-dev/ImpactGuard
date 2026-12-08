@@ -67,16 +67,16 @@ func SimulateWithStorageVerification(g model.Graph, selectedID, action string, i
 		return Simulation{}, fmt.Errorf("unsupported simulation action %q", action)
 	}
 	assessment := ""
-	var protectedPool string
+	var assessedPool string
 	if definition.kind == "disk" {
-		assessment, protectedPool = assessSimulationStorage(g, selectedID, action, includeStorageVerification)
+		assessment, assessedPool = assessSimulationStorage(g, selectedID, action, includeStorageVerification)
 	}
-	if protectedPool != "" {
+	if assessment == "pool_expected_available" {
 		// A supported redundant layout can tolerate the selected member
 		// loss. Preserve the captured graph and exclude just this path from
 		// the simulated failure traversal.
 		g.Edges = slices.DeleteFunc(slices.Clone(g.Edges), func(edge model.Edge) bool {
-			return edge.From == protectedPool && edge.To == selectedID && edge.Relation == "pool_member"
+			return edge.From == assessedPool && edge.To == selectedID && edge.Relation == "pool_member"
 		})
 	}
 	report, trace, err := analyze(g, selectedID, definition.scenario)
@@ -93,8 +93,14 @@ func SimulateWithStorageVerification(g model.Graph, selectedID, action string, i
 		StorageAssessment:     assessment,
 	}
 	var verifiedPaths map[string]PoolPathVerification
-	if includeStorageVerification && action == "offline_pool" {
-		verifiedPaths = poolPathVerifications(g, trace.direct, selectedID)
+	lostPool := ""
+	if action == "offline_pool" {
+		lostPool = selectedID
+	} else if assessment == "pool_expected_unavailable" {
+		lostPool = assessedPool
+	}
+	if includeStorageVerification && lostPool != "" {
+		verifiedPaths = poolPathVerifications(g, trace.incoming[lostPool], lostPool)
 		for _, path := range verifiedPaths {
 			simulation.StorageVerification = append(simulation.StorageVerification, path)
 		}
@@ -106,11 +112,32 @@ func SimulateWithStorageVerification(g model.Graph, selectedID, action string, i
 	// Removal assumes the slot is absent from the resulting configuration.
 	conditional := action == "fail_disk" && assessment != "pool_expected_unavailable" ||
 		action == "remove_disk" && report.Selected.Attributes["storage_device_class"] == "pool_member"
+	verifiedImpact := make(map[string]bool)
+	verifiedLinks := make(map[Hop]bool)
+	for id, proof := range verifiedPaths {
+		if proof.FilesOnPool == 0 {
+			continue
+		}
+		verifiedImpact[id] = true
+		verifiedLinks[Hop{From: id, To: lostPool, Relation: "hosted_on", Confidence: "inferred"}] = true
+		for _, edge := range trace.incoming[id] {
+			if _, affected := trace.affected[edge.From]; !affected || edge.Confidence != "observed" {
+				continue
+			}
+			switch edge.Relation {
+			case "mounts", "disk_on", "reads_from", "hosted_on":
+				// The recorded consumer loses access to these files. A
+				// partial loss does not establish a downstream outage.
+				verifiedImpact[edge.From] = true
+				verifiedLinks[hopForEdge(edge)] = true
+			}
+		}
+	}
 	relationships := make(map[Hop]string)
 	visited := make(map[*pathState]bool)
 	for id, path := range trace.affected {
 		state := simulatedPathState(path, conditional)
-		if state == "uncertain" && verifiedPaths[id].FilesOnPool > 0 {
+		if state == "uncertain" && verifiedImpact[id] {
 			state = "partial"
 		}
 		simulation.Components = append(simulation.Components, SimulationComponent{ID: id, State: state})
@@ -123,13 +150,14 @@ func SimulateWithStorageVerification(g model.Graph, selectedID, action string, i
 			}
 		}
 	}
-	for _, edge := range trace.direct {
+	for _, edge := range trace.incoming[selectedID] {
 		if allowed, _ := impactRelation(edge.Relation, definition.scenario, definition.kind, true); allowed {
-			state := simulatedConnectionState(edge, conditional)
-			if isInferredPoolBacking(edge) && verifiedPaths[edge.From].FilesOnPool > 0 {
-				state = "partial"
-			}
-			relationships[hopForEdge(edge)] = state
+			relationships[hopForEdge(edge)] = simulatedConnectionState(edge, conditional)
+		}
+	}
+	for hop := range verifiedLinks {
+		if state := relationships[hop]; state == "" || state == "uncertain" {
+			relationships[hop] = "partial"
 		}
 	}
 	if definition.kind == "container" {
@@ -233,7 +261,7 @@ func assessSimulationStorage(g model.Graph, selectedID, action string, include b
 				return "pool_expected_available", poolID
 			}
 		case "unavailable":
-			return "pool_expected_unavailable", ""
+			return "pool_expected_unavailable", poolID
 		}
 		break
 	}

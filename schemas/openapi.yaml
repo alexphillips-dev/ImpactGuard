@@ -367,7 +367,7 @@ components:
               enum: [pool_expected_available, pool_expected_unavailable, pool_outcome_unknown, array_slot_emulated]
             storage_verification:
               type: array
-              description: File-placement observations available for the selected pool outage.
+              description: File-placement observations available for a pool outage or a member failure expected to take the pool offline.
               items: {$ref: '#/components/schemas/PoolPathVerification'}
     PoolPathVerification:
       type: object

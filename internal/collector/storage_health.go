@@ -247,6 +247,11 @@ func readPoolTopology(ctx context.Context, volume storageVolume, slots []poolSlo
 		if !ok {
 			return poolTopology{}, false
 		}
+		if topology.expected == 1 && topology.health != "degraded" {
+			// Losing the sole filesystem device is fatal to availability
+			// regardless of metadata duplication or readable I/O counters.
+			topology.members[0].outcome = "unavailable"
+		}
 		profiles, err := run(ctx, "/sbin/btrfs", "filesystem", "df", "--raw", volume.mountPoint)
 		if err != nil {
 			return topology, true
@@ -269,10 +274,7 @@ func readPoolTopology(ctx context.Context, volume storageVolume, slots []poolSlo
 		topology.health = "healthy"
 		for i := range topology.members {
 			topology.members[i].health = "healthy"
-			switch {
-			case topology.expected == 1 && profile != "unknown":
-				topology.members[i].outcome = "unavailable"
-			case redundantMinimum > 0 && topology.expected >= redundantMinimum:
+			if redundantMinimum > 0 && topology.expected >= redundantMinimum {
 				topology.members[i].outcome = "available"
 			}
 		}

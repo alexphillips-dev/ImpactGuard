@@ -199,13 +199,16 @@ test('native activity refreshes new captures without changing a pinned plan and 
   const disk = {id: 'device:member', kind: 'disk', name: 'Fixture pool member',
     attributes: {storage_device_class: 'pool_member', storage_smart: 'passed', storage_smart_observed_at: capture}};
   const files = {id: 'path:files', kind: 'storage_path', name: '/mnt/user/example/files'};
+  const app = {id: 'container:app', kind: 'container', name: 'Fixture app'};
   const backing = {...edge, from: files.id, to: pool.id, relation: 'hosted_on', confidence: 'inferred'};
   const membership = {...edge, from: pool.id, to: disk.id, relation: 'pool_member'};
-  const graph = {...initialGraph, nodes: [pool, files, disk], edges: [backing, membership]};
+  const mount = {...edge, from: app.id, to: files.id, relation: 'mounts'};
+  const graph = {...initialGraph, nodes: [pool, files, disk, app], edges: [backing, membership, mount]};
   const firstID = 'a'.repeat(64);
   let snapshotID = firstID;
   let mover = 'idle';
   let pending = false;
+  let poolSurvives = true;
   const streams = new Set();
   const signal = () => { for (const stream of streams) stream.write('data: ready\n\n'); };
   let initialCaptures = 0;
@@ -259,6 +262,15 @@ test('native activity refreshes new captures without changing a pinned plan and 
       case 'planner': {
         if (url.searchParams.get('snapshot') !== snapshotID) return json(response, {code: 'snapshot_changed'}, 409, headers);
         if (url.searchParams.get('node') === disk.id) {
+          if (!poolSurvives) {
+            return json(response, {snapshot_id: snapshotID, action: 'fail_disk', storage_assessment: 'pool_expected_unavailable',
+              report: {selected: disk, impacts: [], coverage_state: 'partial'},
+              components: [{id: pool.id, state: 'affected'}, ...[files, app].map(({id}) => ({id, state: 'partial'}))],
+              relationships: [{...membership, state: 'broken'}, {...backing, state: 'partial'}, {...mount, state: 'partial'}],
+              storage_verification: [{path_id: files.id, observed_at: capture, files_on_pool: 2,
+                files_elsewhere: 1, multiple_locations: 0, unverified: 0, complete: true}],
+            }, 200, headers);
+          }
           return json(response, {snapshot_id: snapshotID, action: 'fail_disk', storage_assessment: 'pool_expected_available',
             report: {selected: disk, impacts: [], coverage_state: 'complete'}, components: [], relationships: [],
           }, 200, headers);
@@ -282,8 +294,9 @@ test('native activity refreshes new captures without changing a pinned plan and 
   const {cdp, evaluate, runtimeErrors} = await launchBrowser(t);
   const text = id => evaluate(`document.getElementById(${JSON.stringify(id)}).textContent`);
   const click = selector => evaluate(`document.querySelector(${JSON.stringify(selector)}).click()`);
+  await cdp('Emulation.setDeviceMetricsOverride', {width: 1440, height: 1000, deviceScaleFactor: 1, mobile: false});
   await cdp('Page.navigate', {url: `http://127.0.0.1:${server.address().port}/`});
-  await until(async () => streams.size > 0 && initialCaptures === 1 && (await text('node-count')) === '3', 'Native workspace did not start');
+  await until(async () => streams.size > 0 && initialCaptures === 1 && (await text('node-count')) === '4', 'Native workspace did not start');
   await click('#planner-tab');
   await click('[data-planner-action=offline_pool]');
   await until(async () => (await text('planner-summary')).includes('1 path with verified file impact'), 'Initial storage proof missing');
@@ -313,6 +326,15 @@ test('native activity refreshes new captures without changing a pinned plan and 
   await click('[data-planner-action=fail_disk]');
   await until(async () => (await text('planner-summary')).includes('expected to remain available'), 'Planner omitted the qualified pool member forecast');
   assert.match(await text('planner-map-evidence'), /Cached SMART status.*Passed.*SMART observed at/s);
+  poolSurvives = false;
+  await click('#planner-reset');
+  await click('[data-planner-action=fail_disk]');
+  await until(async () => (await text('planner-summary')).includes('expected to make the pool unavailable'), 'Planner omitted the pool-loss forecast');
+  assert.match(await text('planner-summary'), /1 path with verified file impact/);
+  const appCard = '#planner-network-plot [data-node-id="container:app"]';
+  assert.equal(await evaluate(`document.querySelector(${JSON.stringify(appCard)}).dataset.simulationState`), 'partial');
+  await evaluate(`document.querySelector(${JSON.stringify(appCard)}).dispatchEvent(new MouseEvent('click', {bubbles: true}))`);
+  assert.match(await text('planner-map-evidence'), /Storage file verification.*\/mnt\/user\/example\/files.*Files found only on this pool2/s);
   assert.equal(queuedCaptures, 1);
   assert.equal(initialCaptures, 1, 'Change events should not initiate browser captures');
   assert.deepEqual(runtimeErrors, []);
@@ -1736,8 +1758,8 @@ test('Planner previews one action on a pinned capture and keeps the evidence and
             path: [sharePath.id, pool.id], hops, evidence: poolBacking.evidence});
           const body = {action, snapshot_id: snapshot, report, storage_outcome_unknown: false,
             components: [{id: sharePath.id, state: pathState},
-              ...[container, peer].map(({id}) => ({id, state: 'uncertain'}))],
-            relationships: [connection(poolBacking, pathState), connection(shareMount, 'uncertain'), connection(client, 'uncertain')]};
+              {id: container.id, state: pathState}, {id: peer.id, state: 'uncertain'}],
+            relationships: [connection(poolBacking, pathState), connection(shareMount, pathState), connection(client, 'uncertain')]};
           if (verified) body.storage_verification = [{path_id: sharePath.id, observed_at: capture,
             files_on_pool: 3, files_elsewhere: 4, multiple_locations: 2, unverified: 1, complete: false}];
           return json(response, {data: body}, 200, headers);
@@ -1782,7 +1804,7 @@ test('Planner previews one action on a pinned capture and keeps the evidence and
   const bounds = selector => evaluate(`${query(selector)}.getBoundingClientRect().toJSON()`);
   const fileVerification = '#planner-map-evidence [data-evidence-section="file-verification"]';
   const fileCounts = () => evaluate(`Array.from(${query(fileVerification)}.querySelectorAll('dl > div'),
-    row => [row.querySelector('dt').textContent, row.querySelector('dd').textContent]).slice(0, 4)`);
+    row => [row.querySelector('dt').textContent, row.querySelector('dd').textContent]).slice(-5, -1)`);
 
   await cdp('Emulation.setDeviceMetricsOverride', {width: 1440, height: 1000, deviceScaleFactor: 1, mobile: false});
   await cdp('Page.navigate', {url: `http://127.0.0.1:${server.address().port}/`});
@@ -1801,8 +1823,8 @@ test('Planner previews one action on a pinned capture and keeps the evidence and
   assert.equal(await attribute(arrow(poolBacking), 'data-confidence'), 'inferred');
   assert.equal(await read(`${arrow(poolBacking)} .map-simulation-glyph text`), '◐');
   assert.equal(await available(`${arrow(poolBacking)} .edge-break-tail`), false);
-  assert.equal(await attribute(card(container.id), 'data-simulation-state'), 'uncertain');
-  assert.match(await read('#planner-summary'), /2 components with uncertain impact.*1 path with verified file impact/s);
+  assert.equal(await attribute(card(container.id), 'data-simulation-state'), 'partial');
+  assert.match(await read('#planner-summary'), /1 component with uncertain impact.*1 path with verified file impact/s);
   await click(arrow(poolBacking));
   const expectedCounts = [
     ['Files found only on this pool', '3'],
@@ -1891,7 +1913,7 @@ test('Planner previews one action on a pinned capture and keeps the evidence and
   assert.deepEqual(await optionValues('#planner-target'), [disk.id]);
   await click(action('fail_disk'));
   await waitForPreview();
-  assert.equal(await attribute(card(disk.id), 'data-simulation-state'), 'uncertain');
+  assert.equal(await attribute(card(disk.id), 'data-simulation-state'), 'unavailable');
   assert.equal(await attribute(arrow(backing), 'data-simulation-state'), 'uncertain');
   assert.equal(await read(`${arrow(backing)} .map-simulation-glyph text`), '?');
   assert.match(await read('#planner-summary'), /3 components with uncertain impact.*emulation/s);
@@ -1899,7 +1921,7 @@ test('Planner previews one action on a pinned capture and keeps the evidence and
   const beforeFilterChange = requests.length;
   await choose('#planner-kind', '');
   assert.equal(await selectValue('#planner-target'), disk.id);
-  assert.equal(await attribute(card(disk.id), 'data-simulation-state'), 'uncertain');
+  assert.equal(await attribute(card(disk.id), 'data-simulation-state'), 'unavailable');
   await click('#planner-undo');
   assert.equal(await selectValue('#planner-kind'), 'disk');
   assert.equal(requests.length, beforeFilterChange, 'Changing only the filter must keep the current preview');

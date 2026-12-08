@@ -76,6 +76,7 @@ func btrfsTestCounters() string {
 }
 
 func TestBtrfsStorageTopologyRequiresAllProfilesAndCurrentCounters(t *testing.T) {
+	singleDevice := "Total devices 1 FS bytes used 1\n devid 1 size 1073741824 used 67108864 path /dev/sdb1\n"
 	tests := []struct {
 		name, show, profiles, stats, health, profile, outcome string
 	}{
@@ -85,6 +86,7 @@ func TestBtrfsStorageTopologyRequiresAllProfilesAndCurrentCounters(t *testing.T)
 		{"missing system", btrfsHealthyShow, strings.Replace(btrfsHealthyProfiles, "System, RAID1: total=8388608, used=4096\n", "", 1), btrfsTestCounters(), "healthy", "unknown", ""},
 		{"read errors", btrfsHealthyShow, btrfsHealthyProfiles, strings.Replace(btrfsTestCounters(), "read_io_errs 0", "read_io_errs 1", 1), "warning", "raid1", ""},
 		{"missing array member", strings.Replace(btrfsHealthyShow, "devid    2 size 1073741824 used 67108864 path /dev/sdc1", "*** Some devices missing", 1), btrfsHealthyProfiles, "", "degraded", "raid1", ""},
+		{"one device with incomplete health", singleDevice, "", "", "unknown", "unknown", "unavailable"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -97,6 +99,9 @@ func TestBtrfsStorageTopologyRequiresAllProfilesAndCurrentCounters(t *testing.T)
 				case "filesystem show":
 					return []byte(tc.show), nil
 				case "filesystem df":
+					if tc.profiles == "" {
+						return nil, errors.New("profiles unavailable in fixture")
+					}
 					return []byte(tc.profiles), nil
 				case "device stats":
 					return []byte(tc.stats), nil

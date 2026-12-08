@@ -127,7 +127,7 @@ export function createPlanner(root, {request, reloadSnapshot, containerIconURL})
     if (!preview) return;
     const affected = preview.components.filter(node => node.state === 'affected').length;
     const uncertain = preview.components.filter(node => node.state === 'uncertain').length;
-    const verified = preview.components.filter(node => node.state === 'partial').length;
+    const verified = preview.storage_verification?.filter(path => path.files_on_pool > 0).length ?? 0;
     const counts = element('div', undefined, 'planner-counts');
     counts.append(
       element('span', p('{count} potentially affected component', '{count} potentially affected components', affected)),

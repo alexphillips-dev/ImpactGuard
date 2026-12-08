@@ -67,8 +67,9 @@ function evidenceSection(key, title, ...children) {
   return section;
 }
 
-function fileVerificationSection(verification) {
+function fileVerificationSection(verification, pathName) {
   const fields = [
+    [kindLabel('storage_path'), pathName],
     [t('Files found only on this pool'), number(verification.files_on_pool)],
     [t('Files verified on other storage'), number(verification.files_elsewhere)],
     [t('Files with multiple reported locations'), number(verification.multiple_locations)],
@@ -715,8 +716,11 @@ export function createDependencyMap(root, {
           : t('This connection carries a dependency on the simulated change.');
       content.append(evidenceSection('simulation', simulation.label, element('p', description, 'map-evidence-note')));
     }
-    if (edge.to === selection && edge.relation === 'hosted_on' && verifiedPaths.has(edge.from)) {
-      content.append(fileVerificationSection(verifiedPaths.get(edge.from)));
+    const backing = edge.relation === 'hosted_on' && (state === 'partial' || edge.to === selection) && verifiedPaths.get(edge.from);
+    const consumption = state === 'partial' && verifiedPaths.get(edge.to);
+    if (backing || consumption) {
+      const proof = backing || consumption;
+      content.append(fileVerificationSection(proof, nodeName(index.nodes.get(proof.path_id))));
     }
     const endpoints = element('dl', undefined, 'map-evidence-endpoints map-inspector-actions');
     for (const [label, id] of [[t('From'), edge.from], [t('To'), edge.to]]) {
@@ -760,6 +764,20 @@ export function createDependencyMap(root, {
     parent.append(evidenceSection(section, t('{label} ({count})', {label: title, count: links.length}), list));
   }
 
+  function appendFileEvidence(content, id) {
+    const direct = verifiedPaths.get(id);
+    if (direct) content.append(fileVerificationSection(direct));
+    const listed = new Set();
+    for (const edge of index.connected.get(id) ?? []) {
+      if (edge.from !== id || listed.has(edge.to) || simulatedEdges.get(edgeKey(edge)) !== 'partial') continue;
+      const verification = verifiedPaths.get(edge.to);
+      if (verification) {
+        listed.add(edge.to);
+        content.append(fileVerificationSection(verification, nodeName(index.nodes.get(edge.to))));
+      }
+    }
+  }
+
   function renderNodeEvidence(node) {
     const content = document.createDocumentFragment();
     const connected = index.connected.get(node.id) ?? [];
@@ -774,7 +792,7 @@ export function createDependencyMap(root, {
     const state = simulatedNodes.get(node.id);
     if (state) tags.push(simulationBadge(state));
     content.append(evidenceIdentity(componentName(node), node.kind, tags));
-    if (verifiedPaths.has(node.id)) content.append(fileVerificationSection(verifiedPaths.get(node.id)));
+    appendFileEvidence(content, node.id);
     const actions = element('div', undefined, 'map-inspector-actions');
     if (node.kind === 'container' || node.kind === 'docker_template') {
       const relatedKind = node.kind === 'container' ? 'docker_template' : 'container';
@@ -824,7 +842,7 @@ export function createDependencyMap(root, {
     const state = simulatedNodes.get(impact.id);
     if (state) badges.push(simulationBadge(state));
     content.append(evidenceIdentity(name, affected?.kind, badges));
-    if (verifiedPaths.has(impact.id)) content.append(fileVerificationSection(verifiedPaths.get(impact.id)));
+    appendFileEvidence(content, impact.id);
     if (impact.mechanism || impact.assumption) {
       const details = evidenceSection('assessment', t('Potential impact'));
       if (impact.mechanism) details.append(element('p', kindLabel(impact.mechanism)));
@@ -1160,7 +1178,7 @@ export function createDependencyMap(root, {
     clearSimulation();
     if (value?.report.selected.id === selection) {
       simulation = value;
-      if (value.action === 'offline_pool' && Array.isArray(value.storage_verification)) {
+      if (Array.isArray(value.storage_verification)) {
         for (const result of value.storage_verification) {
           if (index.nodes.get(result?.path_id)?.kind === 'storage_path') verifiedPaths.set(result.path_id, result);
         }
@@ -1172,7 +1190,7 @@ export function createDependencyMap(root, {
         const key = edgeKey(edge);
         if (edges.has(key) && ['broken', 'affected', 'uncertain', 'partial'].includes(edge.state)) simulatedEdges.set(key, edge.state);
       }
-      const selectedState = {remove_container: 'removed', remove_disk: 'removed', fail_disk: 'uncertain'};
+      const selectedState = {remove_container: 'removed', remove_disk: 'removed'};
       simulatedNodes.set(selection, selectedState[value.action] ?? 'unavailable');
     }
     setReport(simulation?.report, simulation?.capture_freshness);

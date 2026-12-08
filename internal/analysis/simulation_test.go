@@ -96,13 +96,13 @@ func TestSimulatePoolVerifiesOnlyPartOfOrdinarySharePaths(t *testing.T) {
 		t.Fatalf("unexpected path verification: %+v", result.StorageVerification)
 	}
 	wantComponents := []SimulationComponent{
-		{"app", "uncertain"}, {"direct", "affected"}, {"mixed", "partial"}, {"surviving", "uncertain"},
+		{"app", "partial"}, {"direct", "affected"}, {"mixed", "partial"}, {"surviving", "uncertain"},
 	}
 	if !slices.Equal(result.Components, wantComponents) || result.Report.ObservedCount != 1 || result.Report.InferredCount != 3 {
-		t.Fatalf("partial file proof changed a whole-path or workload conclusion: %+v", result)
+		t.Fatalf("file proof did not reach the mount consumer without changing report confidence: %+v", result)
 	}
 	wantRelationships := []SimulationRelationship{
-		{Hop{"app", "mixed", "mounts", "observed"}, "uncertain"},
+		{Hop{"app", "mixed", "mounts", "observed"}, "partial"},
 		{Hop{"direct", "pool", "hosted_on", "observed"}, "broken"},
 		{Hop{"mixed", "pool", "hosted_on", "inferred"}, "partial"},
 		{Hop{"surviving", "pool", "hosted_on", "inferred"}, "uncertain"},

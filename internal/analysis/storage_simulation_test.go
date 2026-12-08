@@ -31,6 +31,15 @@ func TestSimulateStorageMemberOutcomes(t *testing.T) {
 					}},
 					{ID: "path", Name: "/mnt/cache_test/config", Kind: "storage_path"},
 					{ID: "app", Name: "test", Kind: "container"},
+					{ID: "share-path", Name: "/mnt/user/example/config", Kind: "storage_path", Attributes: map[string]string{
+						"storage_resolution": "virtual_share",
+						model.StorageFileVerificationAttribute: model.StorageFileVerification{
+							ObservedAt: observed, Verified: 3, Unverified: 1,
+							Pools: []model.StoragePoolFileCount{{PoolID: "pool", Files: 2}},
+						}.Encode(),
+					}},
+					{ID: "share-app", Name: "share app", Kind: "container"},
+					{ID: "client", Name: "app client", Kind: "service"},
 				},
 				Edges: []model.Edge{
 					{From: "pool", To: "member", Relation: "pool_member", Confidence: "observed", Evidence: []model.Evidence{{
@@ -38,6 +47,9 @@ func TestSimulateStorageMemberOutcomes(t *testing.T) {
 					}}},
 					{From: "path", To: "pool", Relation: "hosted_on", Confidence: "observed"},
 					{From: "app", To: "path", Relation: "mounts", Confidence: "observed"},
+					{From: "share-path", To: "pool", Relation: "hosted_on", Confidence: "inferred"},
+					{From: "share-app", To: "share-path", Relation: "mounts", Confidence: "observed"},
+					{From: "client", To: "share-app", Relation: "requires", Confidence: "observed"},
 				},
 				Coverage: []model.Coverage{
 					{Source: "unraid-storage", Status: "complete", ObservedAt: observed},
@@ -52,14 +64,20 @@ func TestSimulateStorageMemberOutcomes(t *testing.T) {
 			if err != nil || result.StorageAssessment != tc.expected || result.StorageOutcomeUnknown != (tc.expected == "pool_outcome_unknown") {
 				t.Fatalf("wrong simulation assessment: %+v, %v", result, err)
 			}
-			var poolState string
+			states := map[string]string{}
 			for _, affected := range result.Components {
-				if affected.ID == "pool" {
-					poolState = affected.State
-				}
+				states[affected.ID] = affected.State
 			}
-			if poolState != tc.poolState || graph.Edges[0].Relation != "pool_member" {
+			if states["pool"] != tc.poolState || graph.Edges[0].Relation != "pool_member" {
 				t.Fatalf("wrong pool overlay or altered captured graph: %+v", result.Components)
+			}
+			if tc.expected == "pool_expected_unavailable" {
+				statesOK := states["app"] == "affected" && states["share-path"] == "partial" && states["share-app"] == "partial" && states["client"] == "uncertain"
+				if !statesOK || len(result.StorageVerification) != 1 || result.StorageVerification[0].FilesOnPool != 2 {
+					t.Fatalf("pool loss did not distinguish direct backing, verified share files, and downstream uncertainty: %+v", result)
+				}
+			} else if len(result.StorageVerification) != 0 || states["share-app"] == "partial" {
+				t.Fatalf("file proof was applied without a demonstrated pool loss: %+v", result)
 			}
 			if tc.expected == "pool_expected_available" && (len(result.Components) != 0 || result.Report.ObservedCount != 0) {
 				t.Fatal("dependent path was simulated as lost despite verified redundancy")

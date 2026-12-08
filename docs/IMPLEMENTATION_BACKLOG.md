@@ -96,6 +96,7 @@
 - [x] Preview a container stop or removal, pool outage, or disk failure or removal on a pinned capture. Reuse the diagram and list, show severed and uncertain links, and support Undo, Reset plan, and explicit capture rebasing.
 - [x] Narrow Planner's component dropdown by captured resource type and keep the selection aligned with diagram navigation, Undo, and snapshot rebasing.
 - [x] Evaluate supported abrupt pool-member failure scenarios and show observed array emulation. Hold back new verification claims during storage changes.
+- [x] Carry verified pool file placement through an abrupt member failure and identify workloads with observed mounts that lose access to those files.
 - [ ] Model proposed replacement paths and evaluate multiple staged changes together.
 - **Accept:** changing port on proxy differs from failing cache pool; tables in phase spec pass.
 

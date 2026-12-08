@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026.12.08.34 — Trace cache disk loss to Docker mounts
+
+Planner carries verified file placement through a cache disk failure that would take its pool offline. One-device Btrfs pools can establish the loss of their only member even when health counters are unavailable. See the [release notes](docs/releases/2026.12.08.34.md).
+
 ## 2026.12.08.33 — Native Unraid activity and storage health
 
 Native events refresh affected inventory, and Planner uses observed storage topology and health for supported member failure scenarios. See the [release notes](docs/releases/2026.12.08.33.md).
