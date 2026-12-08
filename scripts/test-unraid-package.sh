@@ -3,17 +3,31 @@ set -euo pipefail
 
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 scan_vulnerabilities=false
-if [[ ${1:-} == --scan-vulnerabilities ]]; then
-    scan_vulnerabilities=true
-    shift
-fi
-if (( $# > 1 )); then
-    printf '%s\n' 'Usage: bash scripts/test-unraid-package.sh [--scan-vulnerabilities] [output directory]' >&2
+trust_key=
+allow_unsigned=false
+output=
+usage() {
+    printf '%s\n' 'Usage: bash scripts/test-unraid-package.sh [--scan-vulnerabilities] [--trust-key PEM | --allow-unsigned] [output directory]' >&2
     exit 2
-fi
-output=${1:-$root}
+}
+while (( $# )); do
+    case $1 in
+        --scan-vulnerabilities) scan_vulnerabilities=true ;;
+        --trust-key)
+            if (( $# < 2 )) || [[ -n $trust_key || $allow_unsigned == true ]]; then usage; fi
+            trust_key=$(realpath -e -- "$2")
+            shift
+            ;;
+        --allow-unsigned) [[ -z $trust_key ]] || usage; allow_unsigned=true ;;
+        -*) usage ;;
+        *) [[ -z $output ]] || usage; output=$1 ;;
+    esac
+    shift
+done
+output=${output:-$root}
 
-python3 - "$output" "$root" "$scan_vulnerabilities" <<'PY'
+OPENSSL_CONF=/dev/null python3 - "$output" "$root" "$scan_vulnerabilities" "$trust_key" "$allow_unsigned" <<'PY'
+import base64
 import hashlib
 import json
 import re
@@ -28,12 +42,42 @@ from pathlib import Path
 
 output, root = map(Path, sys.argv[1:3])
 scan_vulnerabilities = sys.argv[3] == "true"
+trust_key = sys.argv[4]
+allow_unsigned = sys.argv[5] == "true"
 base = "https://raw.githubusercontent.com/alexphillips-dev/ImpactGuard/dev"
 web = "usr/local/emhttp/plugins/impactguard"
 libexec = "usr/local/libexec/impactguard"
-installer = (output / "impactguard.plg").read_bytes()
-if b"<!DOCTYPE" in installer or b"@@VERSION@@" in installer or b"@@SHA256@@" in installer:
+manifest_file = output / "impactguard.plg"
+if not manifest_file.is_file() or manifest_file.is_symlink() or manifest_file.stat().st_size > 32768:
+    raise SystemExit("Invalid manifest file")
+installer = manifest_file.read_bytes()
+manifest_signature = output / "impactguard.plg.sig"
+signed = manifest_signature.exists() or manifest_signature.is_symlink()
+if signed and not trust_key:
+    raise SystemExit("An independently obtained --trust-key is required to verify this release")
+if not signed and (trust_key or not allow_unsigned):
+    raise SystemExit("The release manifest is unsigned. Use --allow-unsigned only for the compatibility dev lane")
+if b"<!DOCTYPE" in installer or re.search(rb"@@[A-Z0-9_]+@@", installer):
     raise SystemExit("Manifest contains unsupported XML declarations or unexpanded placeholders")
+
+def verify_signature(payload, signature):
+    if not signature.is_file() or signature.is_symlink() or signature.stat().st_size != 64:
+        raise SystemExit(f"Invalid Ed25519 signature file for {payload.name}")
+    result = subprocess.run([
+        "openssl", "pkeyutl", "-verify", "-pubin", "-inkey", trust_key,
+        "-rawin", "-sigfile", str(signature), "-in", str(payload),
+    ], capture_output=True)
+    if result.returncode != 0:
+        raise SystemExit(f"Signature does not match the enrolled release key for {payload.name}")
+
+if signed:
+    if not Path(trust_key).is_file() or Path(trust_key).stat().st_size > 4096:
+        raise SystemExit("Invalid trusted release key file")
+    key = subprocess.run(["openssl", "pkey", "-pubin", "-in", trust_key, "-outform", "DER"], capture_output=True)
+    if key.returncode != 0 or len(key.stdout) != 44 or key.stdout[:12] != bytes.fromhex("302a300506032b6570032100"):
+        raise SystemExit("The trusted release key must be an Ed25519 public key")
+    verify_signature(manifest_file, manifest_signature)
+
 manifest = xml.fromstring(installer)
 version = manifest.get("version", "")
 if re.fullmatch(r"\d{4}\.\d{2}\.\d{2}\.\d{2}", version) is None:
@@ -45,7 +89,7 @@ if manifest.tag != "PLUGIN" or any(
         "launch": "ImpactGuard",
         "icon": "impactguard.png",
         "min": "7.2.9",
-        "pluginURL": f"{base}/impactguard.plg",
+        "pluginURL": None if signed else f"{base}/impactguard.plg",
     }.items()
 ):
     raise SystemExit("Manifest identifies the wrong channel, system, or WebGUI entry")
@@ -72,10 +116,24 @@ with archive.open("rb") as stream:
     digest = hashlib.file_digest(stream, "sha256").hexdigest()
 if asset.findtext("SHA256") != digest:
     raise SystemExit("Manifest does not match the archive SHA-256")
-if archive.with_name(f"{archive_name}.sha256").read_text() != f"{digest}  {archive_name}\n":
+checksum = archive.with_name(f"{archive_name}.sha256")
+if checksum.read_bytes() != f"{digest}  {archive_name}\n".encode():
     raise SystemExit("Published checksum does not match the archive")
+archive_signature = checksum.with_suffix(".sha256.sig")
+embedded_signature = b""
+update_attribute = f' pluginURL="{base}/impactguard.plg"'.encode()
+if signed:
+    verify_signature(checksum, archive_signature)
+    embedded_signature = base64.b64encode(archive_signature.read_bytes())
+    update_attribute = b""
+elif archive_signature.exists() or archive_signature.is_symlink():
+    raise SystemExit("Unsigned manifest unexpectedly has a signed archive sidecar")
 template = (root / "integrations/unraid7/impactguard.plg.in").read_bytes()
-expected_installer = template.replace(b"@@VERSION@@", version.encode()).replace(b"@@SHA256@@", digest.encode())
+expected_installer = (template.replace(b"@@VERSION@@", version.encode())
+                      .replace(b"@@SHA256@@", digest.encode())
+                      .replace(b' pluginURL="@@UPDATE_URL@@"', update_attribute)
+                      .replace(b"@@ARCHIVE_SIG@@", embedded_signature)
+                      .replace(b"@@TRUST_MODE@@", b"signed" if signed else b"unsigned"))
 if installer != expected_installer:
     raise SystemExit("Packaged manifest differs from the reviewed installer template")
 
@@ -85,19 +143,20 @@ native_sources = {
     "api.php", "bridge.php", "native.php", "i18n.php", "dashboard.js", "README.md",
 }
 native_workers = {
-    "scripts/impactguard-capture", "scripts/impactguard-signal", "scripts/impactguard-notify", "scripts/impactguard-watch",
+    "scripts/impactguard-signal", "scripts/impactguard-notify", "scripts/impactguard-watch",
     "event/disks_mounted/impactguard", "event/unmounting_disks/impactguard", "event/docker_started/impactguard",
 }
 expected = {
     "install/slack-desc",
     f"{libexec}/impactguard",
+    f"{libexec}/install-verified",
     f"{libexec}/index.html",
     f"{libexec}/LICENSE",
     f"{libexec}/version",
     f"{web}/images/impactguard.png",
 }
 expected.update(f"{web}/{member}" for member in native_sources | native_workers)
-executable = {f"{libexec}/impactguard"} | {f"{web}/{worker}" for worker in native_workers}
+executable = {f"{libexec}/impactguard", f"{libexec}/install-verified"} | {f"{web}/{worker}" for worker in native_workers}
 assets_dir = f"{web}/assets/{version}"
 static_assets = {asset for asset in static.iterdir() if asset.suffix in {".js", ".css"}}
 static_assets.update({static / "impactguard.svg", static / "navigation.css"})
@@ -180,6 +239,10 @@ with tarfile.open(archive, "r:xz") as package:
             raise SystemExit(f"Packaged asset {relative} differs from the reviewed source")
     if package.extractfile(f"{libexec}/index.html").read() != (static / "index.html").read_bytes():
         raise SystemExit("Packaged browser document differs from the reviewed source")
+    helper = package.extractfile(f"{libexec}/install-verified").read()
+    if helper != (root / "integrations/unraid7/install-verified.sh").read_bytes():
+        raise SystemExit("Packaged verified install helper differs from the reviewed source")
+    subprocess.run(["bash", "-n"], input=helper, check=True)
     packaged_license = package.extractfile(f"{libexec}/LICENSE").read()
     repository_license = (root / "LICENSE").read_bytes().replace(b"\r\n", b"\n")
     if packaged_license != repository_license:
@@ -201,10 +264,15 @@ with tempfile.TemporaryDirectory(prefix="impactguard-package-check-") as work:
     subprocess.run([*builder, str(rebuilt)], check=True)
     if binary != rebuilt.read_bytes():
         raise SystemExit("Packaged binary differs from the reviewed Go source build")
+    for command in ("serve", "collect-docker"):
+        result = subprocess.run([str(rebuilt), command, "-help"], capture_output=True, timeout=5)
+        if result.returncode == 0 or b"available in the local development build" not in result.stderr:
+            raise SystemExit(f"Packaged binary unexpectedly exposes the development {command} entry point")
     if scan_vulnerabilities:
         packaged = Path(work) / "packaged-impactguard"
         packaged.write_bytes(binary)
         subprocess.run([*builder, "--scan-vulnerabilities", str(packaged)], check=True)
 
-print(f"Verified {archive_name}, SHA-256 {digest}, manifest lifecycle, and packaged source")
+trust = "independent Ed25519 signatures" if signed else "explicit unsigned compatibility mode"
+print(f"Verified {archive_name}, SHA-256 {digest}, {trust}, manifest lifecycle, and packaged source")
 PY

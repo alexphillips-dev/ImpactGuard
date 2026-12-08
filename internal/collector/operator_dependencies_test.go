@@ -103,6 +103,7 @@ func TestDecodeOperatorCatalogRejectsMalformedRulesAndBounds(t *testing.T) {
 		"invalid bytes": strings.Repeat(" ", maxOperatorCatalogBytes+1),
 		"unknown field": strings.Replace(catalog, "%s", `{"from":"a","to":"b","relation":"requires","secret":"example"}`, 1),
 		"duplicate key": strings.Replace(catalog, "%s", `{"from":"a","to":"b","relation":"requires","relation":"routes_to"}`, 1),
+		"Unicode alias": `{"verſion":1,"dependencies":[]}`,
 		"invalid name":  strings.Replace(catalog, "%s", `{"from":"a","to":"https://example.invalid","relation":"routes_to"}`, 1),
 		"invalid kind":  strings.Replace(catalog, "%s", `{"from":"a","to":"b","relation":"connects"}`, 1),
 		"self edge":     strings.Replace(catalog, "%s", `{"from":"a","to":"a","relation":"requires"}`, 1),

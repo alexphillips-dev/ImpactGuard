@@ -13,7 +13,22 @@ const CaptureStaleAfter = 15 * time.Minute
 // ObservationCurrent uses the same age and clock bounds for current assessments.
 func ObservationCurrent(when string, now time.Time) bool {
 	at, err := time.Parse(time.RFC3339, when)
-	return err == nil && !at.After(now) && now.Sub(at) < CaptureStaleAfter
+	return err == nil && ObservationState(at, now, false) == "current"
+}
+
+// ObservationState applies the common clock and freshness bounds while
+// retaining the reason current evidence could not be used.
+func ObservationState(at, now time.Time, stale bool) string {
+	switch {
+	case at.IsZero():
+		return "malformed"
+	case at.After(now):
+		return "future"
+	case stale || now.Sub(at) >= CaptureStaleAfter:
+		return "stale"
+	default:
+		return "current"
+	}
 }
 
 func snapshotReference(g model.Graph) time.Time {
@@ -140,14 +155,67 @@ func coverageQuality(coverage model.Coverage, origin string) int {
 	return coverageCurrent
 }
 
-func coverageBySource(graph model.Graph, reference time.Time) map[string]model.Coverage {
+func effectiveCoverageRow(source model.Coverage, origin string, reference time.Time, captureExpired bool) model.Coverage {
+	if !reference.IsZero() && coverageQuality(source, origin) <= coveragePartial &&
+		(captureExpired || source.ObservedAt != "" && !ObservationCurrent(source.ObservedAt, reference)) {
+		source.Stale = true
+	}
+	return source
+}
+
+// EffectiveCoverage describes the evidence usable at the time of the query.
+// This derived view does not change the snapshot bytes or snapshot ID.
+func EffectiveCoverage(g model.Graph, now time.Time) []model.Coverage {
+	reference := assessmentReference(g, now)
+	captureExpired := !reference.IsZero() && !ObservationCurrent(g.CollectedAt, reference)
+	rows := make([]model.Coverage, len(g.Coverage))
+	for i, source := range g.Coverage {
+		rows[i] = effectiveCoverageRow(source, g.Origin, reference, captureExpired)
+	}
+	return rows
+}
+
+// SnapshotFreshness distinguishes the age of the capture from the usefulness
+// of its source observations.
+func SnapshotFreshness(g model.Graph, now time.Time) (string, string) {
+	if g.Origin == "synthetic-demo" {
+		return "demo", "demo"
+	}
+	captured, _ := time.Parse(time.RFC3339, g.CollectedAt)
+	state := ObservationState(captured, now, false)
+	if state == "future" || state == "malformed" {
+		return "unknown", "unknown"
+	}
+	available := len(g.Nodes) != 0
+	stale, future := state == "stale", false
+	for _, source := range g.Coverage {
+		available = available || source.Status == "complete" || source.Status == "partial"
+		at, _ := time.Parse(time.RFC3339, source.ObservedAt)
+		future = future || ObservationState(at, now, source.Stale) == "future"
+		stale = stale || effectiveCoverageRow(source, g.Origin, now, false).Stale
+	}
+	if !available {
+		return "unknown", "unknown"
+	}
+	captureFreshness := "fresh"
+	if state == "stale" {
+		captureFreshness = "stale"
+	}
+	if future {
+		return "unknown", captureFreshness
+	}
+	if stale {
+		return "stale", captureFreshness
+	}
+	return "fresh", captureFreshness
+}
+
+func coverageBySource(graph model.Graph, now time.Time) map[string]model.Coverage {
 	bySource := make(map[string]model.Coverage, len(graph.Coverage))
+	reference := assessmentReference(graph, now)
 	captureExpired := !reference.IsZero() && !ObservationCurrent(graph.CollectedAt, reference)
 	for _, source := range graph.Coverage {
-		if !reference.IsZero() && coverageQuality(source, graph.Origin) <= coveragePartial &&
-			(captureExpired || source.ObservedAt != "" && !ObservationCurrent(source.ObservedAt, reference)) {
-			source.Stale = true
-		}
+		source = effectiveCoverageRow(source, graph.Origin, reference, captureExpired)
 		existing, exists := bySource[source.Source]
 		if !exists || compareSourceCoverage(source, existing, graph.Origin) > 0 {
 			bySource[source.Source] = source

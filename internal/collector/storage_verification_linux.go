@@ -44,6 +44,12 @@ func openStorageVerificationMetadata(name, expectedMount string) (*os.File, erro
 	if err != nil {
 		return nil, err
 	}
+	// An ancestor above the recorded filesystem still receives a pinned,
+	// symlink-safe lookup. The target and every entry on the recorded mount
+	// must match the mount ID read from the mount table.
+	if expectedMount == "" {
+		return file, nil
+	}
 	if mountID, err := storageDescriptorMountID(file); err != nil || mountID != expectedMount {
 		file.Close()
 		return nil, fs.ErrInvalid
@@ -70,6 +76,14 @@ func storageVerificationLocations(name, expectedMount string) (string, error) {
 }
 
 func openStorageVerificationDirectory(name, expectedMount string) (storageDirectory, error) {
+	file, err := openMountedStorageDirectory(name, expectedMount)
+	if err != nil {
+		return nil, err
+	}
+	return file, nil
+}
+
+func openMountedStorageDirectory(name, expectedMount string) (*os.File, error) {
 	metadata, err := openStorageVerificationMetadata(name, expectedMount)
 	if err != nil {
 		return nil, err
@@ -77,7 +91,7 @@ func openStorageVerificationDirectory(name, expectedMount string) (storageDirect
 	defer metadata.Close()
 	// Open only the directory pinned by the metadata descriptor. A later
 	// replacement of its pathname cannot redirect the directory read.
-	fd, err := syscall.Openat(int(metadata.Fd()), ".", syscall.O_RDONLY|syscall.O_DIRECTORY|syscall.O_NOFOLLOW|syscall.O_CLOEXEC, 0)
+	fd, err := syscall.Openat(int(metadata.Fd()), ".", syscall.O_RDONLY|syscall.O_DIRECTORY|syscall.O_NOFOLLOW|syscall.O_CLOEXEC|syscall.O_NOATIME, 0)
 	if err != nil {
 		return nil, err
 	}

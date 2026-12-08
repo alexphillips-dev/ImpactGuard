@@ -3,6 +3,7 @@ package collector
 import (
 	"io/fs"
 	"os"
+	"strconv"
 	"strings"
 	"syscall"
 	"unsafe"
@@ -11,6 +12,71 @@ import (
 // O_PATH obtains a metadata-only descriptor without opening the file for
 // input. With O_NOFOLLOW a final symbolic link is opened as a link.
 const storageOPath = 0x200000
+
+var nativeStoragePathReaders = storagePathReaders{
+	stat:      storageVerificationStat,
+	link:      storageReadlink,
+	locations: storageVerificationLocations,
+}
+
+func openStorageState(name string) (*os.File, error) {
+	var (
+		file *os.File
+		err  error
+	)
+	if name == unraidMountInfo {
+		// /proc/self is a kernel-provided pointer to this process.
+		fd, err := syscall.Open(name, syscall.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK|syscall.O_CLOEXEC, 0)
+		if err != nil {
+			return nil, err
+		}
+		file = os.NewFile(uintptr(fd), name)
+	} else {
+		file, err = openPinnedRegularFile(name)
+		if err != nil {
+			return nil, err
+		}
+	}
+	if err := verifyStorageStateFile(file); err != nil {
+		file.Close()
+		return nil, err
+	}
+	return file, nil
+}
+
+// Reopen only the regular inode pinned by the metadata descriptor. A pathname
+// replacement with a link, pipe or device can't change the object we read.
+func openPinnedRegularFile(name string) (*os.File, error) {
+	metadata, err := openStorageMetadata(name)
+	if err != nil {
+		return nil, err
+	}
+	defer metadata.Close()
+	info, err := metadata.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, fs.ErrInvalid
+	}
+	descriptor := "/proc/self/fd/" + strconv.FormatUint(uint64(metadata.Fd()), 10)
+	fd, err := syscall.Open(descriptor, syscall.O_RDONLY|syscall.O_CLOEXEC|syscall.O_NOATIME, 0)
+	if err != nil {
+		return nil, err
+	}
+	return os.NewFile(uintptr(fd), name), nil
+}
+
+func verifyStorageStateFile(file *os.File) error {
+	info, err := file.Stat()
+	if err != nil {
+		return err
+	}
+	if stat, ok := info.Sys().(*syscall.Stat_t); !ok || stat.Uid != 0 || !info.Mode().IsRegular() || info.Mode().Perm()&0022 != 0 {
+		return fs.ErrInvalid
+	}
+	return nil
+}
 
 func openStorageMetadata(name string) (*os.File, error) {
 	if !cleanHostPath(name) || name == "/" {
@@ -36,17 +102,8 @@ func openStorageMetadata(name string) (*os.File, error) {
 	return os.NewFile(uintptr(fd), name), nil
 }
 
-func storageLstat(name string) (fs.FileInfo, error) {
-	file, err := openStorageMetadata(name)
-	if err != nil {
-		return nil, err
-	}
-	defer file.Close()
-	return file.Stat()
-}
-
-func storageReadlink(name string) (string, error) {
-	file, err := openStorageMetadata(name)
+func storageReadlink(name, expectedMount string) (string, error) {
+	file, err := openStorageVerificationMetadata(name, expectedMount)
 	if err != nil {
 		return "", err
 	}

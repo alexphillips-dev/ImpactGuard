@@ -178,6 +178,10 @@
 - **Accept:** fresh install/uninstall and upgrade tested across supported Unraid versions, no public unauthenticated listener.
 
 ### IG-020 — Hardening and distributable beta
+- [x] Route manual capture through the private ImpactGuard path and admit authenticated read and refresh workers with fixed, child-held limits.
+- [x] Restrict native readers with mount, PID, capability, and syscall controls, and read Btrfs topology through the verified mount descriptor.
+- [x] Require matching host mount provenance for live storage conclusions, reject malformed proof and JSON, and require meaningful restore validation.
+- [x] Separate development write commands from the native build, enroll private history explicitly, and verify signed installer, package, and rollback bytes with an external trust anchor.
 - [ ] Vulnerability scan, permission audit, filesystem write audit, memory/CPU benchmarks, stress and fuzzing.
 - [ ] Support matrix, recovery guide, changelog, reproducible builds, rollback package.
 - **Accept:** all release gates in `docs/testing/TEST_PLAN.md` pass in disposable lab.

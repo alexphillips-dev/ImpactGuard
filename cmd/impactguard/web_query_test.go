@@ -68,8 +68,11 @@ func TestWebQueryPlannerKeepsSnapshotIdentityOnTheWire(t *testing.T) {
 		!strings.HasPrefix(output.String(), "200\n"+capture+"\n") || !strings.Contains(output.String(), `"storage_changing":true`) {
 		t.Fatalf("native storage-change response: %v, %s", err, output.String())
 	}
-	if err := runWebQuery([]string{"graph", "", nativeStorageChangingFlag}, bytes.NewReader(fixture), &bytes.Buffer{}); err == nil {
-		t.Fatal("accepted the storage flag for a different route")
+	for _, request := range [][]string{{"graph", "", nativeStorageChangingFlag}, {"history", "", nativeStorageChangingFlag},
+		{"planner", query, nativeDiagnosticsFlag}, {"planner", query, nativeStorageChangingFlag, nativeStorageChangingFlag}} {
+		if err := runWebQuery(request, bytes.NewReader(fixture), &bytes.Buffer{}); err == nil {
+			t.Fatalf("accepted an unrecognized route and flag combination: %v", request)
+		}
 	}
 }
 
@@ -83,7 +86,7 @@ func TestNativeDiagnosticWireSurvivesInvalidSnapshot(t *testing.T) {
 	for _, body := range []string{"", `{"private":"/mnt/secret/HEAD"}`} {
 		input := append(append([]byte(nil), envelope...), body...)
 		var response bytes.Buffer
-		if err := runWebQuery([]string{"diagnostics", "", nativeDiagnosticsFlag}, bytes.NewReader(input), &response); err != nil {
+		if err := runWebQuery([]string{"diagnostics", "", nativeDiagnosticsFlag, nativeStorageChangingFlag}, bytes.NewReader(input), &response); err != nil {
 			t.Fatal(err)
 		}
 		output := response.String()

@@ -33,7 +33,8 @@ func TestStorageCaptureRequiresIdleMoverBeforeAndAfterInspection(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			state := tc.before
 			storageReads := 0
-			graph, err := captureStableStorage(context.Background(), []model.Node{{Name: "/mnt/user/example"}},
+			graph, _, err := captureStableStorage(context.Background(), []model.Node{{Name: "/mnt/user/example"}},
+				func() storageMountGeneration { return storageMountGeneration{Digest: "stable"} },
 				func() hostevents.Mover { return hostevents.Mover{State: state} },
 				func(_ context.Context, paths []model.Node) (model.Graph, error) {
 					storageReads++
@@ -44,6 +45,141 @@ func TestStorageCaptureRequiresIdleMoverBeforeAndAfterInspection(t *testing.T) {
 				t.Fatalf("storage reads=%d, nodes=%d, error=%v", storageReads, len(graph.Nodes), err)
 			}
 		})
+	}
+}
+
+func TestStorageCaptureRejectsUnknownOrChangedMountGeneration(t *testing.T) {
+	for _, tc := range []struct {
+		name, before, after string
+		called              bool
+	}{
+		{"unreadable at start", "", "available", false},
+		{"unreadable at end", "available", "", true},
+		{"remounted during collection", "before", "after", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			digest := tc.before
+			var called bool
+			graph, receipt, err := captureStableStorage(context.Background(), nil,
+				func() storageMountGeneration { return storageMountGeneration{Digest: digest} },
+				func() hostevents.Mover { return hostevents.Mover{State: "idle"} },
+				func(context.Context, []model.Node) (model.Graph, error) {
+					called, digest = true, tc.after
+					return model.Graph{CollectedAt: activityTime()}, nil
+				})
+			if called != tc.called || err != errStorageChanging || graph.CollectedAt != "" || receipt.ObservedAt != "" {
+				t.Fatalf("stale storage escaped a generation fence: %v %v", called, err)
+			}
+		})
+	}
+}
+
+func TestStorageReceiptRequiresFreshWatcherForTheOpenedSnapshot(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := inventory.WriteAtomic(dir, "snapshot.json", []byte("old")); err != nil {
+		t.Fatal(err)
+	}
+	first, err := os.Open(filepath.Join(dir, "snapshot.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer first.Close()
+	firstInfo, err := first.Stat()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := inventory.WriteAtomic(dir, "snapshot.json", []byte("new")); err != nil {
+		t.Fatal(err)
+	}
+	secondInfo, err := os.Stat(filepath.Join(dir, "snapshot.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	observed := now.Add(-time.Minute).Format(time.RFC3339Nano)
+	mount := storageMountGeneration{Digest: "stable", Marker: "last mount event"}
+	watcher := activityFile{activityStatus: activityStatus{
+		Watcher: "active", SnapshotID: fmt.Sprintf("%064x", 1), UpdatedAt: now.Format(time.RFC3339Nano), Mover: "idle",
+	}, MountDigest: mount.Digest, MountMarker: mount.Marker, StorageObservedAt: observed, StorageSnapshot: activityIdentity(firstInfo)}
+	proof := storageObservation{ObservedAt: observed, Mount: mount}
+	check := func(latest activityFile, receipt storageObservation, file os.FileInfo, live storageMountGeneration) bool {
+		return storageInTransition(latest, receipt, activityIdentity(file), hostevents.Mover{State: "idle"}, live, now)
+	}
+	if check(watcher, proof, firstInfo, mount) {
+		t.Fatal("fresh exact storage receipt was not accepted")
+	}
+	if !check(watcher, proof, secondInfo, mount) || !check(watcher, storageObservation{}, firstInfo, mount) ||
+		!check(watcher, proof, firstInfo, storageMountGeneration{Digest: mount.Digest, Marker: "new mount event"}) {
+		t.Fatal("snapshot replacement, absent receipt, or changed mount was accepted")
+	}
+	for _, modify := range []func(*activityFile){
+		func(w *activityFile) { w.Watcher = "unavailable" },
+		func(w *activityFile) { w.UpdatedAt = "" },
+		func(w *activityFile) { w.UpdatedAt = now.Add(-time.Minute).Format(time.RFC3339Nano) },
+		func(w *activityFile) { w.MountDigest = "" },
+		func(w *activityFile) { w.StorageObservedAt = now.Format(time.RFC3339Nano) },
+	} {
+		copy := watcher
+		modify(&copy)
+		if !check(copy, proof, firstInfo, mount) {
+			t.Fatalf("incomplete watcher opened the storage gate: %+v", copy)
+		}
+	}
+}
+
+func TestStorageMountGenerationFailsClosedOnBadOrChangingMarker(t *testing.T) {
+	dir := t.TempDir()
+	readMount := func() ([32]byte, bool) { return [32]byte{1}, true }
+	if result := readStorageMountGeneration(dir, readMount); result.Digest == "" {
+		t.Fatal("missing optional marker disabled host mount generation")
+	}
+	if err := inventory.WriteAtomic(dir, hostMountMarker, []byte("invalid")); err != nil {
+		t.Fatal(err)
+	}
+	if result := readStorageMountGeneration(dir, readMount); result.Digest != "" {
+		t.Fatal("bad marker was treated as absent")
+	}
+	if err := inventory.WriteAtomic(dir, hostMountMarker, []byte(time.Unix(1, 0).UTC().Format(time.RFC3339Nano))); err != nil {
+		t.Fatal(err)
+	}
+	if result := readStorageMountGeneration(dir, func() ([32]byte, bool) {
+		if err := inventory.WriteAtomic(dir, hostMountMarker, []byte(time.Unix(2, 0).UTC().Format(time.RFC3339Nano))); err != nil {
+			t.Fatal(err)
+		}
+		return readMount()
+	}); result.Digest != "" {
+		t.Fatal("marker changed while computing the mount digest")
+	}
+}
+
+func TestStorageReceiptPublishesOnlyStableCommittedObservation(t *testing.T) {
+	dir := t.TempDir()
+	at := activityTime()
+	snapshot := model.Graph{Coverage: []model.Coverage{
+		{Source: "unraid-storage", Status: "complete", ObservedAt: at},
+		{Source: "storage-path-resolution", Status: "partial", ObservedAt: at},
+	}}
+	proof := storageObservation{ObservedAt: at, Mount: storageMountGeneration{Digest: "verified"}}
+	mount := storageMountGeneration{Digest: "replaced"}
+	sample := func() storageMountGeneration { return mount }
+	mover := func() hostevents.Mover { return hostevents.Mover{State: "idle"} }
+	publishStorageObservation(dir, snapshot, proof, sample, mover)
+	if readStorageObservation(dir) != (storageObservation{}) {
+		t.Fatal("published an obsolete mount receipt")
+	}
+	mount = proof.Mount
+	snapshot.Coverage[1].Stale = true
+	publishStorageObservation(dir, snapshot, proof, sample, mover)
+	if readStorageObservation(dir) != (storageObservation{}) {
+		t.Fatal("published a receipt for stale coverage")
+	}
+	snapshot.Coverage[1].Stale = false
+	publishStorageObservation(dir, snapshot, proof, sample, mover)
+	if record := readStorageObservation(dir); record != proof {
+		t.Fatalf("did not publish the current storage observation: %+v", record)
 	}
 }
 

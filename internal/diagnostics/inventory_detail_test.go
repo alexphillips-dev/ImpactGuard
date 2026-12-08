@@ -147,6 +147,7 @@ func TestInventoryFilePlacementRequiresUsableCoverageAndProof(t *testing.T) {
 		{name: "existing pool without path candidate", coverageAt: at, proofAt: at, pool: "other_pool", outcome: "malformed", backing: true},
 		{name: "observed-only relationship does not qualify", coverageAt: at, proofAt: at, pool: "other_pool", outcome: "malformed", backing: true, observedOnly: true},
 		{name: "array-only view does not qualify", coverageAt: at, proofAt: at, pool: "pool", outcome: "malformed", backing: true, path: "/mnt/user0/example/file"},
+		{name: "noncanonical share path", coverageAt: at, proofAt: at, pool: "pool", outcome: "malformed", backing: true, path: "/mnt/user/../fixture/file"},
 		{name: "unexpected proof", coverageAt: at, proofAt: at, pool: "pool", outcome: "malformed"},
 		{name: "rejected payload", coverageAt: at, raw: `{"secret":"fixture-invalid"}`, outcome: "malformed", backing: true},
 	} {

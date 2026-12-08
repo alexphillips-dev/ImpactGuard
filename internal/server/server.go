@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -41,19 +42,15 @@ const (
 	defaultLimit   = 50
 	maxLimit       = 200
 	maxOffset      = 1<<31 - 1
-	staleAfter     = analysis.CaptureStaleAfter
 	// The native worker wraps the body in a status line and a 64-character snapshot ID line.
 	maxPlannerResponseBytes = 16<<20 - len("200\n") - 64 - len("\n")
 )
 
 type snapshot struct {
-	graph             model.Graph
-	encoded           []byte
-	id                string
-	captured          time.Time
-	latestObservation time.Time
-	unavailable       bool
-	staleSource       bool
+	graph    model.Graph
+	encoded  []byte
+	id       string
+	captured time.Time
 }
 
 func prepareSnapshot(g model.Graph) *snapshot {
@@ -62,18 +59,28 @@ func prepareSnapshot(g model.Graph) *snapshot {
 		return nil
 	}
 	captured, _ := time.Parse(time.RFC3339, g.CollectedAt) // Validated above.
-	s := &snapshot{
+	return &snapshot{
 		graph: g, encoded: append(encoded, '\n'), id: history.ID(encoded),
-		captured: captured, unavailable: len(g.Nodes) == 0,
+		captured: captured,
 	}
-	for _, source := range g.Coverage {
-		s.unavailable = s.unavailable && source.Status == "unavailable"
-		s.staleSource = s.staleSource || source.Stale
-		if observed, err := time.Parse(time.RFC3339, source.ObservedAt); err == nil && observed.After(s.latestObservation) {
-			s.latestObservation = observed
+}
+
+// assessment retains the pinned graph bytes while withholding current storage
+// coverage when the native worker cannot confirm the mount generation.
+func (s *snapshot) assessment(storageChanging bool) *snapshot {
+	if s == nil || !storageChanging {
+		return s
+	}
+	view := *s
+	view.graph.Coverage = slices.Clone(s.graph.Coverage)
+	for i := range view.graph.Coverage {
+		source := &view.graph.Coverage[i]
+		if (source.Source == "unraid-storage" || source.Source == "storage-path-resolution") &&
+			(source.Status == "complete" || source.Status == "partial") {
+			source.Stale = true
 		}
 	}
-	return s
+	return &view
 }
 
 type snapshotMetadata struct {
@@ -85,25 +92,11 @@ type snapshotMetadata struct {
 }
 
 func (s *snapshot) metadata(now time.Time) snapshotMetadata {
-	meta := snapshotMetadata{SnapshotID: s.id, CollectedAt: s.graph.CollectedAt, Freshness: "unknown", CaptureFreshness: "unknown"}
-	if !now.Before(s.captured) && !s.unavailable {
-		age := now.Sub(s.captured)
-		seconds := int64(age / time.Second)
+	freshness, capture := analysis.SnapshotFreshness(s.graph, now)
+	meta := snapshotMetadata{SnapshotID: s.id, CollectedAt: s.graph.CollectedAt, Freshness: freshness, CaptureFreshness: capture}
+	if capture != "unknown" && !s.captured.IsZero() && !now.Before(s.captured) {
+		seconds := int64(now.Sub(s.captured) / time.Second)
 		meta.AgeSeconds = &seconds
-		meta.CaptureFreshness = "fresh"
-		if age >= staleAfter {
-			meta.CaptureFreshness = "stale"
-		}
-		if !now.Before(s.latestObservation) {
-			meta.Freshness = meta.CaptureFreshness
-			if s.staleSource {
-				meta.Freshness = "stale"
-			}
-		}
-	}
-	if s.graph.Origin == "synthetic-demo" {
-		meta.Freshness = "demo"
-		meta.CaptureFreshness = "demo"
 	}
 	return meta
 }
@@ -156,6 +149,7 @@ func parseQuery(raw string, limits map[string]int) (url.Values, bool) {
 }
 
 func (s *snapshot) status(w http.ResponseWriter, _ url.Values, _ string) {
+	now := time.Now()
 	writeJSON(w, http.StatusOK, struct {
 		snapshotMetadata
 		Origin        string           `json:"origin"`
@@ -165,8 +159,8 @@ func (s *snapshot) status(w http.ResponseWriter, _ url.Values, _ string) {
 		EdgeCount     int              `json:"edge_count"`
 		Warnings      []string         `json:"warnings,omitempty"`
 	}{
-		snapshotMetadata: s.metadata(time.Now()), Origin: s.graph.Origin, SchemaVersion: s.graph.SchemaVersion,
-		Coverage: s.graph.Coverage, NodeCount: len(s.graph.Nodes), EdgeCount: len(s.graph.Edges), Warnings: s.graph.Warnings,
+		snapshotMetadata: s.metadata(now), Origin: s.graph.Origin, SchemaVersion: s.graph.SchemaVersion,
+		Coverage: analysis.EffectiveCoverage(s.graph, now), NodeCount: len(s.graph.Nodes), EdgeCount: len(s.graph.Edges), Warnings: s.graph.Warnings,
 	})
 }
 
@@ -223,6 +217,7 @@ func (s *snapshot) impact(w http.ResponseWriter, query url.Values, id string) {
 		writeAPIError(w, http.StatusBadRequest, id, "invalid_selection", "Choose a component and supported scenario for this snapshot.")
 		return
 	}
+	result.Coverage = analysis.EffectiveCoverage(s.graph, now)
 	writeJSON(w, http.StatusOK, struct {
 		analysis.Report
 		snapshotMetadata
@@ -247,6 +242,7 @@ func (s *snapshot) planner(w http.ResponseWriter, query url.Values, id string, s
 		writeAPIError(w, http.StatusBadRequest, id, "invalid_selection", "Choose a component and supported action for this snapshot.")
 		return
 	}
+	result.Report.Coverage = analysis.EffectiveCoverage(s.graph, now)
 	response := struct {
 		analysis.Simulation
 		snapshotMetadata
@@ -269,6 +265,7 @@ func (s Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.Handle("GET /", http.FileServer(http.FS(staticFS)))
 	snap := prepareSnapshot(s.Graph)
+	assessment := snap.assessment(s.StorageChanging)
 	routes := map[string]apiRoute{
 		"/api/v1/health": {serve: func(w http.ResponseWriter, _ url.Values, _ string) {
 			writeJSON(w, http.StatusOK, map[string]any{"status": "ok", "mode": "demo-or-local", "read_only": true, "origin": snap.graph.Origin})
@@ -276,18 +273,18 @@ func (s Server) Handler() http.Handler {
 		"/api/v1/graph": {serve: func(w http.ResponseWriter, _ url.Values, _ string) {
 			_, _ = w.Write(snap.encoded)
 		}},
-		"/api/v1/status":     {serve: snap.status},
+		"/api/v1/status":     {serve: assessment.status},
 		"/api/v1/components": {params: map[string]int{"kind": 64, "offset": 10, "limit": 3}, serve: snap.components},
-		"/api/v1/impact":     {params: map[string]int{"node": 256, "scenario": 64}, serve: snap.impact},
+		"/api/v1/impact":     {params: map[string]int{"node": 256, "scenario": 64}, serve: assessment.impact},
 		"/api/v1/planner": {params: map[string]int{"node": 256, "action": 64, "snapshot": 64},
 			serve: func(w http.ResponseWriter, query url.Values, id string) {
-				snap.planner(w, query, id, s.StorageChanging)
+				assessment.planner(w, query, id, s.StorageChanging)
 			}},
 		"/api/v1/diagnostics": {serve: func(w http.ResponseWriter, _ url.Values, _ string) {
 			var g model.Graph
 			size := -1
-			if snap != nil {
-				g = snap.graph
+			if assessment != nil {
+				g = assessment.graph
 				size = len(snap.encoded) - 1
 			}
 			writeJSON(w, http.StatusOK, diagnostics.Build(g, s.NativeDiagnostics, size, time.Now()))

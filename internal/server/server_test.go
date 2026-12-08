@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/alexphillips-dev/ImpactGuard/internal/analysis"
+	"github.com/alexphillips-dev/ImpactGuard/internal/diagnostics"
 	"github.com/alexphillips-dev/ImpactGuard/internal/model"
 )
 
@@ -263,8 +264,8 @@ func TestPlannerPoolFileEvidenceRespectsCaptureFreshness(t *testing.T) {
 		wantProof      bool
 	}{
 		{name: "fresh", wantCapture: "fresh", wantProof: true},
-		{name: "old capture", captureAge: staleAfter + time.Minute, observationAge: staleAfter + time.Minute, wantCapture: "stale"},
-		{name: "old storage in a fresh capture", observationAge: staleAfter + time.Minute, wantCapture: "fresh"},
+		{name: "old capture", captureAge: analysis.CaptureStaleAfter + time.Minute, observationAge: analysis.CaptureStaleAfter + time.Minute, wantCapture: "stale"},
+		{name: "old storage in a fresh capture", observationAge: analysis.CaptureStaleAfter + time.Minute, wantCapture: "fresh"},
 		{name: "future capture", captureAge: -time.Minute, observationAge: -time.Minute, wantCapture: "unknown"},
 		{name: "future observation", observationAge: -time.Minute, wantCapture: "fresh"},
 		{name: "retained storage", observationAge: time.Hour, retained: true, wantCapture: "fresh"},
@@ -296,9 +297,9 @@ func TestPlannerPoolFileEvidenceRespectsCaptureFreshness(t *testing.T) {
 			if body.SnapshotID != capture || body.CaptureFreshness != tc.wantCapture {
 				t.Fatalf("unexpected Planner capture status: %+v", body.snapshotMetadata)
 			}
-			wantShareState := "uncertain"
+			wantShareState, wantDirectState, wantConnection := "uncertain", "uncertain", "uncertain"
 			if tc.wantProof {
-				wantShareState = "partial"
+				wantShareState, wantDirectState, wantConnection = "partial", "affected", "broken"
 				want := analysis.PoolPathVerification{PathID: "share-path", ObservedAt: observedAt, FilesOnPool: 2,
 					FilesElsewhere: 1, MultipleLocations: 1, Unverified: 1}
 				if len(body.StorageVerification) != 1 || body.StorageVerification[0] != want {
@@ -307,14 +308,98 @@ func TestPlannerPoolFileEvidenceRespectsCaptureFreshness(t *testing.T) {
 			} else if len(body.StorageVerification) != 0 || strings.Contains(reply.Body.String(), `"storage_verification"`) {
 				t.Fatalf("stale proof was serialized: %+v", body.StorageVerification)
 			}
-			if len(body.Relationships) != 2 || body.Relationships[0].From != "b" || body.Relationships[0].State != "broken" ||
+			if len(body.Relationships) != 2 || body.Relationships[0].From != "b" || body.Relationships[0].State != wantConnection ||
 				body.Relationships[1].From != "share-path" || body.Relationships[1].Confidence != "inferred" ||
 				body.Relationships[1].State != wantShareState {
 				t.Fatalf("unexpected relationship states: %+v", body.Relationships)
 			}
-			if len(body.Components) != 2 || body.Components[0].ID != "b" || body.Components[0].State != "affected" ||
+			if len(body.Components) != 2 || body.Components[0].ID != "b" || body.Components[0].State != wantDirectState ||
 				body.Components[1].ID != "share-path" || body.Components[1].State != wantShareState {
 				t.Fatalf("unexpected component states: %+v", body.Components)
+			}
+		})
+	}
+}
+
+func TestEvidenceFreshnessIsConsistentAcrossReadRoutes(t *testing.T) {
+	now := time.Now().UTC()
+	for _, tc := range []struct {
+		name            string
+		observationAge  time.Duration
+		storageChanging bool
+		wantStale       bool
+	}{
+		{name: "current storage"},
+		{name: "expired evidence in a fresh capture", observationAge: analysis.CaptureStaleAfter, wantStale: true},
+		{name: "unconfirmed native mount generation", storageChanging: true, wantStale: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			g := testGraph()
+			g.CollectedAt = now.Format(time.RFC3339Nano)
+			observed := now.Add(-tc.observationAge).Format(time.RFC3339Nano)
+			proof := model.StorageFileVerification{ObservedAt: observed, Verified: 1, Complete: true,
+				Pools: []model.StoragePoolFileCount{{PoolID: "a", Files: 1}}}
+			g.Coverage = []model.Coverage{{Source: "storage-path-resolution", Status: "complete", ObservedAt: observed}}
+			g.Nodes = append(g.Nodes, model.Node{ID: "path", Kind: "storage_path", Name: "/mnt/user/fixture/media",
+				Attributes: map[string]string{"storage_resolution": "virtual_share", model.StorageFileVerificationAttribute: proof.Encode()}})
+			g.Edges = append(g.Edges, model.Edge{From: "path", To: "a", Relation: "hosted_on", Confidence: "inferred",
+				Evidence: []model.Evidence{{Source: "fixture", Detail: "Recorded pool candidate"}}})
+			original := prepareSnapshot(g)
+			h := Server{Graph: g, StorageChanging: tc.storageChanging}.Handler()
+			graph := request(t, h, http.MethodGet, "/api/v1/graph", http.StatusOK)
+			if graph.Header().Get(snapshotHeader) != original.id || graph.Body.String() != string(original.encoded) {
+				t.Fatal("source revalidation changed the pinned graph bytes or identity")
+			}
+			status := request(t, h, http.MethodGet, "/api/v1/status", http.StatusOK)
+			var statusBody struct {
+				snapshotMetadata
+				Coverage []model.Coverage `json:"coverage"`
+			}
+			decodeResponse(t, status, &statusBody)
+			impact := request(t, h, http.MethodGet, "/api/v1/impact?node=a", http.StatusOK)
+			var impactBody struct {
+				snapshotMetadata
+				analysis.Report
+			}
+			decodeResponse(t, impact, &impactBody)
+			diagnostic := request(t, h, http.MethodGet, "/api/v1/diagnostics", http.StatusOK)
+			var diagnosticBody diagnostics.Bundle
+			decodeResponse(t, diagnostic, &diagnosticBody)
+			planner := request(t, h, http.MethodGet, "/api/v1/planner?node=a&action=offline_pool&snapshot="+original.id, http.StatusOK)
+			var plannerBody struct {
+				snapshotMetadata
+				analysis.Simulation
+			}
+			decodeResponse(t, planner, &plannerBody)
+
+			wantFreshness, wantCoverage, wantCheck := "fresh", "complete", "complete"
+			if tc.wantStale {
+				wantFreshness, wantCoverage, wantCheck = "stale", "partial", "stale"
+			}
+			if statusBody.CaptureFreshness != "fresh" || plannerBody.CaptureFreshness != "fresh" || diagnosticBody.Snapshot.CaptureFreshness != "fresh" ||
+				impactBody.CaptureFreshness != "fresh" || impactBody.Freshness != wantFreshness ||
+				statusBody.Freshness != wantFreshness || plannerBody.Freshness != wantFreshness || diagnosticBody.Snapshot.Freshness != wantFreshness {
+				t.Fatalf("read routes disagree on evidence freshness: status=%+v impact=%+v planner=%+v diagnostics=%+v",
+					statusBody.snapshotMetadata, impactBody.snapshotMetadata, plannerBody.snapshotMetadata, diagnosticBody.Snapshot)
+			}
+			if len(statusBody.Coverage) != 1 || statusBody.Coverage[0].Stale != tc.wantStale ||
+				len(impactBody.Coverage) != 1 || impactBody.Coverage[0].Stale != tc.wantStale ||
+				len(plannerBody.Report.Coverage) != 1 || plannerBody.Report.Coverage[0].Stale != tc.wantStale ||
+				len(diagnosticBody.Coverage) != 1 || diagnosticBody.Coverage[0].Stale != tc.wantStale || diagnosticBody.Snapshot.CoverageState != wantCoverage {
+				t.Fatalf("read routes disagree on source coverage: status=%+v impact=%+v planner=%+v diagnostics=%+v",
+					statusBody.Coverage, impactBody.Coverage, plannerBody.Report.Coverage, diagnosticBody.Coverage)
+			}
+			paths := diagnosticBody.InventoryDetail.StoragePaths
+			if paths.FileChecks[wantCheck] != 1 || (paths.FilePlacements == nil) != tc.wantStale ||
+				(len(plannerBody.StorageVerification) == 0) != tc.wantStale || g.Coverage[0].Stale {
+				t.Fatalf("read routes disagree on file evidence or modified the input: diagnostics=%+v planner=%+v", paths, plannerBody.StorageVerification)
+			}
+			wantDirect := "affected"
+			if tc.wantStale {
+				wantDirect = "uncertain"
+			}
+			if len(plannerBody.Components) != 2 || plannerBody.Components[0] != (analysis.SimulationComponent{ID: "b", State: wantDirect}) {
+				t.Fatalf("Planner misrepresented captured direct backing: %+v", plannerBody.Components)
 			}
 		})
 	}
@@ -419,7 +504,7 @@ func TestSnapshotIdentityAndFreshness(t *testing.T) {
 	if m := s.metadata(s.captured.Add(30 * time.Second)); m.Freshness != "fresh" || m.CaptureFreshness != "fresh" || m.AgeSeconds == nil || *m.AgeSeconds != 30 {
 		t.Fatalf("fresh snapshot: %+v", m)
 	}
-	if m := s.metadata(s.captured.Add(staleAfter)); m.Freshness != "stale" || m.CaptureFreshness != "stale" || m.AgeSeconds == nil || *m.AgeSeconds != 900 {
+	if m := s.metadata(s.captured.Add(analysis.CaptureStaleAfter)); m.Freshness != "stale" || m.CaptureFreshness != "stale" || m.AgeSeconds == nil || *m.AgeSeconds != 900 {
 		t.Fatalf("stale snapshot: %+v", m)
 	}
 	if m := s.metadata(s.captured.Add(-time.Second)); m.Freshness != "unknown" || m.CaptureFreshness != "unknown" || m.AgeSeconds != nil {

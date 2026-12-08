@@ -2,10 +2,11 @@ package model
 
 import (
 	"encoding/json"
-	"io"
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/alexphillips-dev/ImpactGuard/internal/strictjson"
 )
 
 const (
@@ -53,13 +54,13 @@ func (v StorageFileVerification) Encode() string {
 }
 
 func DecodeStorageFileVerification(encoded string) (StorageFileVerification, bool) {
-	if len(encoded) == 0 || len(encoded) > maxStorageVerificationBytes {
+	if len(encoded) == 0 || len(encoded) > maxStorageVerificationBytes || strictjson.Check([]byte(encoded), "") != nil {
 		return StorageFileVerification{}, false
 	}
 	decoder := json.NewDecoder(strings.NewReader(encoded))
 	decoder.DisallowUnknownFields()
 	var value StorageFileVerification
-	if err := decoder.Decode(&value); err != nil || decoder.Decode(new(any)) != io.EOF || !value.valid() {
+	if err := decoder.Decode(&value); err != nil || !value.valid() {
 		return StorageFileVerification{}, false
 	}
 	return value, true

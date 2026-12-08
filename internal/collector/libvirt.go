@@ -62,15 +62,15 @@ func libvirtManagerDisabled(ctx context.Context, name string) bool {
 	if ctx.Err() != nil {
 		return false
 	}
-	info, err := os.Lstat(name)
-	if err != nil || !info.Mode().IsRegular() || info.Size() > libvirtMaxConfig {
-		return false
-	}
-	file, err := os.Open(name)
+	file, err := openPinnedRegularFile(name)
 	if err != nil {
 		return false
 	}
 	defer file.Close()
+	info, err := file.Stat()
+	if err != nil || info.Size() > libvirtMaxConfig {
+		return false
+	}
 	raw, err := io.ReadAll(io.LimitReader(file, libvirtMaxConfig+1))
 	if err != nil || len(raw) > libvirtMaxConfig {
 		return false

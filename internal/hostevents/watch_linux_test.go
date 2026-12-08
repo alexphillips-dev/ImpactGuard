@@ -5,6 +5,7 @@ package hostevents
 import (
 	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"testing"
 	"time"
@@ -53,6 +54,26 @@ func TestSyntheticMoverLifecycleSurvivesStartAndStopBetweenSamples(t *testing.T)
 	case <-done:
 	case <-time.After(time.Second):
 		t.Fatal("fixture watcher did not close")
+	}
+}
+
+func TestMountGenerationTracksOnlyHostStorageMounts(t *testing.T) {
+	const root = "20 1 0:1 / / rw - rootfs rootfs rw\n"
+	const storage = "21 20 0:2 / /mnt/pool rw - btrfs /dev/sda1 rw\n"
+	const outside = "22 20 0:3 / /var/local/other rw - tmpfs tmpfs rw\n"
+	original, ok := mountGeneration([]byte(root + storage))
+	benign, stable := mountGeneration([]byte(root + outside + storage))
+	if !ok || !stable || original != benign {
+		t.Fatal("benign mounts changed the host storage generation")
+	}
+	changed, ok := mountGeneration([]byte(root + "28" + storage[2:]))
+	if !ok || changed == original {
+		t.Fatal("a replacement storage mount did not change the host generation")
+	}
+	for _, invalid := range []string{"", storage, root + root, root + "not a mount\n"} {
+		if _, ok := mountGeneration([]byte(invalid)); ok {
+			t.Fatal("invalid host generation was accepted")
+		}
 	}
 }
 
@@ -106,7 +127,11 @@ func TestSilentReattachedStreamRequestsFreshSourceCensus(t *testing.T) {
 		defer close(done)
 		watchCommandWithTiming(ctx, func(event Event) { events <- event },
 			"docker", DockerEvent, 20*time.Millisecond, 20*time.Millisecond,
-			"/bin/sh", []string{"PATH=/usr/bin:/bin"}, "-c", "sleep 0.10")
+			func(ctx context.Context, _ string) *exec.Cmd {
+				cmd := exec.CommandContext(ctx, "/bin/sh", "-c", "sleep 0.10")
+				cmd.Env = []string{"PATH=/usr/bin:/bin"}
+				return cmd
+			})
 	}()
 	for range 2 {
 		select {

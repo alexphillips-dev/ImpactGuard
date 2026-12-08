@@ -35,13 +35,22 @@ func webRoute(args []string) (string, error) {
 	}
 }
 
+func webStorageRoute(route string) bool {
+	switch route {
+	case "status", "impact", "planner", "diagnostics":
+		return true
+	default:
+		return false
+	}
+}
+
 // runWebQuery adapts the fixed read-only HTTP API to an anonymous pipe.
 // The route, query and stream cannot open a host file or spawn a command.
 func runWebQuery(args []string, input io.Reader, output io.Writer) error {
 	var native *diagnostics.Native
-	storageChanging := len(args) == 3 && args[0] == "planner" && args[2] == nativeStorageChangingFlag
+	storageChanging := len(args) >= 3 && len(args) <= 4 && webStorageRoute(args[0]) && args[len(args)-1] == nativeStorageChangingFlag
 	if storageChanging {
-		args = args[:2]
+		args = args[:len(args)-1]
 	}
 	if len(args) == 3 && args[0] == "diagnostics" && args[2] == nativeDiagnosticsFlag {
 		args = args[:2]

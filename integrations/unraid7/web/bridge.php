@@ -7,6 +7,12 @@ const IG_BINARY = '/usr/local/libexec/impactguard/impactguard';
 const IG_WEB_ROOT = '/plugins/impactguard';
 const IG_INDEX = '/usr/local/libexec/impactguard/index.html';
 const IG_PREPEND = '/usr/local/emhttp/webGui/include/local_prepend.php';
+const IG_RUNTIME_DIR = '/run/impactguard';
+const IG_WEB_READ_SLOTS = 6;
+const IG_ICON_CACHES = [
+    '/usr/local/emhttp/state/plugins/dynamix.docker.manager/images',
+    '/var/lib/docker/unraid/images',
+];
 
 function ig_has_webgui_session(): bool
 {
@@ -55,24 +61,41 @@ function ig_query(string $query, array $allowed): ?array
     return $params;
 }
 
-function ig_cached_container_icon(string $name): ?array
+function ig_cached_container_icon(string $name, array $caches = IG_ICON_CACHES): ?array
 {
     // Docker Manager checks its WebGUI cache first and persists the same bytes under Docker's data root.
-    $caches = [
-        '/usr/local/emhttp/state/plugins/dynamix.docker.manager/images',
-        '/var/lib/docker/unraid/images',
-    ];
+    if (!function_exists('posix_geteuid')) {
+        return null;
+    }
+    $uid = posix_geteuid();
     $maxBytes = 1024 * 1024;
     foreach ($caches as $cache) {
         $directory = realpath($cache);
-        if (!is_string($directory)) {
+        $directoryStat = is_string($directory) ? @lstat($directory) : false;
+        if ($directoryStat === false || ($directoryStat['mode'] & 0170022) !== 0040000 || $directoryStat['uid'] !== $uid) {
             continue;
         }
         $path = $directory . '/' . $name . '-icon.png';
-        if (realpath($path) !== $path || !is_file($path)) {
+        $entry = @lstat($path);
+        if ($entry === false || ($entry['mode'] & 0170000) !== 0100000 || $entry['uid'] !== $uid || $entry['nlink'] !== 1 ||
+            $entry['size'] <= 0 || $entry['size'] > $maxBytes) {
             continue;
         }
-        $bytes = @file_get_contents($path, false, null, 0, $maxBytes + 1);
+        // Open nonblocking so a cache entry replaced with a pipe cannot stall this route.
+        $stream = @fopen($path, 'rben');
+        if ($stream === false) {
+            continue;
+        }
+        try {
+            $opened = fstat($stream);
+            if ($opened === false || ($opened['mode'] & 0170000) !== 0100000 || $opened['uid'] !== $uid || $opened['nlink'] !== 1 ||
+                $opened['dev'] !== $entry['dev'] || $opened['ino'] !== $entry['ino'] || $opened['size'] <= 0 || $opened['size'] > $maxBytes) {
+                continue;
+            }
+            $bytes = @stream_get_contents($stream, $maxBytes + 1);
+        } finally {
+            fclose($stream);
+        }
         if (!is_string($bytes) || $bytes === '' || strlen($bytes) > $maxBytes) {
             continue;
         }
@@ -90,12 +113,83 @@ function ig_cached_container_icon(string $name): ?array
     return null;
 }
 
+function ig_try_worker_slot(string $command, string $directory = IG_RUNTIME_DIR): array
+{
+    $kind = match ($command) {
+        'web-api', 'host-activity' => 'read',
+        'capture-unraid' => 'capture',
+        default => null,
+    };
+    if ($kind === null || !function_exists('posix_geteuid')) {
+        return [null, 503];
+    }
+    $uid = posix_geteuid();
+    $mask = umask(0077);
+    try {
+        $directoryStat = @lstat($directory);
+        if ($directoryStat === false) {
+            @mkdir($directory, 0700);
+            $directoryStat = @lstat($directory);
+        }
+        // Only the worker owner can replace the entries after we check them.
+        if ($directoryStat === false || ($directoryStat['mode'] & 0177777) !== 0040700 || $directoryStat['uid'] !== $uid) {
+            return [null, 503];
+        }
+        $limit = $kind === 'read' ? IG_WEB_READ_SLOTS : 1;
+        for ($slotNumber = 1; $slotNumber <= $limit; ++$slotNumber) {
+            $path = $directory . '/.web-' . $kind . '-' . $slotNumber . '.lock';
+            $slot = @fopen($path, 'x+ben');
+            if ($slot === false) {
+                $entry = @lstat($path);
+                if ($entry === false || ($entry['mode'] & 0177777) !== 0100600 || $entry['uid'] !== $uid || $entry['nlink'] !== 1) {
+                    return [null, 503];
+                }
+                $slot = @fopen($path, 'rben');
+            }
+            if ($slot === false) {
+                return [null, 503];
+            }
+            $stat = fstat($slot);
+            if ($stat === false || ($stat['mode'] & 0177777) !== 0100600 || $stat['uid'] !== $uid || $stat['nlink'] !== 1 ||
+                $stat['size'] !== 0) {
+                fclose($slot);
+                return [null, 503];
+            }
+            if (flock($slot, LOCK_EX | LOCK_NB, $wouldBlock)) {
+                return [$slot, 200];
+            }
+            fclose($slot);
+            if (!$wouldBlock) {
+                return [null, 503];
+            }
+        }
+        return [null, 429];
+    } finally {
+        umask($mask);
+    }
+}
+
 function ig_run(array $arguments, int $seconds): ?array
+{
+    [$slot, $status] = ig_try_worker_slot($arguments[0] ?? '');
+    if ($slot === null) {
+        return $status === 429 ? [429, '', '{"error":"ImpactGuard is temporarily unavailable."}'] : null;
+    }
+    try {
+        return ig_run_reserved($arguments, $seconds, $slot);
+    } finally {
+        fclose($slot);
+    }
+}
+
+function ig_run_reserved(array $arguments, int $seconds, $slot): ?array
 {
     $descriptors = [
         ['file', '/dev/null', 'r'],
         ['pipe', 'w'],
         ['file', '/dev/null', 'a'],
+        // The child retains the lock if the PHP request terminates early.
+        $slot,
     ];
     $process = @proc_open(
         array_merge([IG_BINARY], $arguments),

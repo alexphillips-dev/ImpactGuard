@@ -9,12 +9,12 @@ import (
 // Unraid 7.4.1 exposes the exclusive status in shares.ini. Its stock File
 // Manager follows the link at the share root. Use only that one link and
 // require its exact target to lie on a known pool before checking the path.
-func exclusiveShareBacking(name string, share model.Node, volumes map[string]storageVolume, mounts []storageMount, probe storageProbe, readLink storageReadPathMetadata) storagePathResult {
+func exclusiveShareBacking(name string, share model.Node, volumes map[string]storageVolume, mounts []storageMount, readers storagePathReaders) storagePathResult {
 	const userShares = "/mnt/user"
 	if reason := userShareMountReason(name, mounts); reason != "" {
 		return storagePathResult{reason: reason}
 	}
-	if readLink == nil || share.Attributes["exclusive"] != "yes" {
+	if readers.link == nil || share.Attributes["exclusive"] != "yes" {
 		return storagePathResult{reason: model.StorageExclusiveAliasUnverified}
 	}
 	alias := userShares + "/" + share.Name
@@ -22,10 +22,10 @@ func exclusiveShareBacking(name string, share model.Node, volumes map[string]sto
 	if !matches || (suffix != "" && suffix[0] != '/') {
 		return storagePathResult{reason: model.StorageExclusiveAliasUnverified}
 	}
-	if _, resolution, reason := inspectLocalPath(userShares, probe); resolution != "verified" {
-		return storagePathResult{reason: reason}
+	if logical := inspectLocalPath(userShares, userShares, mounts, readers); logical.resolution != "verified" {
+		return storagePathResult{reason: logical.reason}
 	}
-	target, err := readLink(alias)
+	target, err := readers.link(alias, storageVerificationMount(alias, mounts))
 	if err != nil || !strings.HasPrefix(target, "/mnt/") {
 		return storagePathResult{reason: model.StorageExclusiveAliasUnverified}
 	}
@@ -34,7 +34,7 @@ func exclusiveShareBacking(name string, share model.Node, volumes map[string]sto
 	if !known || volume.node.Kind != "pool" || target != volume.mountPoint+"/"+share.Name {
 		return storagePathResult{reason: model.StorageExclusiveAliasUnverified}
 	}
-	result := shareBackingPath(target+suffix, volume, mounts, probe)
+	result := shareBackingPath(target+suffix, volume, mounts, readers)
 	if result.resolution != "verified" {
 		return result
 	}

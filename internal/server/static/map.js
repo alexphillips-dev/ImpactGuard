@@ -888,7 +888,7 @@ export function createDependencyMap(root, {
     const dependents = related.filter(([, edge]) => edge.to === node.id);
     const sources = [...new Map([...nodeSources(node), ...related.flatMap(([, edge]) => edgeSources(edge))]
       .map(source => [source.source, source])).values()];
-    const {badges, fields, notes} = componentEvidenceFacts(node, connected);
+    const {badges, fields, notes} = componentEvidenceFacts(node, connected, coverage.get('storage-path-resolution')?.stale === true);
     const tags = badges.map(label => element('span', label, 'map-status'));
     if (stale(sources)) tags.push(element('span', t('Stale evidence'), 'map-status map-status-stale'));
     const state = simulatedNodes.get(node.id);

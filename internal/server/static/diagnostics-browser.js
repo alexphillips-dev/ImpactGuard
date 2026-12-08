@@ -12,9 +12,8 @@ const relations = ['attached_to', 'configured_for', 'disk_on', 'hosted_on', 'mou
 const scenarios = ['failure', 'remove', 'update', 'migration', 'path_change', 'network_change'];
 const actions = ['stop_container', 'remove_container', 'offline_pool', 'fail_disk', 'remove_disk'];
 const captureOutcomes = ['started', 'ok', 'warning', 'busy', 'failed', 'timed_out', 'reload_failed'];
-const taskStates = ['queued', 'running', 'done', 'warning', 'error', 'invalid'];
 const transportStates = ['disabled', 'polling', 'connecting', 'connected', 'retrying', 'paused'];
-const operations = ['graph', 'status', 'impact', 'planner', 'refresh', 'diagnostics', 'history', 'compare', 'activity', 'refresh_task'];
+const operations = ['graph', 'status', 'impact', 'planner', 'refresh', 'diagnostics', 'history', 'compare', 'activity'];
 const operationOutcomes = ['ok', 'warning', 'http_error', 'network_error', 'invalid_response', 'aborted', 'timed_out', 'snapshot_changed'];
 const eventNames = [
   'open_dependency_map', 'open_planner', 'open_diagnostics', 'map_view_changed', 'planner_view_changed',
@@ -25,8 +24,7 @@ const eventNames = [
   'planner_rebase_failed', 'planner_retry', 'comparison_opened', 'comparison_closed', 'history_loaded', 'history_failed',
   'comparison_loaded', 'comparison_failed', 'automatic_capture_started', 'manual_capture_started', 'capture_ok',
   'capture_warning', 'capture_busy', 'capture_failed', 'capture_timed_out', 'capture_reload_failed', 'snapshot_activity_updated',
-  'sse_connected', 'sse_retrying', 'sse_notification', 'native_task_queued', 'native_task_running',
-  'native_task_done', 'native_task_warning', 'native_task_error', 'native_task_invalid',
+  'sse_connected', 'sse_retrying', 'sse_notification',
   'map_pdf_download_started', 'map_pdf_failed', 'planner_pdf_download_started', 'planner_pdf_failed',
 ];
 const changeClasses = ['mover', 'storage', 'hardware', 'docker', 'libvirt', 'network', 'configuration', 'array-log', 'storage-log'];
@@ -128,7 +126,6 @@ export function createBrowserDiagnostics(root) {
   let planner;
   let comparison;
   let lastCapture;
-  let task = 'none';
   let transport = root.dataset.activityEnabled === 'true' ? 'polling' : 'disabled';
   let activity;
   const requests = {};
@@ -224,19 +221,11 @@ export function createBrowserDiagnostics(root) {
         details_limited: value.detailsLimited === true,
       };
     },
-    capture(trigger, method, outcome) {
-      if (!['automatic', 'manual'].includes(trigger) || !['direct', 'task_tray'].includes(method) ||
-          !captureOutcomes.includes(outcome)) return;
-      if (outcome === 'started') {
-        task = 'none';
-        event(`${trigger}_capture_started`);
-      } else event(`capture_${outcome}`);
-      lastCapture = {trigger, method, outcome};
-    },
-    task(value) {
-      if (!taskStates.includes(value) || value === task) return;
-      task = value;
-      event(`native_task_${value}`);
+    capture(trigger, outcome) {
+      if (!['automatic', 'manual'].includes(trigger) || !captureOutcomes.includes(outcome)) return;
+      event(outcome === 'started' ? `${trigger}_capture_started` : `capture_${outcome}`);
+      // Keep the support format compatible with older releases that used task IDs.
+      lastCapture = {trigger, method: 'direct', outcome, last_task_state: 'none'};
     },
     transport(value) {
       if (!transportStates.includes(value) || transport === value) return;
@@ -255,9 +244,8 @@ export function createBrowserDiagnostics(root) {
       };
     },
     request(operation, outcome, milliseconds, status) {
-      const route = operation === 'refresh-task' ? 'refresh_task' : operation;
-      if (!operations.includes(route) || !operationOutcomes.includes(outcome)) return;
-      const entry = requestEntry(route);
+      if (!operations.includes(operation) || !operationOutcomes.includes(outcome)) return;
+      const entry = requestEntry(operation);
       const duration = durationBand(milliseconds);
       const response = statusBand(status);
       increment(entry.outcomes, outcome);
@@ -266,7 +254,7 @@ export function createBrowserDiagnostics(root) {
       entry.last = {outcome, duration, response};
       if (outcome !== 'ok') {
         if (failures.length === maxFailures) failures.shift();
-        failures.push({operation: route, outcome, duration, response, at: performance.now()});
+        failures.push({operation, outcome, duration, response, at: performance.now()});
       }
     },
     validation(operation, outcome) {
@@ -295,7 +283,7 @@ export function createBrowserDiagnostics(root) {
         maps,
         ...(planner ? {planner} : {}),
         ...(comparison ? {comparison} : {}),
-        ...(lastCapture ? {last_capture: {...lastCapture, last_task_state: task}} : {}),
+        ...(lastCapture ? {last_capture: lastCapture} : {}),
         native_activity: {transport, ...(activity ? {reported: activity} : {})},
         requests,
         recent_request_issues: failures.map(({at, ...row}) => ({...row, age: ageBand(now - at)})),

@@ -16,7 +16,7 @@ if ($method !== 'GET' && $method !== 'POST') {
     header('Allow: GET, POST');
     ig_api_error(405, 'Unsupported request method.');
 }
-$params = ig_query($_SERVER['QUERY_STRING'] ?? '', ['route', 'node', 'scenario', 'action', 'snapshot', 'offset', 'limit', 'kind', 'base', 'target', 'name', 'task']);
+$params = ig_query($_SERVER['QUERY_STRING'] ?? '', ['route', 'node', 'scenario', 'action', 'snapshot', 'offset', 'limit', 'kind', 'base', 'target', 'name']);
 if ($params === null || !isset($params['route'])) {
     ig_api_error(400, 'Invalid ImpactGuard request.');
 }
@@ -42,44 +42,14 @@ if ($route === 'container-icon' && $method === 'GET') {
 if ($route !== 'container-icon' && isset($params['name'])) {
     ig_api_error(400, 'Invalid ImpactGuard request.');
 }
-if ($route === 'refresh-task' && $method === 'GET') {
-    if (array_keys($params) !== ['task'] || !ig_native_task_id($params['task'])) {
-        ig_api_error(400, 'Invalid ImpactGuard task.');
-    }
-    $nativeTask = ig_load_task_queue() ? task_read($params['task']) : null;
-    $task = ig_native_task_result($nativeTask, $params['task']);
-    if ($task === null) {
-        ig_api_error(404, 'ImpactGuard task was not found.');
-    }
-    $outcome = ig_read_capture_task_outcome($nativeTask);
-    if ($outcome === 'rate-limited') {
-        ig_api_error(429, 'Inventory refresh is busy or rate-limited. Try again shortly.');
-    }
-    if ($outcome === 'history-warning') {
-        $task['warning'] = IG_CAPTURE_HISTORY_WARNING;
-    }
-    echo json_encode($task);
-    exit;
-}
-if (isset($params['task'])) {
-    ig_api_error(400, 'Invalid ImpactGuard task.');
-}
-
+// An already-open page from the prior version can still submit the old POST.
+// It accepts the same direct response; the shared task queue stays untouched.
 if (in_array($route, ['refresh', 'refresh-task'], true) && $method === 'POST') {
     if (!ig_host_checked_csrf()) {
         ig_api_error(403, 'Unraid request verification is required.');
     }
     if ($params !== [] || $_POST !== []) {
         ig_api_error(400, 'Invalid inventory refresh request.');
-    }
-    if ($route === 'refresh-task' && ig_load_task_queue()) {
-        $task = ig_create_capture_task('task_create');
-        if ($task === null) {
-            ig_api_error(503, 'ImpactGuard could not queue the inventory refresh.');
-        }
-        http_response_code(202);
-        echo json_encode(['status' => 'queued', 'task_id' => $task['task_id']]);
-        exit;
     }
     $response = ig_run(['capture-unraid'], 32);
     if (($response[0] ?? 0) === 200) {
@@ -101,6 +71,9 @@ if ($response === null) {
 }
 [$status, $snapshot, $body] = $response;
 http_response_code($status);
+if ($status === 429) {
+    header('Retry-After: ' . ($method === 'POST' ? '15' : '2'));
+}
 if ($snapshot !== '' && $route !== 'diagnostics') {
     header('X-ImpactGuard-Snapshot-ID: ' . $snapshot);
 }

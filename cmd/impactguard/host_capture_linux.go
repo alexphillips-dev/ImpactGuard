@@ -16,7 +16,6 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/alexphillips-dev/ImpactGuard/internal/collector"
 	"github.com/alexphillips-dev/ImpactGuard/internal/diagnostics"
 	"github.com/alexphillips-dev/ImpactGuard/internal/graph"
 	"github.com/alexphillips-dev/ImpactGuard/internal/history"
@@ -34,8 +33,6 @@ const (
 	captureResponseLimit = 1024
 	captureUnavailable   = `{"error":"Unable to publish inventory. Check plugin state and try again."}`
 )
-
-var errStorageChanging = errors.New("storage verification deferred during native activity")
 
 type nativeCaptureRequest struct {
 	inventory.Scope
@@ -112,7 +109,9 @@ func hostCaptureWorker(args []string) error {
 	if err != nil {
 		return err
 	}
-	status, body := refreshInventoryScoped(context.Background(), hostStateDir, hostInventoryProviders(), request)
+	status, body := refreshInventoryScoped(context.Background(), hostStateDir, hostInventoryProviders(), request, func() storageMountGeneration {
+		return readStorageMountGeneration(hostStateDir, hostevents.MountGeneration)
+	})
 	return writeCaptureResult(os.Stdout, status, body)
 }
 
@@ -201,43 +200,45 @@ func runCaptureProcess(ctx context.Context, binary string, request nativeCapture
 }
 
 func hostInventoryProviders() inventory.Providers {
+	full := func(source string) func(context.Context) (model.Graph, error) {
+		return func(ctx context.Context) (model.Graph, error) {
+			return nativeProvider(ctx, source, providerInput{})
+		}
+	}
+	withGraph := func(source string) func(context.Context, model.Graph) (model.Graph, error) {
+		return func(ctx context.Context, g model.Graph) (model.Graph, error) {
+			return nativeProvider(ctx, source, providerInput{Graph: &g})
+		}
+	}
+	refresh := func(source string) func(context.Context, model.Graph, []string) (model.Graph, error) {
+		return func(ctx context.Context, g model.Graph, targets []string) (model.Graph, error) {
+			return nativeProvider(ctx, source, providerInput{Graph: &g, Targets: targets})
+		}
+	}
 	return inventory.Providers{
-		Docker:  collector.CollectUnraidDocker,
-		Libvirt: collector.CollectLibvirt,
+		Docker:  full("docker"),
+		Libvirt: full("libvirt"),
 		Storage: func(ctx context.Context, paths []model.Node) (model.Graph, error) {
-			return captureStableStorage(ctx, paths, hostevents.ReadMover, collector.CollectStorage)
+			return nativeProvider(ctx, "storage", providerInput{Paths: paths})
 		},
-		DockerTemplates:      collector.CollectDockerTemplates,
-		DockerEngine:         collector.CollectDockerEngine,
-		OperatorDependencies: collector.CollectOperatorDependencies,
-		UnraidAPI:            collector.CollectUnraidGraphQL,
-		RefreshDocker:        collector.RefreshUnraidDocker,
-		RefreshLibvirt:       collector.RefreshLibvirtDomains,
+		DockerTemplates:      withGraph("docker-templates"),
+		DockerEngine:         withGraph("docker-engine"),
+		OperatorDependencies: withGraph("operator-dependencies"),
+		UnraidAPI:            withGraph("unraid-api"),
+		RefreshDocker:        refresh("docker-refresh"),
+		RefreshLibvirt:       refresh("libvirt-refresh"),
 	}
-}
-
-func captureStableStorage(ctx context.Context, paths []model.Node, readMover func() hostevents.Mover,
-	collect func(context.Context, []model.Node) (model.Graph, error),
-) (model.Graph, error) {
-	if readMover().State != "idle" {
-		return model.Graph{}, errStorageChanging
-	}
-	snapshot, err := collect(ctx, paths)
-	if err == nil && readMover().State != "idle" {
-		return model.Graph{}, errStorageChanging
-	}
-	return snapshot, err
 }
 
 func refreshInventory(dir string, providers inventory.Providers) (int, string) {
-	return refreshInventoryScoped(context.Background(), dir, providers, nativeCaptureRequest{Scope: fullCaptureScope(), Trigger: "webgui"})
+	return refreshInventoryScoped(context.Background(), dir, providers, nativeCaptureRequest{Scope: fullCaptureScope(), Trigger: "webgui"}, nil)
 }
 
 func fullCaptureScope() inventory.Scope {
 	return inventory.Scope{Docker: true, Libvirt: true, Storage: true}
 }
 
-func refreshInventoryScoped(parent context.Context, dir string, providers inventory.Providers, request nativeCaptureRequest) (int, string) {
+func refreshInventoryScoped(parent context.Context, dir string, providers inventory.Providers, request nativeCaptureRequest, sampleMount func() storageMountGeneration) (int, string) {
 	if err := runtimeDirectory(dir, true); err != nil {
 		return 503, captureUnavailable
 	}
@@ -271,6 +272,15 @@ func refreshInventoryScoped(parent context.Context, dir string, providers invent
 	entries := beginCaptureJournal(dir, now, captureScopeDetail(request))
 	outcome, historyOutcome := "failed", "skipped"
 	var measurements []diagnostics.CaptureSource
+	var storageProof storageObservation
+	if sampleMount != nil {
+		collect := providers.Storage
+		providers.Storage = func(ctx context.Context, paths []model.Node) (model.Graph, error) {
+			snapshot, proof, err := captureStableStorage(ctx, paths, sampleMount, hostevents.ReadMover, collect)
+			storageProof = proof
+			return snapshot, err
+		}
+	}
 	if len(entries) != 0 {
 		providers, measurements = instrumentCaptureProviders(providers)
 		defer func() {
@@ -294,6 +304,9 @@ func refreshInventoryScoped(parent context.Context, dir string, providers invent
 		return 503, captureUnavailable
 	}
 	outcome = snapshotOutcome(snapshot)
+	if storageProof.ObservedAt != "" {
+		publishStorageObservation(dir, snapshot, storageProof, sampleMount, hostevents.ReadMover)
+	}
 	completeCaptureMeasurements(measurements, scope, snapshot.Coverage)
 	if _, err := history.NewStore(filepath.Join(dir, "history")).Save(snapshot); err != nil {
 		historyOutcome = "failed"

@@ -4,12 +4,11 @@ ImpactGuard shows which Unraid containers, VMs, paths, shares, networks, and ser
 
 ## Install the dev preview
 
-1. Open **Plugins → Install Plugin** in the Unraid WebGUI.
-2. Paste `https://raw.githubusercontent.com/alexphillips-dev/ImpactGuard/dev/impactguard.plg`, then select **Install**.
-3. Open **ImpactGuard** in Unraid’s main navigation. ImpactGuard captures inventory once when the page loads.
-4. Select a component and run a scenario. Choose an affected component to trace its path and inspect the evidence. Use **List** for the same relationship controls on a smaller screen.
-5. Open **Planner** to preview a container stop or removal, a pool outage, or a disk failure or removal. Choose an action to update the diagram and select a marked connection to inspect its evidence.
-6. Open **Diagnostics** to preview or download a sanitized support bundle. [Diagnostics guide](docs/testing/DIAGNOSTICS.md)
+1. Enroll the maintainer’s release key through an independent channel and verify the installer before running it. [Signed installation and upgrade](docs/integrations/UNRAID_DEV_PACKAGE.md#installation-update-and-removal)
+2. Open **ImpactGuard** in Unraid’s main navigation. ImpactGuard captures inventory once when the page loads.
+3. Select a component and run a scenario. Choose an affected component to trace its path and inspect the evidence. Use **List** for the same relationship controls on a smaller screen.
+4. Open **Planner** to preview a container stop or removal, a pool outage, or a disk failure or removal. Choose an action to update the diagram and select a marked connection to inspect its evidence.
+5. Open **Diagnostics** to preview or download a sanitized support bundle. [Diagnostics guide](docs/testing/DIAGNOSTICS.md)
 
 The dev installer targets x86-64 Unraid 7.2.9+, 7.3.x, and 7.4.x within those release families. The initial preview is qualified against versioned source and an isolated Unraid 7.4.1 userland. Validate collection and removal on the intended host before relying on it during maintenance. Unraid 8 integration is deferred. See [the dev package notes](docs/integrations/UNRAID_DEV_PACKAGE.md) for the exact test boundary.
 
@@ -24,7 +23,7 @@ The dev installer targets x86-64 Unraid 7.2.9+, 7.3.x, and 7.4.x within those re
 - Add [operator-defined application dependencies](docs/integrations/OPERATOR_DEPENDENCIES.md). Shared network membership alone creates separate container-to-network links.
 - Review evidence-based preflight findings, export reports with identifiers redacted by default, and view a manual recovery checklist. Recovery becomes verified only with operator evidence of a successful drill for the same artifact and scope.
 - Use **Compare snapshots** in the WebGUI to compare two captures saved during the current boot. For history across reboots, the local CLI supports an opt-in private history directory.
-- A local event watcher coalesces Unraid lifecycle, Mover, workload, configuration, device, network, and selected log signals. It refreshes affected inventory and keeps verified snapshots available between changes. On compatible WebGUI versions, manual refresh progress appears in Unraid’s task tray.
+- A local event watcher coalesces Unraid lifecycle, Mover, workload, configuration, device, network, and selected log signals. It refreshes affected inventory and keeps verified snapshots available between changes. Manual refresh shows progress and outcomes in ImpactGuard.
 - The authenticated WebGUI exposes fixed analysis reads and a rate-limited inventory refresh. ImpactGuard performs analysis and records snapshots. It has no workload control operations and requires no separate network listener. [Native activity and health integration](docs/integrations/UNRAID_NATIVE_ACTIVITY.md)
 
 Coverage varies with host state and permissions. The preview uses local read-only collectors. GraphQL capability discovery, production history tooling, and external backup integrations are tracked in the [implementation backlog](docs/IMPLEMENTATION_BACKLOG.md).
@@ -49,10 +48,11 @@ On Unraid, run the installed CLI from the terminal.
 ig=/usr/local/libexec/impactguard/impactguard
 "$ig" history list
 "$ig" history diff -before BASE_ID -after COMPARISON_ID
+"$ig" history init -dir /private/local/history
 "$ig" history save -dir /private/local/history -fixture /run/impactguard/snapshot.json
 "$ig" recovery -fixture /run/impactguard/snapshot.json -node COMPONENT_ID -scenario failure
 ```
 
-Use a private directory on the storage you choose for persistent history. Substitute snapshot and component IDs from the inventory. The recovery command can also read an operator-maintained catalog via `-catalog`. Run it without a catalog first to get the current `scope_id`. See [recovery evidence](docs/phases/PHASE_4_RECOVERY.md) for the catalog contract.
+Persistent history needs a dedicated private directory on a filesystem that supports atomic no-replace rename. Initialization accepts an empty directory or one containing only integrity-verified ImpactGuard snapshots. Existing captures remain readable with `history list -dir PATH`. Substitute snapshot and component IDs from the inventory. The recovery command can also read an operator-maintained catalog via `-catalog`. Run it without a catalog first to get the current `scope_id`. See [recovery evidence](docs/phases/PHASE_4_RECOVERY.md) for the catalog contract.
 
 Source and releases are distributed under the [MIT License](LICENSE).

@@ -131,10 +131,10 @@ func TestCollectStorageVerifiesMixedShareFiles(t *testing.T) {
 					return where, nil
 				},
 			}
-			graph, err := collectStorageWithVerification(context.Background(),
+			graph, err := collectStorageWithReaders(context.Background(),
 				[]model.Node{{ID: "path", Kind: "storage_path", Name: path}}, read,
-				func(string) (fs.FileInfo, error) { return directory, nil }, nil,
-				func(string) (string, error) { return "cache_apps", nil }, readers)
+				fixtureStoragePaths(func(string) (fs.FileInfo, error) { return directory, nil }, nil,
+					func(string) (string, error) { return "cache_apps", nil }), readers, storageHealthReaders{})
 			if err != nil {
 				t.Fatal(err)
 			}

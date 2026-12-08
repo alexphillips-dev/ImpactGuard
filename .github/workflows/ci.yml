@@ -8,8 +8,10 @@ jobs:
   test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
           go-version-file: go.mod
           cache: false
@@ -17,6 +19,13 @@ jobs:
         run: go test -race ./...
       - name: Vet
         run: go vet ./...
+      - name: Native reader isolation
+        run: |
+          worker=$(mktemp "$RUNNER_TEMP/impactguard-native.XXXXXXXX")
+          trap 'rm -f -- "$worker"' EXIT
+          CGO_ENABLED=0 go test -c -o "$worker" ./cmd/impactguard
+          chmod 0755 "$worker"
+          sudo env IMPACTGUARD_TEST_NAMESPACES=1 "$worker" -test.v -test.run '^TestNativeReadSandbox$'
       - name: Go format
         run: test -z "$(gofmt -l cmd internal)"
       - name: Fixtures
@@ -34,7 +43,7 @@ jobs:
           go run ./cmd/impactguard web-query diagnostics "" < fixtures/homelab.json | "$schema_python" scripts/check-diagnostics-schema.py --wire
       - name: Static JS syntax
         run: node --check internal/server/static/app.js
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: '24'
       - name: Check bundled translations and plural forms
@@ -57,9 +66,13 @@ jobs:
           php -l integrations/unraid7/web/api.php
           php -l integrations/unraid7/web/native.php
           php -l integrations/unraid7/web/i18n.php
-          php -l integrations/unraid7/web/scripts/impactguard-capture
           php -l integrations/unraid7/web/scripts/impactguard-notify
           php -l integrations/unraid7/web/scripts/impactguard-signal
           php scripts/test-unraid-native.php
           python3 scripts/test-unraid-removal.py
-          bash scripts/test-unraid-package.sh --scan-vulnerabilities
+          work=$(mktemp -d "$RUNNER_TEMP/impactguard-package.XXXXXXXX")
+          trap 'rm -rf -- "$work"' EXIT
+          (umask 077; openssl genpkey -algorithm ED25519 -out "$work/test-key.pem")
+          openssl pkey -in "$work/test-key.pem" -pubout -out "$work/test-pub.pem"
+          bash scripts/build-unraid.sh --version 2000.01.01.01 --output "$work/package" --signing-key "$work/test-key.pem"
+          bash scripts/test-unraid-package.sh --trust-key "$work/test-pub.pem" --scan-vulnerabilities "$work/package"

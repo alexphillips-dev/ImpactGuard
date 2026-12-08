@@ -15,8 +15,8 @@ import (
 	"time"
 
 	"github.com/alexphillips-dev/ImpactGuard/internal/analysis"
-	"github.com/alexphillips-dev/ImpactGuard/internal/graph"
 	"github.com/alexphillips-dev/ImpactGuard/internal/model"
+	"github.com/alexphillips-dev/ImpactGuard/internal/strictjson"
 )
 
 type Catalog struct {
@@ -63,7 +63,7 @@ func DecodeCatalog(input io.Reader) (Catalog, error) {
 	if err != nil || len(raw) > limit {
 		return Catalog{}, errors.New("backup catalog exceeds size limit or could not be read")
 	}
-	if err := graph.CheckDocument(raw); err != nil {
+	if err := strictjson.Check(raw, ""); err != nil {
 		return Catalog{}, errors.New("invalid backup evidence document")
 	}
 	var catalog Catalog
@@ -268,7 +268,7 @@ func assess(scope string, catalog Catalog, now time.Time) (string, string) {
 		}
 		unverified = true
 		drill := record.Restore
-		if drill == nil || drill.ArtifactSHA256 != record.ArtifactSHA256 || drill.ScopeID != scope || drill.Result != "passed" || drill.Validation == "" {
+		if drill == nil || drill.ArtifactSHA256 != record.ArtifactSHA256 || drill.ScopeID != scope || drill.Result != "passed" || strings.TrimSpace(drill.Validation) == "" {
 			continue
 		}
 		at, err := time.Parse(time.RFC3339, drill.CompletedAt)

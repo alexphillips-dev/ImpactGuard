@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/alexphillips-dev/ImpactGuard/internal/analysis"
 	"github.com/alexphillips-dev/ImpactGuard/internal/model"
 )
 
@@ -213,55 +214,30 @@ func Build(g model.Graph, native *Native, snapshotSize int, now time.Time) Bundl
 	snapshot := Snapshot{State: snapshotState, Age: "unknown", Size: "unknown", Freshness: "unknown", CaptureFreshness: "unknown", CoverageState: "unknown", WarningTypes: map[string]int{}}
 	summary := emptyInventory()
 	detail := emptyInventoryDetail()
+	coverage := g.Coverage
 	if snapshotState == "available" {
-		snapshot = describeSnapshot(g, env.Mode, snapshotSize, now)
+		coverage = analysis.EffectiveCoverage(g, now)
+		snapshot = describeSnapshot(g, coverage, env.Mode, snapshotSize, now)
 		summary = describeInventory(g, now)
 		detail = describeInventoryDetail(g, now)
 	} else if snapshotState != "absent" {
 		// A rejected or malformed native snapshot has no trustworthy coverage.
-		g.Coverage = nil
+		coverage = nil
 	}
 	return Bundle{
 		SchemaVersion: "2.0", Kind: "impactguard-diagnostics", Sanitized: true, Environment: env,
-		Snapshot: snapshot, Coverage: describeCoverage(g.Coverage, now), Inventory: summary, InventoryDetail: detail,
+		Snapshot: snapshot, Coverage: describeCoverage(coverage, now), Inventory: summary, InventoryDetail: detail,
 		Discovery: discovery, History: history, RuntimeDetail: describeRuntime(native, now),
 	}
 }
 
-func describeSnapshot(g model.Graph, mode string, size int, now time.Time) Snapshot {
-	snapshot := Snapshot{
-		State: "available", Freshness: "unknown", CaptureFreshness: "unknown", Age: timestampAge(g.CollectedAt, now),
+func describeSnapshot(g model.Graph, coverage []model.Coverage, mode string, size int, now time.Time) Snapshot {
+	freshness, capture := analysis.SnapshotFreshness(g, now)
+	return Snapshot{
+		State: "available", Freshness: freshness, CaptureFreshness: capture, Age: timestampAge(g.CollectedAt, now),
 		Size: sizeBand(size), WarningCount: min(len(g.Warnings), maxDiagnosticCount), WarningTypes: warningTypes(g.Warnings),
-		CoverageState: snapshotCoverageState(g.Coverage, mode),
+		CoverageState: snapshotCoverageState(coverage, mode),
 	}
-	if mode == "demo" {
-		snapshot.Freshness = "demo"
-		snapshot.CaptureFreshness = "demo"
-		return snapshot
-	}
-	available := len(g.Nodes) != 0
-	stale := false
-	for _, coverage := range g.Coverage {
-		available = available || coverage.Status == "complete" || coverage.Status == "partial"
-		stale = stale || coverage.Stale
-	}
-	if !available || snapshot.Age == "future" || snapshot.Age == "unknown" {
-		return snapshot
-	}
-	snapshot.CaptureFreshness = "stale"
-	if snapshot.Age == "under_1m" || snapshot.Age == "1m_to_15m" {
-		snapshot.CaptureFreshness = "fresh"
-	}
-	for _, coverage := range g.Coverage {
-		if timestampAge(coverage.ObservedAt, now) == "future" {
-			return snapshot
-		}
-	}
-	snapshot.Freshness = snapshot.CaptureFreshness
-	if stale {
-		snapshot.Freshness = "stale"
-	}
-	return snapshot
 }
 
 func snapshotCoverageState(rows []model.Coverage, mode string) string {

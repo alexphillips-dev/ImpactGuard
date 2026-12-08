@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {createBrowserDiagnostics} from '../../internal/server/static/diagnostics-browser.js';
-import {finishNativeCapture} from '../../internal/server/static/native-activity.js';
 
 const omitted = '/mnt/user/private-fixture containers.worker.test 192.0.2.18 unsafe-fixture-token';
 
@@ -34,13 +33,13 @@ test('browser diagnostics retain useful workflow details without retaining suppl
   tracker.transport('retrying');
   tracker.comparison({open: true, state: 'ready', snapshots: 2, unreadable: 1, resourceChanges: 12, relationshipChanges: 17,
     suppressedResourceRemovals: 4, suppressedRelationshipRemovals: 5, detailsLimited: true, ids: omitted});
-  tracker.capture('manual', 'task_tray', 'started');
-  tracker.task('queued');
-  tracker.task(omitted);
-  tracker.task('done');
-  tracker.capture('manual', 'task_tray', 'ok');
-  tracker.request('refresh-task', 'ok', 50, 202);
-  tracker.request('refresh-task', 'http_error', 1_500, 429);
+  tracker.capture('automatic', 'started');
+  tracker.capture('automatic', 'ok');
+  tracker.capture('manual', 'started');
+  tracker.capture('manual', omitted);
+  tracker.capture('manual', 'busy');
+  tracker.request('refresh', 'ok', 50, 200);
+  tracker.request('refresh', 'http_error', 1_500, 429);
   tracker.request('compare', 'ok', 50, 200);
   tracker.validation('compare', 'invalid_response');
   tracker.request('graph', 'http_error', 5_150, 488);
@@ -73,12 +72,14 @@ test('browser diagnostics retain useful workflow details without retaining suppl
       change_classes: ['storage']}});
   assert.equal(bundle.comparison.suppressed_resource_removals, 4);
   assert.equal(bundle.comparison.suppressed_relationship_removals, 5);
-  assert.deepEqual(bundle.last_capture, {trigger: 'manual', method: 'task_tray', outcome: 'ok', last_task_state: 'done'});
-  assert.deepEqual(bundle.requests.refresh_task, {outcomes: {ok: 1, http_error: 1}, durations: {under_100ms: 1, '1s_to_5s': 1},
-    responses: {'202': 1, '429': 1}, last: {outcome: 'http_error', duration: '1s_to_5s', response: '429'}});
+  assert.deepEqual(bundle.last_capture, {trigger: 'manual', method: 'direct', outcome: 'busy', last_task_state: 'none'});
+  assert.equal(bundle.event_counts.automatic_capture_started, 1);
+  assert.equal(bundle.event_counts.manual_capture_started, 1);
+  assert.deepEqual(bundle.requests.refresh, {outcomes: {ok: 1, http_error: 1}, durations: {under_100ms: 1, '1s_to_5s': 1},
+    responses: {'200': 1, '429': 1}, last: {outcome: 'http_error', duration: '1s_to_5s', response: '429'}});
   assert.equal(bundle.requests.graph.last.response, 'other');
   assert.equal(bundle.requests.activity.last.response, 'none');
-  assert.deepEqual(bundle.recent_request_issues.map(row => row.operation), ['refresh_task', 'graph', 'activity']);
+  assert.deepEqual(bundle.recent_request_issues.map(row => row.operation), ['refresh', 'graph', 'activity']);
   assert.deepEqual(bundle.requests.compare.validation, {invalid_response: 1});
   assert.equal(bundle.requests.compare.outcomes.ok, 1, 'semantic validation is independent of the HTTP request result');
   assert.ok(bundle.recent_events.some(row => row.name === 'map_pdf_failed'));
@@ -110,21 +111,4 @@ test('browser diagnostics bound recent events and preserve an anonymous summary 
   assert.equal(bundle.planner.last_preview.file_verification.paths, 0);
   bundle.event_counts.planner_snapshot_changed = 0;
   assert.equal(tracker.snapshot().event_counts.planner_snapshot_changed, 37);
-});
-
-test('native capture task instrumentation preserves response checks and records only recognized states', async () => {
-  const tracker = createBrowserDiagnostics({dataset: {}});
-  const start = {task_id: 'abcd012345678', status: 'queued', secret: omitted};
-  const signal = AbortSignal.timeout(1000);
-  tracker.capture('manual', 'task_tray', 'started');
-  const {warning} = await finishNativeCapture(start, async () => ({...start, status: 'done', warning: omitted}), signal, tracker.task);
-  assert.equal(warning, omitted, 'instrumentation does not alter the existing task response');
-  const captured = tracker.snapshot();
-  assert.equal(captured.last_capture.last_task_state, 'warning');
-  assert.equal(captured.event_counts.native_task_queued, 1);
-  assert.equal(captured.event_counts.native_task_warning, 1);
-  for (const sentinel of [omitted, start.task_id]) assert.ok(!JSON.stringify(captured).includes(sentinel));
-  await assert.rejects(finishNativeCapture(start, async () => ({task_id: omitted, status: 'done'}), signal, tracker.task),
-    /Unexpected native capture task/);
-  assert.equal(tracker.snapshot().last_capture.last_task_state, 'invalid');
 });

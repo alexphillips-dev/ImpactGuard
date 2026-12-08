@@ -15,6 +15,8 @@ func TestDecodeRejectsMalformedInput(t *testing.T) {
 	for _, tc := range []struct{ name, data, want string }{
 		{"duplicate", strings.Replace(validEmpty, `"origin":"test"`, `"origin":"test","origin":"other"`, 1), "duplicate object key"},
 		{"case alias", strings.Replace(validEmpty, `"origin":"test"`, `"Origin":"test"`, 1), "lowercase"},
+		{"Unicode field alias", strings.Replace(validEmpty, `"schema_version":"1.0"`, `"schema_version":"1.0","\u017fchema_version":"1.0"`, 1), "lowercase ASCII"},
+		{"Unicode field alias alone", strings.Replace(validEmpty, `"schema_version"`, `"\u017fchema_version"`, 1), "lowercase ASCII"},
 		{"unknown", strings.Replace(validEmpty, `"nodes":[]`, `"nodes":[],"extra":true`, 1), "unknown field"},
 		{"timestamp", strings.Replace(validEmpty, "2026-10-15T08:00:00Z", "yesterday", 1), "timestamp"},
 		{"schema", strings.Replace(validEmpty, "1.0", "2.0", 1), "schema_version"},
@@ -35,7 +37,7 @@ func TestDecodeRejectsMalformedInput(t *testing.T) {
 func TestDecodeMergesEvidenceByConfidence(t *testing.T) {
 	const sample = `{
 	  "schema_version":"1.0","collected_at":"2026-10-15T09:00:00+01:00","origin":"mixed",
-	  "nodes":[{"id":"path","kind":"storage_path","name":"/mnt/user/appdata"},{"id":"app","kind":"container","name":"demo","attributes":{"Legacy":"value"}}],
+	  "nodes":[{"id":"path","kind":"storage_path","name":"/mnt/user/appdata"},{"id":"app","kind":"container","name":"demo","attributes":{"Legacy":"value","ſchema_version":"separate attribute","legacy":"different value"}}],
 	  "edges":[
 	    {"from":"app","to":"path","relation":"mounts","confidence":"observed","evidence":[{"source":"docker","detail":"bind","observed_at":"2026-10-15T08:00:00Z"}]},
 	    {"from":"app","to":"path","relation":"mounts","confidence":"inferred","evidence":[{"source":"manual","detail":"unverified"}]},
@@ -46,7 +48,8 @@ func TestDecodeMergesEvidenceByConfidence(t *testing.T) {
 		t.Fatal(err)
 	}
 	if g.CollectedAt != "2026-10-15T08:00:00Z" || len(g.Edges) != 2 || g.Edges[0].Confidence != "inferred" ||
-		len(g.Edges[0].Evidence) != 1 || len(g.Edges[1].Evidence) != 2 || g.Nodes[0].Attributes["Legacy"] != "value" {
+		len(g.Edges[0].Evidence) != 1 || len(g.Edges[1].Evidence) != 2 || g.Nodes[0].Attributes["Legacy"] != "value" ||
+		g.Nodes[0].Attributes["ſchema_version"] != "separate attribute" || g.Nodes[0].Attributes["legacy"] != "different value" {
 		t.Fatalf("unexpected canonical data: %+v", g)
 	}
 	for _, tc := range []struct{ old, replacement, want string }{
@@ -54,6 +57,8 @@ func TestDecodeMergesEvidenceByConfidence(t *testing.T) {
 		{`"confidence":"observed"`, `"confidence":"verified"`, "invalid confidence"},
 		{`[{"source":"manual","detail":"unverified"}]`, "[]", "requires evidence"},
 		{`"observed_at":"2026-10-15T08:00:00Z"`, `"observed_at":"unknown"`, "observed_at"},
+		{`"source":"docker"`, `"source":"docker","ſource":"fixture"`, "lowercase ASCII"},
+		{`"Legacy":"value"`, `"Legacy":"value","\u004cegacy":"duplicate"`, "duplicate object key"},
 	} {
 		data := strings.Replace(sample, tc.old, tc.replacement, 1)
 		if _, err := Decode(strings.NewReader(data)); err == nil || !strings.Contains(err.Error(), tc.want) {

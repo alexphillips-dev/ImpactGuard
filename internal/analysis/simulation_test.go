@@ -79,6 +79,7 @@ func TestSimulatePoolVerifiesOnlyPartOfOrdinarySharePaths(t *testing.T) {
 			{From: "direct", To: "pool", Relation: "hosted_on", Confidence: "observed"},
 			{From: "mixed", To: "pool", Relation: "hosted_on", Confidence: "inferred"},
 			{From: "surviving", To: "pool", Relation: "hosted_on", Confidence: "inferred"},
+			{From: "mixed", To: "other", Relation: "hosted_on", Confidence: "inferred"},
 		},
 		Coverage: []model.Coverage{
 			{Source: "storage-path-resolution", Status: "partial", Reason: "storage_backing_unresolved", ObservedAt: observed},
@@ -109,6 +110,18 @@ func TestSimulatePoolVerifiesOnlyPartOfOrdinarySharePaths(t *testing.T) {
 	}
 	if !slices.Equal(result.Relationships, wantRelationships) || graph.Edges[2].Confidence != "inferred" {
 		t.Fatalf("partial file proof changed a backing relation: %+v", result.Relationships)
+	}
+	legacy := graph
+	legacy.Edges = legacy.Edges[:len(legacy.Edges)-1]
+	invalidProof, err := Simulate(legacy, "pool", "offline_pool")
+	if err != nil || !slices.Equal(invalidProof.StorageVerification, wantVerification[1:]) || invalidProof.Components[2].State != "uncertain" {
+		t.Fatalf("proof referencing an unmatched pool was accepted: %+v, %v", invalidProof, err)
+	}
+	ambiguous := graph
+	ambiguous.Coverage = append(slices.Clone(graph.Coverage), graph.Coverage[0])
+	duplicateSource, err := Simulate(ambiguous, "pool", "offline_pool")
+	if err != nil || len(duplicateSource.StorageVerification) != 0 {
+		t.Fatalf("proof referencing ambiguous coverage was accepted: %+v, %v", duplicateSource, err)
 	}
 
 	withoutVerification, err := SimulateWithStorageVerification(graph, "pool", "offline_pool", false)
@@ -194,7 +207,8 @@ func TestSimulateContainerStopAndRemovalPreserveOtherResources(t *testing.T) {
 }
 
 func TestSimulateDiskConditionsDependOnArraySlotAvailability(t *testing.T) {
-	g := model.Graph{Nodes: []model.Node{
+	const observed = "2026-12-08T16:25:30Z"
+	g := model.Graph{Origin: "unraid-host", CollectedAt: observed, Nodes: []model.Node{
 		{ID: "disk", Kind: "disk", Name: "disk1"},
 		{ID: "pool", Kind: "pool", Name: "cache"},
 		{ID: "direct", Kind: "storage_path", Name: "/mnt/disk1/example", Attributes: map[string]string{"storage_resolution": "verified"}},
@@ -205,8 +219,8 @@ func TestSimulateDiskConditionsDependOnArraySlotAvailability(t *testing.T) {
 		{From: "direct", To: "disk", Relation: "hosted_on", Confidence: "observed"},
 		{From: "virtual", To: "disk", Relation: "hosted_on", Confidence: "inferred"},
 	}, Coverage: []model.Coverage{
-		{Source: "unraid-storage", Status: "complete"},
-		{Source: "storage-path-resolution", Status: "partial", Reason: "storage_backing_unresolved"},
+		{Source: "unraid-storage", Status: "complete", ObservedAt: observed},
+		{Source: "storage-path-resolution", Status: "partial", Reason: "storage_backing_unresolved", ObservedAt: observed},
 	}}
 	failed, err := Simulate(g, "disk", "fail_disk")
 	if err != nil || !failed.StorageOutcomeUnknown || failed.Report.CoverageState != "partial" {
@@ -233,6 +247,11 @@ func TestSimulateDiskConditionsDependOnArraySlotAvailability(t *testing.T) {
 	}
 	if !slices.Equal(removed.Relationships, want) {
 		t.Fatalf("unexpected disk removal simulation: got %+v, want %+v", removed.Relationships, want)
+	}
+	g.Coverage[1].ObservedAt = ""
+	unknownBacking, err := Simulate(g, "disk", "remove_disk")
+	if err != nil || len(unknownBacking.Relationships) != len(want) || unknownBacking.Relationships[1].State != "uncertain" {
+		t.Fatalf("disk removal assumed an unconfirmed native backing: %+v, %v", unknownBacking, err)
 	}
 }
 

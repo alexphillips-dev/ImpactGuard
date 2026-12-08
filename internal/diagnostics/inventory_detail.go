@@ -107,7 +107,7 @@ func describeInventoryDetail(g model.Graph, now time.Time) InventoryDetail {
 	inventory := make(map[string]model.Node, len(g.Nodes))
 	incoming, outgoing := make(map[string]int), make(map[string]int)
 	workloadStorage := make(map[string]int)
-	poolCandidates := make(map[string]map[string]bool)
+	poolCandidates := analysis.FilePlacementCandidates(g)
 	type linkKey struct{ from, to, relation string }
 	observedLinks := make(map[linkKey]bool)
 	for _, node := range g.Nodes {
@@ -119,14 +119,6 @@ func describeInventoryDetail(g model.Graph, now time.Time) InventoryDetail {
 		observedLinks[key] = observedLinks[key] || edge.Confidence == "observed"
 		if inventory[edge.From].Kind == "storage_path" && (edge.Relation == "hosted_on" || edge.Relation == "within_share") {
 			detail.StoragePaths.trackBacking(edge)
-			if edge.Relation == "hosted_on" && edge.Confidence == "inferred" && inventory[edge.To].Kind == "pool" {
-				candidates := poolCandidates[edge.From]
-				if candidates == nil {
-					candidates = make(map[string]bool)
-					poolCandidates[edge.From] = candidates
-				}
-				candidates[edge.To] = true
-			}
 		}
 	}
 	// A logical link contributes to degree and consumer counts once. Its
@@ -154,10 +146,10 @@ func describeInventoryDetail(g model.Graph, now time.Time) InventoryDetail {
 	}
 
 	captureAt, _ := time.Parse(time.RFC3339, g.CollectedAt)
-	captureState := observationState(captureAt, now, false)
-	storage := diagnosticObservation(g.Coverage, "unraid-storage", now, captureState)
-	paths := diagnosticObservation(g.Coverage, "storage-path-resolution", now, captureState)
-	topology := storage.requireSameSourceTime(paths)
+	captureState := analysis.ObservationState(captureAt, now, false)
+	storage := analysis.StorageSourceObservation(g, "unraid-storage", now)
+	paths := analysis.StorageSourceObservation(g, "storage-path-resolution", now)
+	topology := storage.RequireSameTime(paths)
 	var files fileTotals
 	for _, node := range g.Nodes {
 		detail.Graph.Criticality.add(group(node.Criticality, "low", "normal", "high"))
@@ -281,125 +273,19 @@ func candidateResult(reported, candidates string) string {
 	}
 }
 
-type observation struct {
-	at    time.Time
-	state string
-}
-
-// diagnosticObservation requires one unambiguous source record inside the
-// same current window as the enclosing inventory.
-func diagnosticObservation(coverage []model.Coverage, source string, now time.Time, captureState string) observation {
-	var record *model.Coverage
-	for i := range coverage {
-		if coverage[i].Source != source {
-			continue
-		}
-		if record != nil {
-			return observation{state: "coverage_unknown"}
-		}
-		record = &coverage[i]
-	}
-	if record == nil || (record.Status != "complete" && record.Status != "partial") {
-		return observation{state: "coverage_unknown"}
-	}
-	at, err := time.Parse(time.RFC3339, record.ObservedAt)
-	if err != nil || at.IsZero() {
-		return observation{state: "coverage_unknown"}
-	}
-	return observation{at, scopedObservationState(at, now, record.Stale, captureState)}
-}
-
-func observationState(at, now time.Time, stale bool) string {
-	switch {
-	case at.IsZero():
-		return "malformed"
-	case at.After(now):
-		return "future"
-	case stale || now.Sub(at) >= analysis.CaptureStaleAfter:
-		return "stale"
-	default:
-		return "current"
-	}
-}
-
-func scopedObservationState(at, now time.Time, stale bool, captureState string) string {
-	if captureState != "current" {
-		return captureState
-	}
-	return observationState(at, now, stale)
-}
-
-func (source observation) requireSameSourceTime(other observation) observation {
-	if source.state != "current" {
-		return source
-	}
-	if other.state != "current" {
-		return observation{source.at, other.state}
-	}
-	if !other.at.Equal(source.at) {
-		return observation{source.at, "different_observation"}
-	}
-	return source
-}
-
-func (source observation) recorded(raw string) string {
-	if raw == "" {
-		return "not_captured"
-	}
-	at, err := time.Parse(time.RFC3339, raw)
-	if err != nil || at.IsZero() {
-		return "malformed"
-	}
-	if source.state == "coverage_unknown" {
-		return source.state
-	}
-	if !at.Equal(source.at) {
-		return "different_observation"
-	}
-	return source.state
-}
-
 type fileTotals struct {
 	usable                                 bool
 	pools, elsewhere, multiple, unverified int
 }
 
-func (f *fileTotals) track(d *StoragePathDetail, node model.Node, candidates map[string]bool, source observation) {
-	attrs := node.Attributes
-	encoded := attrs[model.StorageFileVerificationAttribute]
-	if attrs["storage_resolution"] != "virtual_share" {
+func (f *fileTotals) track(d *StoragePathDetail, node model.Node, candidates map[string]bool, source analysis.StorageObservation) {
+	verification, poolFiles, state := analysis.ShareFilePlacement(node, candidates, source)
+	if state == "" {
 		return
 	}
-	if encoded == "" {
-		if len(candidates) > 0 {
-			d.FileChecks.add("not_captured")
-		} else {
-			d.FileChecks.add("no_pool_candidate")
-		}
+	d.FileChecks.add(state)
+	if state != "complete" && state != "incomplete" {
 		return
-	}
-	verification, ok := model.DecodeStorageFileVerification(encoded)
-	if !ok || len(candidates) == 0 || !strings.HasPrefix(node.Name, "/mnt/user/") {
-		d.FileChecks.add("malformed")
-		return
-	}
-	state := source.recorded(verification.ObservedAt)
-	if state != "current" {
-		d.FileChecks.add(state)
-		return
-	}
-	poolFiles := 0
-	for _, sample := range verification.Pools {
-		if !candidates[sample.PoolID] {
-			d.FileChecks.add("malformed")
-			return
-		}
-		poolFiles += sample.Files
-	}
-	if verification.Complete {
-		d.FileChecks.add("complete")
-	} else {
-		d.FileChecks.add("incomplete")
 	}
 	entries := verification.Verified + verification.Unverified + verification.MultipleLocations
 	d.EntriesPerFileCheck.add(countRange(entries))
@@ -411,7 +297,7 @@ func (f *fileTotals) track(d *StoragePathDetail, node model.Node, candidates map
 	f.unverified = min(1025, f.unverified+verification.Unverified)
 }
 
-func (d *StorageDeviceDetail) trackDevice(kind string, attrs map[string]string, storage, topology observation, now time.Time, captureState string) {
+func (d *StorageDeviceDetail) trackDevice(kind string, attrs map[string]string, storage, topology analysis.StorageObservation, now time.Time, captureState string) {
 	if kind == "pool" {
 		d.PoolHealth.add(group(attrs["storage_health"], "healthy", "degraded", "unavailable", "warning", "standby"))
 		d.PoolRedundancy.add(group(attrs["storage_redundancy"], "single", "mirror", "mixed", "raidz1", "raidz2", "raidz3",
@@ -421,11 +307,11 @@ func (d *StorageDeviceDetail) trackDevice(kind string, attrs map[string]string, 
 			members = -1
 		}
 		d.PoolMemberCounts.add(countRange(members))
-		d.PoolCensus.add(storage.recorded(attrs[model.PoolMembershipObservedAtAttribute]))
+		d.PoolCensus.add(storage.Recorded(attrs[model.PoolMembershipObservedAtAttribute]))
 	}
 	if kind == "disk" && attrs["storage_device_class"] == "pool_member" {
 		d.PoolMemberOutcomes.add(group(attrs["storage_member_outcome"], "available", "unavailable"))
-		d.OutcomeObservation.add(topology.recorded(attrs["storage_topology_observed_at"]))
+		d.OutcomeObservation.add(topology.Recorded(attrs["storage_topology_observed_at"]))
 	} else {
 		d.MountState.add(group(attrs["mount_state"], "mounted", "unmounted"))
 	}
@@ -434,7 +320,7 @@ func (d *StorageDeviceDetail) trackDevice(kind string, attrs map[string]string, 
 	}
 	if attrs["storage_device_class"] != "pool_member" {
 		d.ArrayAccess.add(group(attrs["storage_array_access"], "direct", "emulated"))
-		d.OutcomeObservation.add(topology.recorded(attrs["storage_topology_observed_at"]))
+		d.OutcomeObservation.add(topology.Recorded(attrs["storage_topology_observed_at"]))
 	}
 	d.SMARTStatus.add(group(attrs["storage_smart"], "passed", "warning", "attributes_only"))
 	raw := attrs["storage_smart_observed_at"]
@@ -442,8 +328,10 @@ func (d *StorageDeviceDetail) trackDevice(kind string, attrs map[string]string, 
 		d.SMARTObservation.add("not_captured")
 	} else if at, err := time.Parse(time.RFC3339, raw); err != nil {
 		d.SMARTObservation.add("malformed")
+	} else if captureState != "current" {
+		d.SMARTObservation.add(captureState)
 	} else {
-		d.SMARTObservation.add(scopedObservationState(at, now, false, captureState))
+		d.SMARTObservation.add(analysis.ObservationState(at, now, false))
 	}
 }
 

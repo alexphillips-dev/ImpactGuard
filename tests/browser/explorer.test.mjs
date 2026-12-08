@@ -9,6 +9,15 @@ import {setTimeout as delay} from 'node:timers/promises';
 import {test} from 'node:test';
 import './map-filter.test.mjs';
 import './pdf-format.test.mjs';
+import {componentEvidenceFacts} from '../../internal/server/static/map-evidence-facts.js';
+
+test('verified path badge respects effective storage freshness', () => {
+  const node = {kind: 'storage_path', attributes: {storage_resolution: 'verified'}};
+  assert.ok(componentEvidenceFacts(node).badges.includes('Physically verified'));
+  const stale = componentEvidenceFacts(node, [], true).badges;
+  assert.ok(stale.includes('Physical backing unknown'));
+  assert.ok(!stale.includes('Physically verified'));
+});
 
 const assets = new URL('../../internal/server/static/', import.meta.url);
 const paths = [
@@ -215,7 +224,7 @@ function nativePage(html) {
     .replace('src="./impactguard.png"', `src="${nativeShieldPath}"`);
 }
 
-test('native activity refreshes new captures without changing a pinned plan and reports tray progress', {timeout: 30_000}, async t => {
+test('native activity preserves a pinned plan and manual refresh reports direct capture outcomes', {timeout: 30_000}, async t => {
   const pool = {id: 'pool:cache', kind: 'pool', name: 'Fixture cache',
     attributes: {storage_health: 'healthy', storage_redundancy: 'mirror', storage_members: '2'}};
   const disk = {id: 'device:member', kind: 'disk', name: 'Fixture pool member',
@@ -233,16 +242,14 @@ test('native activity refreshes new captures without changing a pinned plan and 
   let poolSurvives = true;
   const streams = new Set();
   const signal = () => { for (const stream of streams) stream.write('data: ready\n\n'); };
-  let initialCaptures = 0;
-  let queuedCaptures = 0;
-  let taskPolls = 0;
+  let captures = 0;
+  let completeManualCapture;
+  let taskRequests = 0;
   let diagnosticReads = 0;
   let historySnapshots = 1;
   let rateLimited = false;
-  const taskID = '123456789abcd';
   const html = nativePage(await readFile(new URL('index.html', assets), 'utf8'))
     .replace('data-activity-enabled=""', 'data-activity-enabled="true"')
-    .replace('data-refresh-task=""', 'data-refresh-task="/gateway?route=refresh-task"')
     .replace('data-refresh-events=""', 'data-refresh-events="/sub/impactguard-capture"');
   const server = createServer(async (request, response) => {
     const url = new URL(request.url, 'http://localhost');
@@ -260,23 +267,21 @@ test('native activity refreshes new captures without changing a pinned plan and 
     }
     const headers = {'X-ImpactGuard-Snapshot-ID': snapshotID};
     switch (url.searchParams.get('route')) {
-      case 'refresh':
-        initialCaptures++;
-        return json(response, {status: 'ok'});
-      case 'refresh-task':
-        if (request.method === 'POST') {
-          let body = '';
-          for await (const chunk of request) body += chunk;
-          if (new URLSearchParams(body).get('csrf_token') !== 'fixture-csrf-token') return json(response, {}, 403);
-          queuedCaptures++;
-          return json(response, {status: 'queued', task_id: taskID}, 202);
-        }
-        if (url.searchParams.get('task') !== taskID) return json(response, {}, 404);
-        taskPolls++;
+      case 'refresh': {
+        if (request.method !== 'POST') return json(response, {}, 405);
+        let body = '';
+        for await (const chunk of request) body += chunk;
+        if (new URLSearchParams(body).get('csrf_token') !== 'fixture-csrf-token') return json(response, {}, 403);
+        captures++;
         if (rateLimited) return json(response, {error: 'Inventory refresh is busy or rate-limited.'}, 429);
-        if (taskPolls === 1) return json(response, {status: 'running', task_id: taskID});
+        if (captures === 1) return json(response, {status: 'ok'});
+        await new Promise(resolve => { completeManualCapture = resolve; });
         snapshotID = 'c'.repeat(64);
-        return json(response, {status: 'done', task_id: taskID, warning: 'Inventory refreshed. The history copy could not be saved.'});
+        return json(response, {status: 'ok', warning: 'Inventory refreshed. The history copy could not be saved.'});
+      }
+      case 'refresh-task':
+        taskRequests++;
+        return json(response, {}, 404);
       case 'activity':
         return json(response, {snapshot_id: snapshotID, mover, pending_storage: pending, refreshing: pending});
       case 'graph':
@@ -328,7 +333,7 @@ test('native activity refreshes new captures without changing a pinned plan and 
   const click = selector => evaluate(`document.querySelector(${JSON.stringify(selector)}).click()`);
   await cdp('Emulation.setDeviceMetricsOverride', {width: 1440, height: 1000, deviceScaleFactor: 1, mobile: false});
   await cdp('Page.navigate', {url: `http://127.0.0.1:${server.address().port}/`});
-  await until(async () => streams.size > 0 && initialCaptures === 1 && (await text('node-count')) === '4', 'Native workspace did not start');
+  await until(async () => streams.size > 0 && captures === 1 && (await text('node-count')) === '4', 'Native workspace did not start');
   await click('#diagnostics-tab');
   await until(async () => (await text('diagnostic-status')).includes('ready'), 'Initial diagnostics did not load');
   assert.match(await text('diagnostic-history'), /1 snapshot/);
@@ -356,11 +361,14 @@ test('native activity refreshes new captures without changing a pinned plan and 
   await click('#planner-latest');
   await until(async () => (await text('planner-status')).includes('Simulation updated'), 'Planner did not rebase');
   await click('#refresh');
-  await until(async () => (await text('refresh-status')).includes('queued in the Unraid task tray'), 'Native queue status was not displayed');
-  await until(async () => taskPolls >= 2 && (await text('planner-status')).includes('A newer snapshot is available'), 'Completed tray task did not offer the updated capture');
-  await until(async () => (await text('refresh-status')).includes('history copy could not be saved'), 'Native task lost the capture warning');
+  await until(async () => completeManualCapture && await evaluate('document.getElementById("refresh").disabled'), 'In-flight capture did not disable Refresh');
+  assert.match(await text('refresh'), /Refreshing/);
+  await click('#refresh');
+  completeManualCapture();
+  await until(async () => (await text('planner-status')).includes('A newer snapshot is available'), 'Completed refresh did not offer the updated capture');
+  await until(async () => (await text('refresh-status')).includes('history copy could not be saved'), 'Direct refresh lost the capture warning');
   await click('#planner-latest');
-  await until(async () => (await text('planner-status')).includes('Simulation updated'), 'Planner did not accept the tray capture');
+  await until(async () => (await text('planner-status')).includes('Simulation updated'), 'Planner did not accept the manual capture');
   await evaluate(`{
     const kind = document.getElementById('planner-kind');
     kind.value = 'disk';
@@ -381,8 +389,9 @@ test('native activity refreshes new captures without changing a pinned plan and 
   assert.match(await text('planner-map-evidence'), /Storage file verification.*\/mnt\/user\/example\/files.*Files found only on this pool2/s);
   rateLimited = true;
   await click('#refresh');
-  await until(async () => (await text('refresh-status')).includes('busy or rate-limited. Showing the latest saved capture'), 'Native task lost the rate-limit outcome');
-  assert.equal(queuedCaptures, 2);
+  await until(async () => (await text('refresh-status')).includes('busy or rate-limited. Showing the latest saved capture'), 'Direct refresh lost the rate-limit outcome');
+  assert.equal(captures, 3);
+  assert.equal(taskRequests, 0);
   await click('#diagnostics-tab');
   await until(async () => (await text('diagnostic-status')).includes('ready'), 'Diagnostics did not reload after refresh');
   const nativeSupport = JSON.parse(await text('diagnostic-preview'));
@@ -392,7 +401,7 @@ test('native activity refreshes new captures without changing a pinned plan and 
   assert.equal(browserDetail.planner.last_preview.storage_assessment, 'pool_expected_unavailable');
   assert.equal(browserDetail.planner.last_preview.component_states.partial, 2);
   assert.equal(browserDetail.planner.last_preview.file_verification.paths, 1);
-  assert.equal(browserDetail.last_capture.method, 'task_tray');
+  assert.deepEqual(browserDetail.last_capture, {trigger: 'manual', method: 'direct', outcome: 'busy', last_task_state: 'none'});
   assert.equal(browserDetail.last_capture.outcome, 'busy');
   assert.equal(browserDetail.native_activity.transport, 'connected');
   assert.doesNotMatch(JSON.stringify(browserDetail), /Fixture app|Fixture pool member|\/mnt\/user|123456789abcd|[b-c]{64}/);
@@ -426,7 +435,7 @@ test('native activity refreshes new captures without changing a pinned plan and 
   graph = {...graph, edges: graph.edges.filter(item => item !== backing)};
   await verifyMapFocus('1', poolCard);
 
-  assert.equal(initialCaptures, 1, 'Change events should not initiate browser captures');
+  assert.equal(captures, 3, 'Change events should not initiate browser captures');
   assert.deepEqual(runtimeErrors, []);
 });
 

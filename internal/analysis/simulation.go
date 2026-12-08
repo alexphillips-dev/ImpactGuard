@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"fmt"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/alexphillips-dev/ImpactGuard/internal/model"
@@ -73,12 +72,12 @@ func SimulateAt(g model.Graph, selectedID, action string, now time.Time, include
 		return Simulation{}, fmt.Errorf("unsupported simulation action %q", action)
 	}
 	reference := assessmentReference(g, now)
-	coverage := coverageBySource(g, reference)
+	pathObservation := StorageSourceObservation(g, "storage-path-resolution", now)
 	includeStorageVerification = includeStorageVerification && ObservationCurrent(g.CollectedAt, reference)
 	assessment := ""
 	var assessedPool string
 	if definition.kind == "disk" {
-		assessment, assessedPool = assessSimulationStorage(g, coverage, selectedID, action, includeStorageVerification)
+		assessment, assessedPool = assessSimulationStorage(g, now, pathObservation, selectedID, action, includeStorageVerification)
 	}
 	if assessment == "pool_expected_available" {
 		// A supported redundant layout can tolerate the selected member
@@ -88,6 +87,7 @@ func SimulateAt(g model.Graph, selectedID, action string, now time.Time, include
 			return edge.From == assessedPool && edge.To == selectedID && edge.Relation == "pool_member"
 		})
 	}
+	coverage := coverageBySource(g, now)
 	report, trace, err := analyze(g, selectedID, definition.scenario, coverage)
 	if err != nil {
 		return Simulation{}, err
@@ -108,8 +108,8 @@ func SimulateAt(g model.Graph, selectedID, action string, now time.Time, include
 	} else if assessment == "pool_expected_unavailable" {
 		lostPool = assessedPool
 	}
-	if includeStorageVerification && lostPool != "" {
-		verifiedPaths = poolPathVerifications(g, coverage["storage-path-resolution"], trace.incoming[lostPool], lostPool)
+	if includeStorageVerification && lostPool != "" && pathObservation.state == "current" {
+		verifiedPaths = poolPathVerifications(g, pathObservation, lostPool)
 		for _, path := range verifiedPaths {
 			simulation.StorageVerification = append(simulation.StorageVerification, path)
 		}
@@ -121,6 +121,13 @@ func SimulateAt(g model.Graph, selectedID, action string, now time.Time, include
 	// Removal assumes the slot is absent from the resulting configuration.
 	conditional := action == "fail_disk" && assessment != "pool_expected_unavailable" ||
 		action == "remove_disk" && report.Selected.Attributes["storage_device_class"] == "pool_member"
+	// Current physical loss depends on the native path observations. Keep
+	// recorded link confidence while qualifying the corresponding simulation.
+	_, hasPathSource := coverage["storage-path-resolution"]
+	if (definition.kind == "pool" || definition.kind == "disk") && g.Origin != "synthetic-demo" &&
+		(hasPathSource || g.Origin == "unraid-host") && pathObservation.state != "current" {
+		conditional = true
+	}
 	verifiedImpact := make(map[string]bool)
 	verifiedLinks := make(map[Hop]bool)
 	for id, proof := range verifiedPaths {
@@ -195,19 +202,7 @@ func SimulateAt(g model.Graph, selectedID, action string, now time.Time, include
 	return simulation, nil
 }
 
-func isInferredPoolBacking(edge *model.Edge) bool {
-	return edge.Relation == "hosted_on" && edge.Confidence == "inferred"
-}
-
-func freshStorageObservation(source model.Coverage) (time.Time, bool) {
-	observedAt, err := time.Parse(time.RFC3339, source.ObservedAt)
-	if err != nil || source.Stale || (source.Status != "complete" && source.Status != "partial") {
-		return time.Time{}, false
-	}
-	return observedAt, true
-}
-
-func assessSimulationStorage(g model.Graph, coverage map[string]model.Coverage, selectedID, action string, include bool) (string, string) {
+func assessSimulationStorage(g model.Graph, now time.Time, paths StorageObservation, selectedID, action string, include bool) (string, string) {
 	var selected model.Node
 	for _, node := range g.Nodes {
 		if node.ID == selectedID {
@@ -226,10 +221,9 @@ func assessSimulationStorage(g model.Graph, coverage map[string]model.Coverage, 
 	if !include || action != "fail_disk" {
 		return unknownAssessment, ""
 	}
-	storageTime, current := freshStorageObservation(coverage["unraid-storage"])
-	pathTime, pathCurrent := freshStorageObservation(coverage["storage-path-resolution"])
-	observed, err := time.Parse(time.RFC3339, selected.Attributes["storage_topology_observed_at"])
-	if !current || !pathCurrent || err != nil || !observed.Equal(storageTime) || !observed.Equal(pathTime) {
+	storage := StorageSourceObservation(g, "unraid-storage", now)
+	observedAt := selected.Attributes["storage_topology_observed_at"]
+	if storage.RequireSameTime(paths).Recorded(observedAt) != "current" {
 		return unknownAssessment, ""
 	}
 	if !poolMember {
@@ -238,6 +232,7 @@ func assessSimulationStorage(g model.Graph, coverage map[string]model.Coverage, 
 		}
 		return "", ""
 	}
+	observed, _ := time.Parse(time.RFC3339, observedAt) // Validated by Recorded above.
 	poolID := ""
 	for _, edge := range g.Edges {
 		if edge.To != selectedID || edge.Relation != "pool_member" {
@@ -274,32 +269,15 @@ func assessSimulationStorage(g model.Graph, coverage map[string]model.Coverage, 
 	return unknownAssessment, ""
 }
 
-func poolPathVerifications(g model.Graph, pathCoverage model.Coverage, connections []*model.Edge, poolID string) map[string]PoolPathVerification {
-	if len(connections) == 0 {
-		return nil
-	}
-	sourceObservedAt, current := freshStorageObservation(pathCoverage)
-	if !current {
-		return nil
-	}
-	candidates := make(map[string]bool, len(connections))
-	for _, edge := range connections {
-		if isInferredPoolBacking(edge) {
-			candidates[edge.From] = true
-		}
-	}
+func poolPathVerifications(g model.Graph, source StorageObservation, poolID string) map[string]PoolPathVerification {
+	candidates := FilePlacementCandidates(g)
 	verified := make(map[string]PoolPathVerification)
 	for _, node := range g.Nodes {
-		if !candidates[node.ID] || node.Kind != "storage_path" || node.Attributes["storage_resolution"] != "virtual_share" ||
-			!strings.HasPrefix(node.Name, "/mnt/user/") {
+		if !candidates[node.ID][poolID] {
 			continue
 		}
-		value, valid := model.DecodeStorageFileVerification(node.Attributes[model.StorageFileVerificationAttribute])
-		if !valid {
-			continue
-		}
-		observedAt, _ := time.Parse(time.RFC3339, value.ObservedAt)
-		if !sourceObservedAt.Equal(observedAt) {
+		value, _, state := ShareFilePlacement(node, candidates[node.ID], source)
+		if state != "complete" && state != "incomplete" {
 			continue
 		}
 		var filesOnPool int

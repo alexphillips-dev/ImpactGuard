@@ -28,7 +28,6 @@ if (!is_string($igIndex) || preg_match('/<body\b[^>]*>([\s\S]*?)<\/body>/i', $ig
 $igToken = $var['csrf_token'] ?? '';
 $igApi = IG_WEB_ROOT . '/api.php';
 $igEscapedToken = ig_escape(is_string($igToken) ? $igToken : '');
-$igTask = $igEscapedToken !== '' && ig_task_queue_available() ? $igApi . '?route=refresh-task' : '';
 $igEvents = file_exists(IG_NGINX_SOCKET) && version_compare(ig_native_release(), '7.3.6', '>=')
     ? '/sub/' . IG_ACTIVITY_CHANNEL : '';
 // Dynamix provides the active theme to native pages through its layout.
@@ -40,7 +39,6 @@ $igMarkup = strtr(ig_localize_markup($igBody[1]), [
     'src="./impactguard.png"' => 'src="' . IG_WEB_ROOT . '/images/impactguard.png"',
     'data-api-gateway=""' => 'data-api-gateway="' . $igApi . '"',
     'data-activity-enabled=""' => 'data-activity-enabled="true"',
-    'data-refresh-task=""' => 'data-refresh-task="' . $igTask . '"',
     'data-refresh-events=""' => 'data-refresh-events="' . $igEvents . '"',
     'data-refresh-action=""' => $igEscapedToken !== '' ? 'data-refresh-action="' . $igApi . '?route=refresh"' : 'data-refresh-action=""',
     'data-csrf-token=""' => 'data-csrf-token="' . $igEscapedToken . '"',

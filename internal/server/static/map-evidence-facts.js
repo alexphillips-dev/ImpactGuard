@@ -133,12 +133,12 @@ function formatPortBindings(raw) {
   return listFormatter.format(bindings);
 }
 
-function storagePathFacts(node, attributes, connectedEdges) {
+function storagePathFacts(node, attributes, connectedEdges, staleStorage) {
   const observed = attributes.storage_resolution === 'verified';
   const virtual = attributes.storage_resolution === 'virtual_share';
   const possible = virtual && connectedEdges.some(edge =>
     edge?.from === node.id && edge.relation === 'hosted_on' && edge.confidence === 'inferred');
-  const badge = observed ? t('Physically verified') : possible ? t('Share-level · possible backing') : virtual ? t('Share-level')
+  const badge = observed && !staleStorage ? t('Physically verified') : possible ? t('Share-level · possible backing') : virtual ? t('Share-level')
     : attributes.storage_resolution === 'missing' ? t('Path missing') : t('Physical backing unknown');
   const code = virtual ? attributes.storage_share_backing_reason : attributes.storage_unresolved_reason;
   const reason = (virtual ? shareReasons.get(code) : undefined) ?? pathReasons.get(code);
@@ -163,14 +163,14 @@ function storagePathFacts(node, attributes, connectedEdges) {
 }
 
 // Show fields from the recorded graph schema. This presentation layer never enumerates raw attributes.
-export function componentEvidenceFacts(node, connectedEdges = []) {
+export function componentEvidenceFacts(node, connectedEdges = [], staleStorage = false) {
   const attributes = node?.attributes ?? {};
   let badge;
   let fields = [];
   let notes = [];
   switch (node?.kind) {
   case 'storage_path':
-    ({badge, fields, notes} = storagePathFacts(node, attributes, Array.isArray(connectedEdges) ? connectedEdges : []));
+    ({badge, fields, notes} = storagePathFacts(node, attributes, Array.isArray(connectedEdges) ? connectedEdges : [], staleStorage));
     break;
   case 'share':
     fields = [

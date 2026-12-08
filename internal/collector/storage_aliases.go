@@ -7,14 +7,17 @@ import (
 	"github.com/alexphillips-dev/ImpactGuard/internal/model"
 )
 
-func resolveStorageAlias(name string, original storagePathResult, volumes map[string]storageVolume, mounts []storageMount, probe storageProbe, readLink storageReadPathMetadata) storagePathResult {
-	if readLink == nil {
+func resolveStorageAlias(name string, original storagePathResult, volumes map[string]storageVolume, mounts []storageMount, readers storagePathReaders) storagePathResult {
+	if readers.link == nil {
 		return original
 	}
 	result := original
 	seen := map[string]bool{name: true}
 	for range 8 {
-		link, err := readLink(result.symlink)
+		if result.symlinkMount == "" {
+			return original
+		}
+		link, err := readers.link(result.symlink, result.symlinkMount)
 		if err != nil || link == "" {
 			return original
 		}
@@ -39,7 +42,7 @@ func resolveStorageAlias(name string, original storagePathResult, volumes map[st
 		if !known {
 			return original
 		}
-		result = directStoragePath(target, volume, mounts, probe)
+		result = directStoragePath(target, volume, mounts, readers)
 		switch result.resolution {
 		case "verified":
 			result.resolved = target

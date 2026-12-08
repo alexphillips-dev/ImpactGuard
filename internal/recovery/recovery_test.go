@@ -18,10 +18,21 @@ func TestCatalogRejectsAmbiguousFields(t *testing.T) {
 		`{"schema_version":"1.0","records":null}`,
 		`{"schema_version":"1.0","records":[]}{}`,
 		`{"schema_version":"1.0","records":[],"extra":true}`,
+		`{"schema_version":"draft","ſchema_version":"1.0","records":[]}`,
+		`{"ſchema_version":"1.0","records":[]}`,
 	} {
 		if _, err := DecodeCatalog(strings.NewReader(raw)); err == nil {
 			t.Fatal("accepted ambiguous or unsupported catalog JSON")
 		}
+	}
+	digest := strings.Repeat("a", 64)
+	record := fmt.Sprintf(`{"schema_version":"1.0","records":[{"scope_id":%[1]q,"artifact_sha256":%[1]q,"backup_at":"2026-12-01T00:00:00Z","readable_at":"2026-12-01T01:00:00Z"}]}`, digest)
+	if _, err := DecodeCatalog(strings.NewReader(record)); err != nil {
+		t.Fatalf("valid recovery record rejected: %v", err)
+	}
+	aliased := strings.Replace(record, `"scope_id"`, `"ſcope_id"`, 1)
+	if _, err := DecodeCatalog(strings.NewReader(aliased)); err == nil {
+		t.Fatal("accepted alternate spelling of a recovery record field")
 	}
 }
 
@@ -54,6 +65,13 @@ func TestPlanOrderAndExactRestoreScope(t *testing.T) {
 	if verified.Readiness != "verified_restore" || !strings.Contains(strings.Join(verified.Checks, " "), "Verify possible dependencies separately.") {
 		t.Fatalf("matching drill should verify the observed scope and retain the inferred warning: %+v", verified)
 	}
+	for _, blank := range []string{"", "  \n\t", "\u00a0 \t\u3000"} {
+		catalog.Records[0].Restore.Validation = blank
+		if readiness := Build(g, r, catalog, now).Readiness; readiness != "backup_present_unverified" {
+			t.Errorf("blank attestation %q counted as a verified restore: %s", blank, readiness)
+		}
+	}
+	catalog.Records[0].Restore.Validation = "test login completed"
 	r.RelevantCoverage = []model.Coverage{{Source: "docker", Stale: true}}
 	if got := Build(g, r, catalog, now).Readiness; got != "unknown" {
 		t.Fatalf("stale graph allowed readiness: %s", got)

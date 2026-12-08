@@ -24,5 +24,5 @@ if [[ ${1:-} == --scan-vulnerabilities ]]; then
     "${scanner[@]}" -mode=binary "$binary" || status=$?
     exit "$status"
 else
-    go build -buildvcs=false -trimpath -ldflags='-s -w -buildid=' -o "$output" ./cmd/impactguard
+    go build -buildvcs=false -trimpath -ldflags='-s -w -buildid= -X main.distribution=unraid' -o "$output" ./cmd/impactguard
 fi

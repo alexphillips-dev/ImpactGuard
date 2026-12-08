@@ -8,15 +8,6 @@ import (
 	"unsafe"
 )
 
-func readShareLocations(path string) (string, error) {
-	file, err := openStorageMetadata(path)
-	if err != nil {
-		return "", err
-	}
-	defer file.Close()
-	return shareLocationsFromMetadata(file)
-}
-
 func shareLocationsFromMetadata(file *os.File) (string, error) {
 	info, err := file.Stat()
 	if err != nil {

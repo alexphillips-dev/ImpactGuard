@@ -15,6 +15,24 @@ import (
 	"github.com/alexphillips-dev/ImpactGuard/internal/model"
 )
 
+func fixtureStoragePaths(stat func(string) (fs.FileInfo, error), link, locations func(string) (string, error)) storagePathReaders {
+	var readers storagePathReaders
+	if stat != nil {
+		readers.stat = func(name, _ string) (fs.FileInfo, error) { return stat(name) }
+	}
+	if link != nil {
+		readers.link = func(name, _ string) (string, error) { return link(name) }
+	}
+	if locations != nil {
+		readers.locations = func(name, _ string) (string, error) { return locations(name) }
+	}
+	return readers
+}
+
+func collectStorage(ctx context.Context, paths []model.Node, read storageRead, stat func(string) (fs.FileInfo, error), link, locations func(string) (string, error)) (model.Graph, error) {
+	return collectStorageWithReaders(ctx, paths, read, fixtureStoragePaths(stat, link, locations), storageFileReaders{}, storageHealthReaders{})
+}
+
 const storageTestDisks = `["cache_apps"]
 name="cache_apps"
 type="Cache"
@@ -655,10 +673,10 @@ func TestStoragePathReportsUnverifiedMountAndInventoryGates(t *testing.T) {
 		{name: "ambiguous parent mount", reason: model.StorageMountScopeUncertain, inventoryComplete: true, volumes: map[string]storageVolume{"disk1": volume}, mounts: []storageMount{{point: "/mnt", uncertain: true}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			result := storagePath("/mnt/disk1/appdata", tc.volumes, tc.inventoryComplete, nil, tc.mounts, func(string) (fs.FileInfo, error) {
+			result := storagePath("/mnt/disk1/appdata", tc.volumes, tc.inventoryComplete, nil, tc.mounts, storagePathReaders{stat: func(string, string) (fs.FileInfo, error) {
 				t.Fatal("probed a path without physical mount evidence")
 				return nil, fs.ErrPermission
-			})
+			}})
 			if result.resolution != "unresolved" || result.reason != tc.reason || result.relation != "" {
 				t.Fatalf("wrong failed-check reason: %+v", result)
 			}

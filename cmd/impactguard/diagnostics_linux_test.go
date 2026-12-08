@@ -273,7 +273,7 @@ func TestCaptureJournalKeepsScopeCountsAndPublishedSourceDisposition(t *testing.
 		Scope:   inventory.Scope{DockerIDs: []string{"private-container-target"}, DeferStorage: true},
 		Trigger: "watcher", Events: []string{"docker", "mover"},
 	}
-	if status, _ := refreshInventoryScoped(context.Background(), dir, providers, request); status != 200 {
+	if status, _ := refreshInventoryScoped(context.Background(), dir, providers, request, nil); status != 200 {
 		t.Fatalf("scoped capture returned %d", status)
 	}
 	if err := inventory.WriteAtomic(dir, "last-attempt", []byte(old)); err != nil {
@@ -281,7 +281,7 @@ func TestCaptureJournalKeepsScopeCountsAndPublishedSourceDisposition(t *testing.
 	}
 	fallback = true
 	request.DeferStorage, request.Storage = false, true
-	if status, _ := refreshInventoryScoped(context.Background(), dir, providers, request); status != 200 {
+	if status, _ := refreshInventoryScoped(context.Background(), dir, providers, request, nil); status != 200 {
 		t.Fatalf("fallback capture returned %d", status)
 	}
 	entries, state := readCaptureJournal(dir)

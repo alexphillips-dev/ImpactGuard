@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"io/fs"
 	"slices"
 	"strings"
 	"testing"
@@ -49,71 +48,6 @@ func TestZFSStorageTopologyUsesOnlyVerifiedDataVdevs(t *testing.T) {
 			}
 			if ok != tc.valid || result.health != tc.health || result.profile != tc.profile || !slices.Equal(outcomes, tc.outcomes) {
 				t.Fatalf("unexpected topology: %+v, %v", result, ok)
-			}
-		})
-	}
-}
-
-const btrfsHealthyShow = `Label: none  uuid: fixture-private-filesystem-id
-	Total devices 2 FS bytes used 45056
-	devid    1 size 1073741824 used 67108864 path /dev/sdb1
-	devid    2 size 1073741824 used 67108864 path /dev/sdc1
-`
-
-const btrfsHealthyProfiles = `Data, RAID1: total=67108864, used=4096
-System, RAID1: total=8388608, used=4096
-Metadata, RAID1: total=33554432, used=4096
-GlobalReserve, single: total=4194304, used=0
-`
-
-func btrfsTestCounters() string {
-	var result strings.Builder
-	for _, dev := range []string{"/dev/sdb1", "/dev/sdc1"} {
-		for _, counter := range []string{"write_io_errs", "read_io_errs", "flush_io_errs", "corruption_errs", "generation_errs"} {
-			result.WriteString("[" + dev + "]." + counter + " 0\n")
-		}
-	}
-	return result.String()
-}
-
-func TestBtrfsStorageTopologyRequiresAllProfilesAndCurrentCounters(t *testing.T) {
-	singleDevice := "Total devices 1 FS bytes used 1\n devid 1 size 1073741824 used 67108864 path /dev/sdb1\n"
-	tests := []struct {
-		name, show, profiles, stats, health, profile, outcome string
-	}{
-		{"all mirrored", btrfsHealthyShow, btrfsHealthyProfiles, btrfsTestCounters(), "healthy", "raid1", "available"},
-		{"insufficient members for reported profile", btrfsHealthyShow, strings.Replace(btrfsHealthyProfiles, "Data, RAID1:", "Data, RAID10:", 1), btrfsTestCounters(), "healthy", "mixed", ""},
-		{"single metadata", btrfsHealthyShow, strings.Replace(btrfsHealthyProfiles, "Metadata, RAID1", "Metadata, single", 1), btrfsTestCounters(), "healthy", "mixed", ""},
-		{"missing system", btrfsHealthyShow, strings.Replace(btrfsHealthyProfiles, "System, RAID1: total=8388608, used=4096\n", "", 1), btrfsTestCounters(), "healthy", "unknown", ""},
-		{"read errors", btrfsHealthyShow, btrfsHealthyProfiles, strings.Replace(btrfsTestCounters(), "read_io_errs 0", "read_io_errs 1", 1), "warning", "raid1", ""},
-		{"missing array member", strings.Replace(btrfsHealthyShow, "devid    2 size 1073741824 used 67108864 path /dev/sdc1", "*** Some devices missing", 1), btrfsHealthyProfiles, "", "degraded", "raid1", ""},
-		{"one device with incomplete health", singleDevice, "", "", "unknown", "unknown", "unavailable"},
-	}
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			volume := storageVolume{filesystem: "btrfs", mountPoint: "/mnt/cache_test"}
-			run := func(_ context.Context, exe string, args ...string) ([]byte, error) {
-				if exe != "/sbin/btrfs" || args[len(args)-1] != volume.mountPoint {
-					t.Fatalf("unexpected command: %s %v", exe, args)
-				}
-				switch strings.Join(args[:2], " ") {
-				case "filesystem show":
-					return []byte(tc.show), nil
-				case "filesystem df":
-					if tc.profiles == "" {
-						return nil, errors.New("profiles unavailable in fixture")
-					}
-					return []byte(tc.profiles), nil
-				case "device stats":
-					return []byte(tc.stats), nil
-				default:
-					t.Fatal("unexpected topology command")
-					return nil, errors.New("unexpected native command")
-				}
-			}
-			result, ok := readPoolTopology(context.Background(), volume, nil, run)
-			if !ok || result.health != tc.health || result.profile != tc.profile || result.members[0].outcome != tc.outcome {
-				t.Fatalf("unexpected Btrfs topology: %+v", result)
 			}
 		})
 	}
@@ -186,9 +120,7 @@ fsStatus="Unmounted"
 		},
 	}
 	read := fixtureStorageReader(disks, storageTestShares, mounts)
-	graph, err := collectStorageWithReaders(context.Background(), nil, read, func(string) (fs.FileInfo, error) {
-		return simpleStorageInfo{mode: fs.ModeDir}, nil
-	}, nil, nil, storageFileReaders{}, readers)
+	graph, err := collectStorageWithReaders(context.Background(), nil, read, storagePathReaders{}, storageFileReaders{}, readers)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -235,7 +167,7 @@ fsStatus="Unmounted"
 		}
 		return read(ctx, path)
 	}
-	changed, err := collectStorageWithReaders(context.Background(), nil, changedMounts, nil, nil, nil, storageFileReaders{}, readers)
+	changed, err := collectStorageWithReaders(context.Background(), nil, changedMounts, storagePathReaders{}, storageFileReaders{}, readers)
 	if err != nil || len(changed.Edges) != 0 || mountReads != 2 {
 		t.Fatalf("remounted storage attributed to captured topology: %+v, %v", changed.Edges, err)
 	}
@@ -307,7 +239,7 @@ spundown="0"
 				return nil, nil
 			}
 		}}
-		g, err := collectStorageWithReaders(context.Background(), nil, input, nil, nil, nil, storageFileReaders{}, native)
+		g, err := collectStorageWithReaders(context.Background(), nil, input, storagePathReaders{}, storageFileReaders{}, native)
 		if err != nil {
 			t.Fatal(err)
 		}

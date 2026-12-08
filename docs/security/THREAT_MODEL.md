@@ -1,6 +1,6 @@
 # Security threat model and safety architecture
 
-**Risk designation:** High sensitivity due to potential host-root integration, Docker socket and virtual machine metadata. This starter must **not** be installed as a privileged host service without further security work.
+The installed Unraid adapter handles host inventory, workload metadata, and credentials for enabled local integrations. The WebGUI gateway and native supervision run with host privileges. The controls below describe the shipped architecture and its remaining trust boundaries.
 
 ## Assets to protect
 
@@ -24,11 +24,15 @@
 | `.plg` release → root host | Supply-chain compromise | Pinned checksums, signed release process, reproducible build, review installer scripts |
 | Backups → readiness claims | False sense of recoverability | Proof of successful restore with target scope; default unknown |
 
-## Read-only is a behavioral requirement, not a privilege guarantee
+## Read-only runtime boundary
 
-`docker ps`, `docker inspect`, `virsh dumpxml`, `zpool list` and `stat` are read operations; **the process that can talk to Docker's socket may still issue destructive commands if exploited**. Model: minimize privileged process size, restrict IPC to typed known requests, run analysis/UI unprivileged, no shell invocation, consider OS MAC controls in Unraid 8, and document residual root capability. Production must be audited even if its API exposes only GET.
+- Workload collection uses fixed typed operations. The authenticated gateway admits up to six concurrent read workers and one foreground capture. The native capture lock also serializes the foreground and watcher captures. The unprivileged analysis process receives bounded private inputs via standard input.
+- Native collection and Docker and libvirt event streams run in short-lived or supervised brokers with private PID and mount namespaces. The broker filesystem view is recursively read-only, device nodes are disabled by default, and a syscall filter permits only specific read ioctls for the supported storage providers. The broker drops mount and kernel-administration capabilities. An unavailable sandbox yields unavailable collection evidence.
+- Socket-enabled brokers require local Unix service sockets. Docker uses fixed list, inspect, information, and event operations, libvirt uses its read-only connection, and the optional Unraid API uses fixed queries and verifies its local peer. The Docker daemon socket grants broad authority to its clients. These operations and their client libraries remain inside the trusted computing base.
+- Refresh writes inventory, history, and diagnostics under the private boot-local ImpactGuard state directory. Manual refresh uses the same capture endpoint as automatic refresh. The watcher can publish an optional local UI hint and explicitly configured native notifications. Native alerts can use the administrator's Unraid notification transports.
+- Btrfs reads topology and counters from the pinned mounted filesystem descriptor. Planner binds verified storage to the capture, watcher heartbeat, and matching host mount generation. Missing or stale evidence produces an uncertain result.
 
-The current prototype's `collect-docker` invokes Docker CLI using `exec.CommandContext` with fixed subcommands. It does not pass user-selected shell commands. It should still be treated as privileged when Docker is available. Real collector design must not be deployed from this archive as-is.
+Native readers need the supported x86-64 Linux namespace and seccomp interfaces. The gateway, state writer, watcher controller, installer, and trusted Unix services are privileged. A local administrator can modify the host and enroll a release key. Live Unraid qualification includes the host kernel and actual device and daemon behavior.
 
 ## Prototype network posture
 
@@ -39,16 +43,10 @@ The current prototype's `collect-docker` invokes Docker CLI using `exec.CommandC
 - Browser uses DOM-safe text nodes. No external CDN/fonts/analytics/third-party dependencies.
 - Do not add `--allow-remote` to the prototype; instead implement an authenticated gateway.
 
-## Secure production target
+## Native production controls
 
-1. Frontend served from Unraid WebGUI origin, honoring its login and CSRF posture.
-2. Authenticated server adapter proxies requests over a Unix domain socket to non-root analysis service with restrictive socket permissions. Use explicit per-request session validation, not simply trusting a header sent by browser.
-3. Dedicated collector helper uses fixed protocol and small allowlisted operations, rate limiting, bounded outputs and process timeout, with no generic filesystem read or command-run endpoint.
-4. Keep elevated portion as short-lived as practical and avoid continuous root process when supported by OS.
-5. Validate ownership/mode of socket and state directories at startup; fail closed on mismatch.
-6. Prevent secret access and leakage by default. All log output structured and bounded; redact tokens, credentials, query strings and sensitive paths where appropriate.
-7. Install/upgrade/uninstall paths reviewed for privilege escalation, symlink traversal and hostile filenames.
-8. If a future write mode is proposed, require an explicit RFC, role enforcement, confirmation matching the precise target, immutable plan checksum, review gates, operation allowlist, transactional rollback where possible, and lab testing. No such mode exists in v1.
+- The same-origin Unraid WebGUI validates the session and CSRF token. The gateway routes authenticated traffic to fixed worker commands. Analysis uses private process pipes and runs as an unprivileged user.
+- The signed installation path verifies the complete manifest against a maintainer key enrolled through an independent channel before executing it. The manifest verifies the archive and any rollback candidate against the enrolled key. See [signed installation and key rotation](../integrations/UNRAID_DEV_PACKAGE.md).
 
 ## Privacy and persistence
 

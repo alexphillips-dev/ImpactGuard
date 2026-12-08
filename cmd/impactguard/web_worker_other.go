@@ -14,6 +14,8 @@ func captureHost(_ []string) error {
 
 func hostCaptureWorker(args []string) error { return captureHost(args) }
 
+func hostReadProvider(args []string) error { return captureHost(args) }
+
 func hostWatch(_ []string) error {
 	return errors.New("native activity is only available on Linux")
 }

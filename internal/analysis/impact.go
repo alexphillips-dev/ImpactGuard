@@ -129,7 +129,7 @@ func Analyze(g model.Graph, selectedID, scenario string) (Report, error) {
 // AnalyzeAt assesses freshness at the requested time while preserving the captured relationships.
 // A zero time evaluates the graph as of capture.
 func AnalyzeAt(g model.Graph, selectedID, scenario string, now time.Time) (Report, error) {
-	report, _, err := analyze(g, selectedID, scenario, coverageBySource(g, assessmentReference(g, now)))
+	report, _, err := analyze(g, selectedID, scenario, coverageBySource(g, now))
 	return report, err
 }
 

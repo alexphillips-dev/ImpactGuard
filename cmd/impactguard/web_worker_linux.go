@@ -30,6 +30,7 @@ func webWorker(args []string) error {
 	cmd := exec.CommandContext(ctx, executable, append([]string{"web-query"}, args...)...)
 	cmd.Dir = "/"
 	cmd.Env = []string{"LANG=C", "TZ=UTC", "GOMEMLIMIT=192MiB"}
+	var storageSnapshot *os.File
 	if args[0] == "history" || args[0] == "compare" {
 		readers, closeInputs, status := openWebHistoryInput(hostStateDir, args[0], args[1])
 		if status != http.StatusOK {
@@ -41,6 +42,7 @@ func webWorker(args []string) error {
 		native, snapshot := diagnosticsInput(hostStateDir)
 		if snapshot != nil {
 			defer snapshot.Close()
+			storageSnapshot = snapshot
 		}
 		data, err := json.Marshal(native)
 		if err != nil || len(data) > nativeDiagnosticsMax {
@@ -61,10 +63,11 @@ func webWorker(args []string) error {
 		if snapshot != nil {
 			defer snapshot.Close()
 			cmd.Stdin = snapshot
+			storageSnapshot = snapshot
 		}
-		if args[0] == "planner" && nativeStorageChanging() {
-			cmd.Args = append(cmd.Args, nativeStorageChangingFlag)
-		}
+	}
+	if webStorageRoute(args[0]) && storageSnapshot != nil && nativeStorageChanging(storageSnapshot) {
+		cmd.Args = append(cmd.Args, nativeStorageChangingFlag)
 	}
 	cmd.Stdout = os.Stdout
 	// Keep the authenticated worker's privileged host access out of analysis.

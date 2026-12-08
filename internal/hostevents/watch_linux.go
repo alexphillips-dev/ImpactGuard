@@ -27,7 +27,7 @@ const (
 
 // Observe starts bounded local change watchers. The caller owns coordination,
 // caching and lifecycle. Observations are hints that require fresh evidence.
-func Observe(ctx context.Context, emit func(Event)) func() {
+func Observe(ctx context.Context, emit func(Event), command func(context.Context, string) *exec.Cmd) func() {
 	var watches sync.WaitGroup
 	for _, watch := range []func(){
 		func() { watchConfig(ctx, emit) },
@@ -35,17 +35,10 @@ func Observe(ctx context.Context, emit func(Event)) func() {
 		func() { watchNetwork(ctx, emit) },
 		func() { watchSyslog(ctx, emit) },
 		func() {
-			watchCommand(ctx, emit, "docker", DockerEvent, "/usr/bin/docker",
-				[]string{"LANG=C", "PATH=/usr/bin:/bin", "DOCKER_CONFIG=/run/impactguard/docker-cli", "HOME=/"},
-				"--host", "unix:///var/run/docker.sock", "events",
-				"--filter", "type=container", "--filter", "type=network", "--format",
-				`[{{json .Type}},{{json .Action}},{{json .ID}},{{json .Actor.Attributes.container}}]`)
+			watchCommand(ctx, emit, "docker", DockerEvent, command)
 		},
 		func() {
-			watchCommand(ctx, emit, "libvirt", LibvirtEvent, "/usr/bin/stdbuf",
-				[]string{"LC_ALL=C", "PATH=/usr/sbin:/usr/bin:/sbin:/bin"},
-				"-oL", "/usr/bin/virsh", "--readonly", "--connect", "qemu:///system",
-				"event", "--event", "lifecycle", "--loop")
+			watchCommand(ctx, emit, "libvirt", LibvirtEvent, command)
 		},
 	} {
 		watches.Add(1)
@@ -69,17 +62,19 @@ func wait(ctx context.Context, duration time.Duration) bool {
 }
 
 func watchCommand(ctx context.Context, emit func(Event), kind string, decode func(string) (Event, bool),
-	name string, env []string, args ...string,
+	command func(context.Context, string) *exec.Cmd,
 ) {
-	watchCommandWithTiming(ctx, emit, kind, decode, 750*time.Millisecond, 5*time.Second, name, env, args...)
+	watchCommandWithTiming(ctx, emit, kind, decode, 750*time.Millisecond, 5*time.Second, command)
 }
 
 func watchCommandWithTiming(ctx context.Context, emit func(Event), kind string, decode func(string) (Event, bool),
-	healthyAfter, retryAfter time.Duration, name string, env []string, args ...string,
+	healthyAfter, retryAfter time.Duration, command func(context.Context, string) *exec.Cmd,
 ) {
 	for ctx.Err() == nil {
-		cmd := exec.CommandContext(ctx, name, args...)
-		cmd.Env = env
+		cmd := command(ctx, kind+"-events")
+		if cmd == nil {
+			return
+		}
 		cmd.WaitDelay = 250 * time.Millisecond
 		if stdout, err := cmd.StdoutPipe(); err == nil {
 			if cmd.Start() == nil {
@@ -258,20 +253,39 @@ func watchNetwork(ctx context.Context, emit func(Event)) {
 	}, emit)
 }
 
-// MountGeneration detects changes relevant to /mnt, preserving benign mount
-// activity elsewhere. The returned fingerprint contains no mount strings.
+// MountGeneration fingerprints the host mount namespace so watchers, query
+// workers and capture controllers compare the same generation. Collectors
+// use their own mountinfo for descriptor mount IDs.
 func MountGeneration() ([32]byte, bool) {
-	raw, err := readRootFile("/proc/self/mountinfo", 4<<20)
+	raw, err := readRootFile("/proc/1/mountinfo", 4<<20)
 	if err != nil {
 		return [32]byte{}, false
 	}
+	return mountGeneration(raw)
+}
+
+func mountGeneration(raw []byte) ([32]byte, bool) {
 	hash := sha256.New()
+	var roots int
 	for _, line := range strings.Split(string(raw), "\n") {
-		parts := strings.Fields(line)
-		if len(parts) >= 5 && (parts[4] == "/" || parts[4] == "/mnt" || strings.HasPrefix(parts[4], "/mnt/")) {
-			_, _ = io.WriteString(hash, line)
-			_, _ = io.WriteString(hash, "\n")
+		if line == "" {
+			continue
 		}
+		parts := strings.SplitN(line, " ", 6)
+		if len(parts) != 6 || !strings.HasPrefix(parts[4], "/") {
+			return [32]byte{}, false
+		}
+		if parts[4] == "/" {
+			roots++
+		}
+		if parts[4] != "/" && parts[4] != "/mnt" && !strings.HasPrefix(parts[4], "/mnt/") {
+			continue
+		}
+		_, _ = io.WriteString(hash, line)
+		_, _ = io.WriteString(hash, "\n")
+	}
+	if roots != 1 {
+		return [32]byte{}, false
 	}
 	return [32]byte(hash.Sum(nil)), true
 }

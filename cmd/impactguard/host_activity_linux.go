@@ -26,6 +26,7 @@ import (
 	"github.com/alexphillips-dev/ImpactGuard/internal/hostevents"
 	"github.com/alexphillips-dev/ImpactGuard/internal/inventory"
 	"github.com/alexphillips-dev/ImpactGuard/internal/model"
+	"github.com/alexphillips-dev/ImpactGuard/internal/strictjson"
 )
 
 const (
@@ -57,8 +58,10 @@ type activityStatus struct {
 
 type activityFile struct {
 	activityStatus
-	MountMarker string `json:"mount_marker,omitempty"`
-	MountDigest string `json:"mount_digest,omitempty"`
+	MountMarker       string               `json:"mount_marker,omitempty"`
+	MountDigest       string               `json:"mount_digest,omitempty"`
+	StorageObservedAt string               `json:"storage_observed_at,omitempty"`
+	StorageSnapshot   activityFileIdentity `json:"storage_snapshot"`
 }
 
 func hostEvent(args []string) error {
@@ -101,39 +104,49 @@ func readActivityState(dir string) (activityFile, string) {
 		return empty, runtimeReadState(err)
 	}
 	defer file.Close()
-	var latest *activityFile
-	decoder := json.NewDecoder(io.LimitReader(file, activityLimit))
-	if err := decoder.Decode(&latest); err != nil || latest == nil || decoder.Decode(new(any)) != io.EOF {
+	raw, err := io.ReadAll(io.LimitReader(file, activityLimit+1))
+	if err != nil || len(raw) > activityLimit || strictjson.Check(raw, "") != nil {
+		return empty, "invalid"
+	}
+	var latest activityFile
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&latest); err != nil {
 		return empty, "invalid"
 	}
 	if latest.Changes == nil {
 		latest.Changes = []string{}
 	}
-	if activityExpired(*latest, time.Now()) {
+	if activityExpired(latest, time.Now()) {
 		latest.Watcher, latest.Refreshing = "stale", false
 	}
-	return *latest, "available"
+	return latest, "available"
 }
 
 func activityExpired(latest activityFile, now time.Time) bool {
-	if latest.UpdatedAt == "" {
-		return false
-	}
 	updated, err := time.Parse(time.RFC3339Nano, latest.UpdatedAt)
 	return err != nil || now.Before(updated) || now.Sub(updated) > activityHeartbeatLimit
 }
 
 func activityMarker(dir, file string) string {
+	marker, _ := readActivityMarker(dir, file)
+	return marker
+}
+
+func readActivityMarker(dir, file string) (string, bool) {
 	input, err := openRuntimeFile(dir, file, syscall.O_RDONLY, 64)
+	if errors.Is(err, os.ErrNotExist) {
+		return "", true
+	}
 	if err != nil {
-		return ""
+		return "", false
 	}
 	defer input.Close()
 	value, err := io.ReadAll(io.LimitReader(input, 65))
 	if _, parseErr := time.Parse(time.RFC3339Nano, string(value)); err != nil || parseErr != nil {
-		return ""
+		return "", false
 	}
-	return string(value)
+	return string(value), true
 }
 
 func hostActivity(args []string) error {
@@ -143,7 +156,13 @@ func hostActivity(args []string) error {
 	latest := readActivity(hostStateDir)
 	mover := hostevents.ReadMover()
 	latest.Mover, latest.MoverPhase = mover.State, mover.Phase
-	latest.PendingStorage = storageInTransition(hostStateDir, latest, mover)
+	snapshot, _ := openSnapshot()
+	if snapshot != nil {
+		defer snapshot.Close()
+		info, _ := snapshot.Stat()
+		latest.PendingStorage = storageInTransition(latest, readStorageObservation(hostStateDir), activityIdentity(info), mover,
+			readStorageMountGeneration(hostStateDir, hostevents.MountGeneration), time.Now())
+	}
 	// Emit only a fixed status record. No file placement, command arguments,
 	// host names or raw events cross this native boundary.
 	_, err := fmt.Fprint(os.Stdout, "200\n\n")
@@ -151,22 +170,6 @@ func hostActivity(args []string) error {
 		return err
 	}
 	return json.NewEncoder(os.Stdout).Encode(latest.activityStatus)
-}
-
-func nativeStorageChanging() bool {
-	return storageInTransition(hostStateDir, readActivity(hostStateDir), hostevents.ReadMover())
-}
-
-func storageInTransition(dir string, latest activityFile, mover hostevents.Mover) bool {
-	if mover.State != "idle" || latest.PendingStorage ||
-		latest.Watcher == "stale" || activityMarker(dir, hostMountMarker) != latest.MountMarker {
-		return true
-	}
-	if latest.MountDigest == "" {
-		return false
-	}
-	value, ok := hostevents.MountGeneration()
-	return !ok || hex.EncodeToString(value[:]) != latest.MountDigest
 }
 
 // The stop marker and watcher use the same private lock. Package operations
@@ -298,7 +301,10 @@ func hostWatch(args []string) error {
 	ctx, signalStop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer signalStop()
 	return observeHostActivity(ctx, hostStateDir, activityRuntime{
-		observe: hostevents.Observe, mover: hostevents.ReadMover, mount: hostevents.MountGeneration,
+		observe: func(ctx context.Context, emit func(hostevents.Event)) func() {
+			return hostevents.Observe(ctx, emit, nativeReadCommand)
+		},
+		mover: hostevents.ReadMover, mount: hostevents.MountGeneration,
 		refresh: func(ctx context.Context, request nativeCaptureRequest) int {
 			status, _ := superviseHostCapture(ctx, request)
 			return status
@@ -472,6 +478,12 @@ func observeHostActivity(ctx context.Context, dir string, runtime activityRuntim
 	if old.MountDigest != "" && (!mountKnown || hex.EncodeToString(mountDigest[:]) != old.MountDigest) {
 		pending.apply(hostevents.Event{Kind: "storage"})
 	}
+	if at, usable := activityStorageCoverage(snapshot.graph); usable {
+		proof := readStorageObservation(dir)
+		if !mountKnown || proof.ObservedAt != at || proof.Mount.Digest != hex.EncodeToString(mountDigest[:]) || proof.Mount.Marker != mountMark {
+			pending.apply(hostevents.Event{Kind: "storage"})
+		}
+	}
 
 	var inflight pendingActivity
 	var refreshing bool
@@ -505,6 +517,10 @@ func observeHostActivity(ctx context.Context, dir string, runtime activityRuntim
 			Refreshing: refreshing, Watcher: "active",
 			PendingStorage: pending.scope.Storage || inflight.scope.Storage || mover.State != "idle",
 		}, MountMarker: mountMark}
+		if observed, usable := activityStorageCoverage(snapshot.graph); usable {
+			record.StorageObservedAt = observed
+			record.StorageSnapshot = activityIdentity(snapshot.info)
+		}
 		if mountKnown {
 			record.MountDigest = hex.EncodeToString(mountDigest[:])
 		}
@@ -690,9 +706,15 @@ func activityStorageCoverage(g model.Graph) (string, bool) {
 		at = c.ObservedAt
 		switch c.Source {
 		case "unraid-storage":
-			disk = c.Status == "complete"
+			if disk || c.Status != "complete" {
+				return "", false
+			}
+			disk = true
 		case "storage-path-resolution":
-			paths = c.Status == "complete" || c.Status == "partial"
+			if paths || c.Status != "complete" && c.Status != "partial" {
+				return "", false
+			}
+			paths = true
 		}
 	}
 	if _, err := time.Parse(time.RFC3339Nano, strings.TrimSpace(at)); err != nil {

@@ -2,9 +2,13 @@
 set -euo pipefail
 
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
-ref=${1:-dev}
-if (( $# > 1 )) || [[ $ref != dev && ! $ref =~ ^[0-9a-f]{40}$ ]]; then
-    printf '%s\n' 'Usage: bash scripts/verify-dev-publication.sh [dev|commit SHA]' >&2
+ref=dev
+if [[ ${1:-} != -* && -n ${1:-} ]]; then
+    ref=$1
+    shift
+fi
+if [[ $ref != dev && ! $ref =~ ^[0-9a-f]{40}$ ]] || { [[ ${1:-} != --trust-key || $# != 2 ]] && [[ ${1:-} != --allow-unsigned || $# != 1 ]]; }; then
+    printf '%s\n' 'Usage: bash scripts/verify-dev-publication.sh [dev|commit SHA] [--trust-key PEM | --allow-unsigned]' >&2
     exit 2
 fi
 version=$(python3 - "$root/impactguard.plg" <<'PY'
@@ -23,10 +27,14 @@ base=https://raw.githubusercontent.com/alexphillips-dev/ImpactGuard/$ref
 destination=$(mktemp -d)
 trap 'rm -rf -- "$destination"' EXIT
 mkdir -- "$destination/archive"
-for path in impactguard.plg "archive/$archive" "archive/$archive.sha256"; do
-    curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
+paths=(impactguard.plg "archive/$archive" "archive/$archive.sha256")
+if [[ $1 == --trust-key ]]; then
+    paths+=(impactguard.plg.sig "archive/$archive.sha256.sig")
+fi
+for path in "${paths[@]}"; do
+    curl --disable --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
         --retry 2 --max-time 40 "$base/$path" -o "$destination/$path"
     cmp -- "$root/$path" "$destination/$path"
 done
-bash "$root/scripts/test-unraid-package.sh" "$destination"
+bash "$root/scripts/test-unraid-package.sh" "$@" "$destination"
 printf 'Published dev package %s verified at %s\n' "$version" "$ref"

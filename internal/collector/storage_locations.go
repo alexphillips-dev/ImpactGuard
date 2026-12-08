@@ -13,14 +13,14 @@ var errShareLocationMissing = errors.New("share location attribute unavailable")
 // Unraid's File Manager uses system.LOCATIONS to find the volumes for an
 // existing SHFS entry. A matching backing entry supports a dependency
 // hypothesis for the configured path, with no claim about its descendants.
-func ordinaryShareBacking(ctx context.Context, name string, volumes map[string]storageVolume, mounts []storageMount, probe storageProbe, readLocations storageReadPathMetadata, remaining *int) ([]storagePathResult, int, storagePathResult) {
+func ordinaryShareBacking(ctx context.Context, name string, volumes map[string]storageVolume, mounts []storageMount, readers storagePathReaders, remaining *int) ([]storagePathResult, int, storagePathResult) {
 	if reason := userShareMountReason(name, mounts); reason != "" {
 		return nil, 0, storagePathResult{reason: reason}
 	}
-	if readLocations == nil {
+	if readers.locations == nil {
 		return nil, 0, storagePathResult{reason: model.StorageLocationUnreadable}
 	}
-	logical := inspectLocalPathDetail(name, probe)
+	logical := inspectLocalPath(name, "/mnt/user", mounts, readers)
 	switch {
 	case logical.resolution == "missing":
 		logical.reason = model.StoragePathMissing
@@ -30,7 +30,7 @@ func ordinaryShareBacking(ctx context.Context, name string, volumes map[string]s
 	case !logical.entryMode.IsRegular() && !logical.entryMode.IsDir():
 		return nil, 0, storagePathResult{reason: model.StorageUnsupportedEntryType}
 	}
-	location, err := readLocations(name)
+	location, err := readers.locations(name, storageVerificationMount(name, mounts))
 	labels, reason := shareLocations(location, err)
 	if len(labels) == 0 {
 		return nil, 0, storagePathResult{reason: reason}
@@ -42,7 +42,7 @@ func ordinaryShareBacking(ctx context.Context, name string, volumes map[string]s
 			break
 		}
 		(*remaining)--
-		result := verifyShareLocation(name, label, volumes, mounts, probe)
+		result := verifyShareLocation(name, label, volumes, mounts, readers)
 		if result.resolution == "verified" && result.entryMode.Type() != logical.entryMode.Type() {
 			result = storagePathResult{reason: model.StorageBackingPathTypeMismatch}
 		}
@@ -55,13 +55,13 @@ func ordinaryShareBacking(ctx context.Context, name string, volumes map[string]s
 	return results, len(labels), storagePathResult{reason: reason}
 }
 
-func verifyShareLocation(name, label string, volumes map[string]storageVolume, mounts []storageMount, probe storageProbe) storagePathResult {
+func verifyShareLocation(name, label string, volumes map[string]storageVolume, mounts []storageMount, readers storagePathReaders) storagePathResult {
 	volume, known := volumes[label]
 	if !known {
 		return storagePathResult{reason: model.StorageLocationUnknown}
 	}
 	direct := volume.mountPoint + "/" + strings.TrimPrefix(name, "/mnt/user/")
-	result := shareBackingPath(direct, volume, mounts, probe)
+	result := shareBackingPath(direct, volume, mounts, readers)
 	if result.resolution != "verified" {
 		return result
 	}
@@ -99,11 +99,11 @@ func shareLocations(location string, err error) ([]string, string) {
 	return labels, ""
 }
 
-func shareBackingPath(name string, volume storageVolume, mounts []storageMount, probe storageProbe) storagePathResult {
+func shareBackingPath(name string, volume storageVolume, mounts []storageMount, readers storagePathReaders) storagePathResult {
 	if !cleanHostPath(name) {
 		return storagePathResult{reason: model.StorageInvalidPath}
 	}
-	result := directStoragePath(name, volume, mounts, probe)
+	result := directStoragePath(name, volume, mounts, readers)
 	if result.resolution == "missing" {
 		result.reason = model.StorageBackingPathMissing
 	}

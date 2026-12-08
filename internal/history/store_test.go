@@ -94,10 +94,7 @@ func TestRetentionKeepsUnrelatedFiles(t *testing.T) {
 	if _, err := s.Load(older.ID); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("old snapshot was not pruned: %v", err)
 	}
-	if _, err := os.Stat(filepath.Join(dir, ".snapshot-1234")); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("abandoned atomic write was not cleaned up: %v", err)
-	}
-	for _, name := range []string{"snapshot-unknown.json", "support.json"} {
+	for _, name := range []string{"snapshot-unknown.json", "support.json", ".snapshot-1234"} {
 		if content, err := os.ReadFile(filepath.Join(dir, name)); err != nil || string(content) != "local" {
 			t.Fatalf("pruning modified unrelated file %q: %q, %v", name, content, err)
 		}
@@ -105,6 +102,47 @@ func TestRetentionKeepsUnrelatedFiles(t *testing.T) {
 	listing, err := s.List()
 	if err != nil || len(listing.Snapshots) != 2 || listing.Snapshots[0] != third || listing.Snapshots[1] != second {
 		t.Fatalf("retained history mismatch: %+v, %v", listing, err)
+	}
+}
+
+func TestPrivateHistoryEnrollmentAndPruning(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "history")
+	store := NewPrivateStore(dir)
+	store.maxCount = 1
+	g := capture("2026-12-07T10:00:00Z")
+	if _, err := store.Save(g); !errors.Is(err, ErrUnmarked) {
+		t.Fatalf("uninitialized save returned %v", err)
+	}
+	if _, err := os.Lstat(dir); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("uninitialized save created a directory: %v", err)
+	}
+	legacy := requireSave(t, NewStore(dir), g)
+	unrelated := filepath.Join(dir, ".snapshot-old-settings")
+	if err := os.WriteFile(unrelated, []byte("settings"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Init(); !errors.Is(err, ErrUnsafe) {
+		t.Fatalf("adopting mixed directory returned %v", err)
+	}
+	if err := os.Remove(unrelated); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Init(); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Init(); err != nil {
+		t.Fatal(err)
+	}
+	foreign := filepath.Join(dir, snapshotName(legacy.ID))
+	if err := os.WriteFile(foreign, []byte("unmanaged content"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Save(g); !errors.Is(err, ErrCorrupt) {
+		t.Fatalf("overwriting unrelated contents returned %v", err)
+	}
+	requireSave(t, store, capture("2026-12-07T11:00:00Z"))
+	if data, err := os.ReadFile(foreign); err != nil || string(data) != "unmanaged content" {
+		t.Fatalf("retention changed unmanaged contents: %q, %v", data, err)
 	}
 }
 

@@ -12,11 +12,19 @@ import (
 
 func runHistory(args []string) error {
 	if len(args) == 0 {
-		return errors.New("usage: impactguard history <list|save|diff> [flags]")
+		return errors.New("usage: impactguard history <init|list|save|diff> [flags]")
 	}
 	fs := flag.NewFlagSet("history "+args[0], flag.ContinueOnError)
 	dir := fs.String("dir", "/run/impactguard/history", "local snapshot history directory")
 	switch args[0] {
+	case "init":
+		if err := fs.Parse(args[1:]); err != nil {
+			return err
+		}
+		if !explicitHistoryDir(fs) || fs.NArg() != 0 {
+			return errors.New("provide an explicit -dir for private history")
+		}
+		return history.NewPrivateStore(*dir).Init()
 	case "list":
 		if err := fs.Parse(args[1:]); err != nil {
 			return err
@@ -31,14 +39,14 @@ func runHistory(args []string) error {
 		if err := fs.Parse(args[1:]); err != nil {
 			return err
 		}
-		if *fixture == "" {
-			return errors.New("provide -fixture with an inventory snapshot")
+		if *fixture == "" || !explicitHistoryDir(fs) || fs.NArg() != 0 {
+			return errors.New("provide an initialized -dir and -fixture with an inventory snapshot")
 		}
 		g, err := graph.FromFile(*fixture)
 		if err != nil {
 			return err
 		}
-		entry, err := history.NewStore(*dir).Save(g)
+		entry, err := history.NewPrivateStore(*dir).Save(g)
 		if err != nil {
 			return err
 		}
@@ -66,4 +74,10 @@ func runHistory(args []string) error {
 	default:
 		return errors.New("unknown history command")
 	}
+}
+
+func explicitHistoryDir(flags *flag.FlagSet) bool {
+	var found bool
+	flags.Visit(func(flag *flag.Flag) { found = found || flag.Name == "dir" })
+	return found
 }

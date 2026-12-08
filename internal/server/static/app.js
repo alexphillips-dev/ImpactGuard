@@ -6,7 +6,7 @@ import {createPlanner} from './planner.js';
 import {createSnapshotComparison} from './comparison.js';
 import {createResultFilters} from './result-filters.js';
 import {msg, number, p, t} from './i18n.js';
-import {finishNativeCapture, watchNativeActivity} from './native-activity.js';
+import {watchNativeActivity} from './native-activity.js';
 
 const historyCopyWarning = msg('Inventory refreshed. The history copy could not be saved.');
 const savedTemplatePrompt = msg('Saved templates are available for configuration review.');
@@ -89,7 +89,6 @@ async function fetchJSON(url, options, operation) {
   const started = performance.now();
   let outcome = 'network_error';
   let httpStatus;
-  let responseState;
   try {
     const response = await fetch(url, {
       credentials: 'same-origin', cache: 'no-store', headers: {Accept: 'application/json'}, ...options,
@@ -105,8 +104,7 @@ async function fetchJSON(url, options, operation) {
     const body = await response.json();
     const value = body?.data ?? body;
     if (operation === 'refresh' && value?.status !== 'ok') throw new Error('Unexpected refresh response.');
-    responseState = value?.status;
-    outcome = ['refresh', 'refresh-task'].includes(operation) && typeof value?.warning === 'string' && value.warning.trim() ? 'warning' : 'ok';
+    outcome = operation === 'refresh' && typeof value?.warning === 'string' && value.warning.trim() ? 'warning' : 'ok';
     return {value, snapshotID: response.headers.get('X-ImpactGuard-Snapshot-ID')};
   } catch (error) {
     if (error.name === 'TimeoutError') outcome = 'timed_out';
@@ -115,8 +113,7 @@ async function fetchJSON(url, options, operation) {
   } finally {
     const duration = performance.now() - started;
     detail.request(operation, outcome, duration, httpStatus);
-    if (operation !== 'refresh-task') diagnostics.record(operation, outcome, duration, httpStatus);
-    else if (outcome !== 'ok' || ['ok', 'done'].includes(responseState)) diagnostics.record('refresh', outcome, duration, httpStatus);
+    diagnostics.record(operation, outcome, duration, httpStatus);
   }
 }
 
@@ -332,31 +329,18 @@ async function loadSnapshot({keepPreviousReport = false, quiet = false} = {}) {
   }
 }
 
-async function refreshSnapshot(useTask = false) {
+async function refreshSnapshot(trigger = 'automatic') {
   if (elements.refresh.disabled) return;
   elements.refresh.disabled = true;
   elements.refresh.textContent = t('Refreshing…');
-  const trigger = useTask ? 'manual' : 'automatic';
-  const taskRoute = useTask && root.dataset.refreshTask;
-  const method = taskRoute ? 'task_tray' : 'direct';
-  detail.capture(trigger, method, 'started');
+  detail.capture(trigger, 'started');
   try {
     const signal = AbortSignal.timeout(45_000);
     const options = {method: 'POST', body: new URLSearchParams({csrf_token: root.dataset.csrfToken}), signal};
-    const result = await (async () => {
-      if (!taskRoute) {
-        const {value} = await fetchJSON(routeURL(location.href, root.dataset.refreshAction, 'refresh'), options, 'refresh');
-        return value;
-      }
-      const {value} = await fetchJSON(taskRoute, options, 'refresh-task');
-      if (value?.status === 'queued') showRefreshNotice(t('Inventory refresh is queued in the Unraid task tray.'));
-      return finishNativeCapture(value, async (task, requestSignal) => (
-        await fetchJSON(apiURL('refresh-task', {task}), {signal: requestSignal}, 'refresh-task')
-      ).value, signal, detail.task);
-    })();
+    const {value: result} = await fetchJSON(routeURL(location.href, root.dataset.refreshAction, 'refresh'), options, 'refresh');
     const reloaded = await loadSnapshot();
     const warn = typeof result.warning === 'string' && result.warning.trim();
-    detail.capture(trigger, method, reloaded ? warn ? 'warning' : 'ok' : 'reload_failed');
+    detail.capture(trigger, reloaded ? warn ? 'warning' : 'ok' : 'reload_failed');
     if (!reloaded) diagnostics.inventoryChanged();
     if (reloaded && warn) {
       const warning = result.warning === historyCopyWarning
@@ -367,7 +351,7 @@ async function refreshSnapshot(useTask = false) {
   } catch (error) {
     const beforeReload = state.snapshotID;
     if (error.status === 429) {
-      detail.capture(trigger, method, 'busy');
+      detail.capture(trigger, 'busy');
       const hadSavedCapture = Boolean(state.graph && state.graph.origin !== 'unavailable');
       const reloaded = await loadSnapshot({keepPreviousReport: hadSavedCapture});
       if (beforeReload === state.snapshotID) diagnostics.inventoryChanged();
@@ -378,7 +362,7 @@ async function refreshSnapshot(useTask = false) {
       }
       return;
     }
-    detail.capture(trigger, method, error.name === 'TimeoutError' ? 'timed_out' : 'failed');
+    detail.capture(trigger, error.name === 'TimeoutError' ? 'timed_out' : 'failed');
     if (!state.graph) await loadSnapshot();
     if (beforeReload === state.snapshotID) diagnostics.inventoryChanged();
     const saved = state.graph && state.graph.origin !== 'unavailable';
@@ -434,7 +418,7 @@ elements.scenario.addEventListener('change', () => syncSelection(true));
 elements.run.addEventListener('click', analyze);
 if (root.dataset.refreshAction && root.dataset.csrfToken) {
   elements.refresh.hidden = false;
-  elements.refresh.addEventListener('click', () => refreshSnapshot(true));
+  elements.refresh.addEventListener('click', () => refreshSnapshot('manual'));
   if (root.dataset.activityEnabled === 'true') {
     void loadSnapshot({keepPreviousReport: true, quiet: true});
     watchNativeActivity({

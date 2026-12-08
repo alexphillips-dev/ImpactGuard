@@ -26,13 +26,18 @@ const (
 
 type storageHealthReaders struct {
 	run   func(context.Context, string, ...string) ([]byte, error)
+	btrfs func(context.Context, string, string) (poolTopology, bool)
 	smart func(context.Context, string) ([]byte, time.Time, error)
 }
 
 var nativeStorageHealth = storageHealthReaders{
 	run: func(ctx context.Context, name string, args ...string) ([]byte, error) {
-		return runBounded(ctx, maxNativeHealthData, []string{"PATH=/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL=C"}, name, args...)
+		// The fixed absolute binaries don't need a search path. libzfs also
+		// uses PATH to launch modprobe, so it cannot auto-load a module if
+		// the device disappears before its read.
+		return runBounded(ctx, maxNativeHealthData, []string{"PATH=/dev/null", "LC_ALL=C", "ZFS_MODULE_TIMEOUT=0"}, name, args...)
 	},
+	btrfs: readBtrfsTopology,
 	smart: readNativeSMART,
 }
 
@@ -104,7 +109,7 @@ func enrichStorageHealth(ctx context.Context, graph *model.Graph, nodes map[stri
 	volumes map[string]storageVolume, disks map[string]map[string]string, mounts []storageMount, mountReason string,
 	read storageRead, readers storageHealthReaders,
 ) {
-	if readers.run == nil && readers.smart == nil {
+	if readers.run == nil && readers.btrfs == nil && readers.smart == nil {
 		return
 	}
 	captured, err := time.Parse(time.RFC3339, graph.CollectedAt)
@@ -138,7 +143,7 @@ func enrichStorageHealth(ctx context.Context, graph *model.Graph, nodes map[stri
 			}
 			continue
 		}
-		if probeCtx.Err() != nil || readers.run == nil || !volume.mounted || poolChecks >= maxNativePools ||
+		if probeCtx.Err() != nil || !volume.mounted || poolChecks >= maxNativePools ||
 			volumeMountUnresolvedReason(volume, volume.mountPoint, mounts) != "" {
 			continue
 		}
@@ -148,7 +153,7 @@ func enrichStorageHealth(ctx context.Context, graph *model.Graph, nodes map[stri
 			continue
 		}
 		poolChecks++
-		topology, ok := readPoolTopology(probeCtx, volume, slots, readers.run)
+		topology, ok := readPoolTopology(probeCtx, volume, slots, storageVerificationMount(volume.mountPoint, mounts), readers)
 		if !ok {
 			node.Attributes["storage_health"] = "unknown"
 			continue
@@ -159,7 +164,7 @@ func enrichStorageHealth(ctx context.Context, graph *model.Graph, nodes map[stri
 		node.Attributes["storage_members"] = strconv.Itoa(topology.expected)
 		matched, totalMatched := matchPoolTopology(topology, slots)
 		completeMembership := totalMatched == topology.expected && len(topology.members) == topology.expected &&
-			topology.expected > 0 && probeCtx.Err() == nil
+			topology.expected > 0 && !topology.membershipUnverified && probeCtx.Err() == nil
 		if completeMembership && (volume.filesystem != "btrfs" || topology.health != "degraded") {
 			node.Attributes[model.PoolMembershipObservedAtAttribute] = graph.CollectedAt
 		}
@@ -232,57 +237,22 @@ func matchPoolTopology(topology poolTopology, slots []poolSlot) ([]poolSlot, int
 	return matched, total
 }
 
-func readPoolTopology(ctx context.Context, volume storageVolume, slots []poolSlot,
-	run func(context.Context, string, ...string) ([]byte, error),
-) (poolTopology, bool) {
+func readPoolTopology(ctx context.Context, volume storageVolume, slots []poolSlot, mountID string, readers storageHealthReaders) (poolTopology, bool) {
 	switch volume.filesystem {
 	case "zfs":
-		data, err := run(ctx, "/usr/sbin/zpool", "status", "-LPpv", volume.node.Name)
+		if readers.run == nil {
+			return poolTopology{}, false
+		}
+		data, err := readers.run(ctx, "/usr/sbin/zpool", "status", "-LPpv", volume.node.Name)
 		if err != nil {
 			return poolTopology{}, false
 		}
 		return parseZFSStatus(data, volume.node.Name)
 	case "btrfs":
-		data, err := run(ctx, "/sbin/btrfs", "filesystem", "show", "--raw", volume.mountPoint)
-		if err != nil {
+		if readers.btrfs == nil || mountID == "" {
 			return poolTopology{}, false
 		}
-		topology, ok := parseBtrfsShow(data)
-		if !ok {
-			return poolTopology{}, false
-		}
-		if topology.expected == 1 && topology.health != "degraded" {
-			// Losing the sole filesystem device is fatal to availability
-			// regardless of metadata duplication or readable I/O counters.
-			topology.members[0].outcome = "unavailable"
-		}
-		profiles, err := run(ctx, "/sbin/btrfs", "filesystem", "df", "--raw", volume.mountPoint)
-		if err != nil {
-			return topology, true
-		}
-		profile, redundantMinimum := parseBtrfsProfiles(profiles)
-		topology.profile = profile
-		if topology.health == "degraded" || topology.expected != len(topology.members) {
-			return topology, true
-		}
-		counters, err := run(ctx, "/sbin/btrfs", "device", "stats", volume.mountPoint)
-		if err != nil {
-			return topology, true
-		}
-		if clean, ok := btrfsCountersClean(counters, topology.members); !ok || !clean {
-			if ok {
-				topology.health = "warning"
-			}
-			return topology, true
-		}
-		topology.health = "healthy"
-		for i := range topology.members {
-			topology.members[i].health = "healthy"
-			if redundantMinimum > 0 && topology.expected >= redundantMinimum {
-				topology.members[i].outcome = "available"
-			}
-		}
-		return topology, true
+		return readers.btrfs(ctx, volume.mountPoint, mountID)
 	case "xfs", "ext4":
 		// Unraid single-device pools can be verified by the visible mount.
 		// Return no device prediction when multiple assignments exist.
@@ -324,7 +294,7 @@ func readNativeSMART(ctx context.Context, slot string) ([]byte, time.Time, error
 	if !info.Mode().IsRegular() || info.Size() > maxNativeHealthData {
 		return nil, time.Time{}, errStorageTooLarge
 	}
-	f, err := openNativeSMARTFile(name)
+	f, err := openPinnedRegularFile(name)
 	if err != nil {
 		return nil, time.Time{}, err
 	}

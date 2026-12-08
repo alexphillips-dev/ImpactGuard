@@ -73,31 +73,3 @@ export function watchNativeActivity({eventURL, request, update, detail}) {
   window.addEventListener('pageshow', visibilityChanged);
   visibilityChanged();
 }
-
-export async function finishNativeCapture(result, fetchTask, signal, onTask) {
-  if (result?.status === 'ok') return result;
-  if (result?.status !== 'queued' || !/^[0-9a-f]{13}$/.test(result.task_id ?? '')) {
-    onTask?.('invalid');
-    throw new TypeError('Unexpected native capture response.');
-  }
-  onTask?.('queued');
-  while (!signal.aborted) {
-    const task = await fetchTask(result.task_id, signal);
-    signal.throwIfAborted();
-    if (task?.task_id !== result.task_id) {
-      onTask?.('invalid');
-      throw new TypeError('Unexpected native capture task.');
-    }
-    if (task.status === 'done') {
-      onTask?.(typeof task.warning === 'string' && task.warning.trim() ? 'warning' : 'done');
-      return {status: 'ok', ...(typeof task.warning === 'string' ? {warning: task.warning} : {})};
-    }
-    if (!['queued', 'running'].includes(task?.status)) {
-      onTask?.(task.status === 'error' ? 'error' : 'invalid');
-      throw new Error('Native capture did not complete.');
-    }
-    onTask?.(task.status);
-    await new Promise(resolve => setTimeout(resolve, 1000));
-  }
-  throw signal.reason;
-}
