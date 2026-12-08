@@ -1634,6 +1634,7 @@ test('Planner previews one action on a pinned capture and keeps the evidence and
   }`);
   const selectValue = selector => evaluate(`${query(selector)}.value`);
   const optionValues = selector => evaluate(`Array.from(${query(selector)}.options, option => option.value)`);
+  const bounds = selector => evaluate(`${query(selector)}.getBoundingClientRect().toJSON()`);
 
   await cdp('Emulation.setDeviceMetricsOverride', {width: 1440, height: 1000, deviceScaleFactor: 1, mobile: false});
   await cdp('Page.navigate', {url: `http://127.0.0.1:${server.address().port}/`});
@@ -1651,6 +1652,15 @@ test('Planner previews one action on a pinned capture and keeps the evidence and
   await choose('#planner-kind', 'container');
   assert.deepEqual(await optionValues('#planner-target'), [container.id]);
   await until(() => available(card(container.id)), 'Planner did not render a diagram card for the selected component');
+  const [panel, heading, typeSelect, targetSelect, simulate, undo, reset, feedback] = await Promise.all(
+    ['.planner-controls', '#planner-heading', '#planner-kind', '#planner-target', action('stop_container'),
+      '#planner-undo', '#planner-reset', '#planner-status'].map(bounds),
+  );
+  assert.ok([heading, typeSelect, feedback].every(box => box.left - panel.left >= 12),
+    'Planner heading, fields, and status need inset spacing from the panel border');
+  assert.ok(panel.right - reset.right >= 12, 'Planner buttons need inset spacing from the right panel border');
+  assert.ok([targetSelect, simulate, undo, reset].every(box => Math.abs(box.bottom - typeSelect.bottom) < 1),
+    'Desktop Planner dropdowns and actions should align on one row');
   assert.equal(await evaluate(`{
     const ids = [...document.querySelectorAll('[id]')].map(element => element.id);
     new Set(ids).size === ids.length;
@@ -1735,6 +1745,11 @@ test('Planner previews one action on a pinned capture and keeps the evidence and
   assert.deepEqual(requests.slice(beforeRebase), [{method: 'GET', node: disk.id, snapshot: updatedSnapshot, action: 'remove_disk'}]);
   assert.ok(requests.slice(0, beforeRebase).every(request => request.method === 'GET' && request.snapshot === originalSnapshot));
   assert.equal(refreshes, 1, 'Editing or rebasing a plan must not capture the server again');
+
+  await cdp('Emulation.setDeviceMetricsOverride', {width: 768, height: 820, deviceScaleFactor: 1, mobile: false});
+  const [tabletType, tabletTarget] = await Promise.all(['#planner-kind', '#planner-target'].map(bounds));
+  assert.equal(tabletType.bottom, tabletTarget.bottom, 'Planner dropdowns should stay together at tablet widths');
+  assert.equal(await evaluate('document.documentElement.scrollWidth'), await evaluate('document.documentElement.clientWidth'));
 
   await cdp('Emulation.setDeviceMetricsOverride', {width: 320, height: 820, deviceScaleFactor: 1, mobile: false});
   assert.ok(await evaluate(`${query('#planner-target')}.getBoundingClientRect().top

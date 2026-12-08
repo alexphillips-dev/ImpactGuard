@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026.12.08.31 — Planner toolbar spacing
+
+The Planner aligns dropdowns and actions on wide screens and gives the panel the same inset spacing as the Dependency Map controls. See the [release notes](docs/releases/2026.12.08.31.md).
+
 ## 2026.12.08.30 — Planner resource type filter
 
 Choose a resource type to narrow the Planner's Component dropdown. See the [release notes](docs/releases/2026.12.08.30.md).
