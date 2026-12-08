@@ -55,7 +55,7 @@ output=$(realpath -m -- "$output")
 source_dir=integrations/unraid7/web
 static_dir=internal/server/static
 template=integrations/unraid7/impactguard.plg.in
-for source in LICENSE "$template" "$static_dir/index.html" "$source_dir/ImpactGuard.page" "$source_dir/api.php" "$source_dir/bridge.php"; do
+for source in LICENSE "$template" "$static_dir/index.html" "$static_dir/impactguard.svg" "$static_dir/navigation.css" "$source_dir/ImpactGuard.page" "$source_dir/ImpactGuardNavigation.page" "$source_dir/api.php" "$source_dir/bridge.php"; do
     if [[ ! -f $source || -L $source ]]; then
         printf 'Missing or invalid package source: %s\n' "$source" >&2
         exit 1
@@ -75,7 +75,7 @@ web=$files/usr/local/emhttp/plugins/impactguard
 libexec=$files/usr/local/libexec/impactguard
 mkdir -p -- "$web/assets/$version" "$libexec" "$files/install"
 
-for source in "$source_dir/ImpactGuard.page" "$source_dir/api.php" "$source_dir/bridge.php"; do
+for source in "$source_dir/ImpactGuard.page" "$source_dir/ImpactGuardNavigation.page" "$source_dir/api.php" "$source_dir/bridge.php"; do
     # The WebGUI requires a literal LF around the .page header separator.
     sed 's/\r$//' "$source" > "$web/${source##*/}"
 done
@@ -92,6 +92,7 @@ for source in "${assets[@]}"; do
     fi
     install -m 0644 -- "$source" "$web/assets/$version/${source##*/}"
 done
+install -m 0644 -- "$static_dir/impactguard.svg" "$web/assets/$version/"
 install -m 0644 -- "$static_dir/index.html" "$libexec/index.html"
 sed 's/\r$//' LICENSE > "$libexec/LICENSE"
 printf '%s\n' "$version" > "$libexec/version"

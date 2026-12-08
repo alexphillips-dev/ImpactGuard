@@ -14,7 +14,7 @@ Run from a GNU/Linux checkout or a Linux shell in WSL with Go, GNU tar, xz, Pyth
 
 The build writes impactguard.plg and archive/impactguard-<version>-x86_64-1.txz with a same-name .sha256 sidecar. Use --output to write the same layout into a temporary directory for validation. A build with the same sources, version, and Go toolchain produces identical bytes. If a version already has different bytes in the output, use a new version.
 
-The package publishes the native page and PHP bridge to /usr/local/emhttp/plugins/impactguard/ and the browser CSS and JavaScript to the package-version directory under assets/. The Go executable, browser document, version marker, and license are installed under /usr/local/libexec/impactguard/. Graph snapshots remain outside the WebGUI document root. The plugin uses the authenticated WebGUI and starts no daemon or listening socket.
+The package publishes the native pages and PHP bridge to /usr/local/emhttp/plugins/impactguard/ and the browser CSS, JavaScript, and navigation SVG to the package-version directory under assets/. The Go executable, browser document, version marker, and license are installed under /usr/local/libexec/impactguard/. Graph snapshots remain outside the WebGUI document root. The plugin uses the authenticated WebGUI and starts no daemon or listening socket.
 
 ## Installation, update, and removal
 
@@ -27,6 +27,8 @@ Remove ImpactGuard through the Plugins page. Its removal script uses the exact i
 ## Source evidence and verification scope
 
 The WebGUI registers `ImpactGuard.page` in `Tasks:85`, which places it after Apps when Apps is present and before Tools. The Plugins page uses `launch="ImpactGuard"` to open the same `/ImpactGuard` route. Unraid 7.2.9, 7.3.6, and 7.4.1 use the same task registration and basename routing. The native PHP dispatcher uses the local WebGUI session and native form CSRF behavior.
+
+`ImpactGuardNavigation.page` uses Dynamix's global `Buttons` head integration to load versioned icon styles on each WebGUI page. The SVG mask targets the ImpactGuard navigation link and inherits its color. [Unraid 7.4.1 page asset loading](https://github.com/unraid/webgui/blob/6ed056248a1ffa5d99f1bf4339aab43d50bddd68/emhttp/plugins/dynamix/include/DefaultPageLayout.php#L150-L166)
 
 The workspace follows the `Theme--white`, `Theme--black`, `Theme--azure`, or `Theme--gray` class on the stock WebGUI document. The native page also passes through the layout's allowlisted `$theme` value. Standalone mode uses the browser's color preference. [Unraid 7.4.1 theme layout](https://github.com/unraid/webgui/blob/6ed056248a1ffa5d99f1bf4339aab43d50bddd68/emhttp/plugins/dynamix/include/DefaultPageLayout.php#L13-L17)
 

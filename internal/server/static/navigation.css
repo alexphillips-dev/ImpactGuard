@@ -1,0 +1,21 @@
+#menu .impactguard-navigation-assets {
+  display: none;
+}
+
+#menu .nav-tile > .nav-item > a[href="/ImpactGuard"]::before {
+  content: "";
+  display: inline-block;
+  inline-size: 1em;
+  block-size: 1em;
+  flex: none;
+  margin-inline-end: 0.45em;
+  vertical-align: -0.14em;
+  border-radius: 0;
+  background: currentColor;
+  -webkit-mask: url("./impactguard.svg") center / contain no-repeat;
+  mask: url("./impactguard.svg") center / contain no-repeat;
+}
+
+:is(.Theme--sidebar, .tp-topbar, .tp-sidebar) #menu .nav-tile > .nav-item > a[href="/ImpactGuard"]::before {
+  margin-inline-end: 0;
+}

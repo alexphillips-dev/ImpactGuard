@@ -172,6 +172,120 @@ function nativePage(html) {
     .replace('data-csrf-token=""', 'data-csrf-token="fixture-csrf-token"');
 }
 
+test('the Unraid navigation icon replaces fallback glyphs only for the ImpactGuard tab', {timeout: 25_000}, async t => {
+  const assetPath = '/plugins/impactguard/assets/2026.12.08.99/';
+  const navigationAssets = new Map(await Promise.all(['navigation.css', 'impactguard.svg'].map(async name =>
+    [assetPath + name, await readFile(new URL(name, assets))],
+  )));
+  const visited = new Set();
+  let iconRequests = 0;
+  const neighboringLinks = ['/Dashboard', '/ImpactGuardStatus', '/Settings/ImpactGuard', '/ImpactGuard?status=yes'];
+  const glyph = '•';
+  const stockCSS = `#menu .nav-tile .nav-item { display: inline-block; }
+    #menu .nav-tile .nav-item > a { display: inline-flex; align-items: center; gap: 8px; color: #373737; }
+    #menu .nav-tile .nav-item.active > a { color: #7c3d12; }
+    #menu .nav-tile .nav-item > a:focus-visible { outline: 2px solid currentColor; }
+    #menu .nav-tile .nav-item > a::before, .outside > a::before { content: "${glyph}"; display: inline-block; font-family: Unraid;
+      inline-size: .6em; block-size: .6em; border-radius: 50%; }
+    html.Theme--sidebar .nav-item > a::before { font-size: 26px; }
+    html.Theme--sidebar .nav-item > a[href="/ImpactGuard"]::before { content: "\\e97b"; }`;
+  const server = createServer(async (request, response) => {
+    const url = new URL(request.url, 'http://localhost');
+    const {pathname} = url;
+    if (pathname === '/ImpactGuard') {
+      visited.add(pathname);
+      response.writeHead(200, {'Content-Type': 'text/html'});
+      return response.end('<title>Native navigation destination</title>');
+    }
+    if (pathname === '/stock-navigation.css') {
+      response.writeHead(200, {'Content-Type': 'text/css; charset=utf-8'});
+      return response.end(stockCSS);
+    }
+    if (navigationAssets.has(pathname)) {
+      const isIcon = pathname.endsWith('.svg');
+      if (isIcon) iconRequests++;
+      response.writeHead(200, {'Content-Type': isIcon ? 'image/svg+xml' : 'text/css'});
+      return response.end(navigationAssets.get(pathname));
+    }
+    if (pathname !== '/nav-fixture') return response.writeHead(404).end();
+
+    const sidebar = url.searchParams.get('layout') === 'sidebar';
+    const items = ['/Dashboard', '/ImpactGuard', ...neighboringLinks.slice(1)].map(href => {
+      const name = href.slice(1);
+      return `<div class="nav-item${href === '/ImpactGuard' ? ' active' : ''}"><a href="${href}" onclick="initab('${href}')">${name}</a></div>`;
+    }).join('');
+    const tile = `<div class="nav-tile">${items}</div><div class="nav-tile right"><div class="impactguard-navigation-assets"></div></div>`;
+    const theme = sidebar ? 'Theme--gray Theme--sidebar' : 'Theme--white Theme--nav-top';
+    response.writeHead(200, {'Content-Type': 'text/html; charset=utf-8'});
+    response.end(`<!doctype html><html class="${theme}"><head><title>Navigation fixture</title>
+      <link rel="stylesheet" href="/stock-navigation.css"><link rel="stylesheet" href="${assetPath}navigation.css"></head><body>
+      <div id="menu">${sidebar ? `<div id="nav-block">${tile}</div>` : tile}</div>
+      <div class="outside"><a href="/ImpactGuard">ImpactGuard shortcut</a></div>
+      <script>function initab(path) { window.lastNativeTask = path; }</script>
+      </body></html>`);
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => {
+    server.close();
+    server.closeAllConnections();
+  });
+  const {cdp, evaluate, runtimeErrors} = await launchBrowser(t);
+  const address = `http://127.0.0.1:${server.address().port}`;
+  const navigate = layout => cdp('Page.navigate', {url: `${address}/nav-fixture?layout=${layout}`});
+  const keyboard = async (key, code) => {
+    for (const type of ['keyDown', 'keyUp']) {
+      await cdp('Input.dispatchKeyEvent', {type, key, code: key, windowsVirtualKeyCode: code});
+    }
+  };
+  for (const layout of ['top', 'sidebar']) {
+    await navigate(layout);
+    await until(() => evaluate(`location.search === '?layout=${layout}' && document.readyState === 'complete'`), `${layout} navigation did not load`);
+    const visual = await evaluate(`(() => {
+      const anchor = document.querySelector('#menu a[href="/ImpactGuard"]');
+      const pseudo = getComputedStyle(anchor, '::before');
+      const other = [...document.querySelectorAll('a')].filter(item => item !== anchor).map(item => {
+        const style = getComputedStyle(item, '::before');
+        return {href: item.getAttribute('href'), content: style.content, maskImage: style.maskImage, radius: style.borderRadius};
+      });
+      return {maskImage: pseudo.maskImage, collapse: pseudo.display, content: pseudo.content,
+        color: getComputedStyle(anchor).color, ink: pseudo.backgroundColor, width: parseFloat(pseudo.width),
+        height: parseFloat(pseudo.height), radius: pseudo.borderRadius,
+        assetHook: getComputedStyle(document.querySelector('.impactguard-navigation-assets')).display,
+        nativeLabel: anchor.textContent, handler: anchor.getAttribute('onclick'), other};
+    })()`);
+    assert.ok(visual.maskImage.includes(`${address}${assetPath}impactguard.svg`), `${layout} displays the versioned SVG mask`);
+    assert.notEqual(visual.collapse, 'none', `${layout} draws the masked icon`);
+    assert.match(visual.content, /^"\s*"$/, `${layout} suppresses the previous font glyph`);
+    assert.equal(visual.ink, visual.color, `${layout} follows the native active link color`);
+    assert.ok(visual.width >= 14, `${layout} shows an icon large enough to recognize`);
+    assert.equal(visual.height, visual.width, `${layout} preserves icon aspect ratio`);
+    assert.equal(visual.radius, '0px', `${layout} keeps the dot styling from clipping the mask`);
+    assert.equal(visual.assetHook, 'none', `${layout} hides the asset hook`);
+    assert.equal(visual.nativeLabel, 'ImpactGuard');
+    assert.equal(visual.handler, "initab('/ImpactGuard')");
+    assert.deepEqual(visual.other, [...neighboringLinks, '/ImpactGuard'].map(href => ({href, content: `"${glyph}"`, maskImage: 'none', radius: '50%'})),
+      `${layout} only styles the exact ImpactGuard menu link`);
+    if (layout === 'top') {
+      await until(() => iconRequests > 0, 'Chromium did not request the masked SVG');
+      assert.equal(await evaluate(`(async () => {
+        const icon = new Image();
+        icon.src = ${JSON.stringify(assetPath + 'impactguard.svg')};
+        await icon.decode();
+        return icon.naturalWidth > 0 && icon.naturalHeight > 0;
+      })()`), true, 'Chromium decodes the versioned icon asset');
+    }
+    await evaluate("document.querySelector('#menu a[href=\"/Dashboard\"]').focus()");
+    await keyboard('Tab', 9);
+    assert.equal(await evaluate("document.activeElement.getAttribute('href')"), '/ImpactGuard');
+    assert.equal(await evaluate('document.activeElement.matches(\':focus-visible\')'), true);
+    visited.delete('/ImpactGuard');
+    await keyboard('Enter', 13);
+    await until(() => visited.has('/ImpactGuard'), `${layout} link no longer activates with Enter`);
+  }
+  assert.deepEqual(runtimeErrors, []);
+});
+
 const themeCases = {
   white: {host: 'white', injected: 'black', browser: 'dark', scheme: 'light'},
   black: {host: 'black', injected: 'white', browser: 'light', scheme: 'dark'},

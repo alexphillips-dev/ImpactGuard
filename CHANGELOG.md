@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026.12.08.05 — ImpactGuard navigation icon
+
+The ImpactGuard entry in Unraid’s main navigation displays a shield SVG. See the [release notes](docs/releases/2026.12.08.05.md).
+
 ## 2026.12.08.04 — Follow the Unraid WebGUI theme
 
 ImpactGuard uses the selected Dynamix Black, White, Azure, or Gray theme, with neutral panels across the workspace. See the [release notes](docs/releases/2026.12.08.04.md).

@@ -74,11 +74,14 @@ expected = {
     f"{libexec}/LICENSE",
     f"{libexec}/version",
     f"{web}/ImpactGuard.page",
+    f"{web}/ImpactGuardNavigation.page",
     f"{web}/api.php",
     f"{web}/bridge.php",
 }
 assets_dir = f"{web}/assets/{version}"
-expected.update(f"{assets_dir}/{asset.name}" for asset in static.iterdir() if asset.suffix in {".js", ".css"})
+static_assets = {asset for asset in static.iterdir() if asset.suffix in {".js", ".css"}}
+static_assets.update({static / "impactguard.svg", static / "navigation.css"})
+expected.update(f"{assets_dir}/{asset.name}" for asset in static_assets)
 expected_directories = {web, f"{web}/assets", assets_dir, libexec}
 with tarfile.open(archive, "r:xz") as package:
     seen_files, seen_dirs = set(), set()
@@ -100,7 +103,7 @@ with tarfile.open(archive, "r:xz") as package:
     if seen_files != expected or seen_dirs != expected_directories:
         raise SystemExit("Package is missing expected files or directories")
 
-    for name in ("ImpactGuard.page", "api.php", "bridge.php"):
+    for name in ("ImpactGuard.page", "ImpactGuardNavigation.page", "api.php", "bridge.php"):
         source = (root / "integrations/unraid7/web" / name).read_bytes().replace(b"\r\n", b"\n")
         if package.extractfile(f"{web}/{name}").read() != source:
             raise SystemExit(f"Packaged {name} differs from the reviewed source")
@@ -114,8 +117,16 @@ with tarfile.open(archive, "r:xz") as package:
         "Menu": '"Tasks:85"', "Name": '"ImpactGuard"', "Code": '"e97b"', "Markdown": '"false"',
     }.items()):
         raise SystemExit("Native page does not register ImpactGuard in the WebGUI top-level navigation")
-    for asset in static.iterdir():
-        if asset.suffix in {".js", ".css"} and package.extractfile(f"{assets_dir}/{asset.name}").read() != asset.read_bytes():
+    page = package.extractfile(f"{web}/ImpactGuardNavigation.page").read()
+    header, separator, _ = page.partition(b"\n---\n")
+    if not separator:
+        raise SystemExit("Navigation stylesheet hook is missing the WebGUI header separator")
+    metadata.clear()
+    metadata.read_string("[page]\n" + header.decode("utf-8"))
+    if metadata["page"].get("Menu") != '"Buttons"' or metadata["page"].get("Link") != '"impactguard-navigation-assets"':
+        raise SystemExit("Navigation stylesheet hook is missing from the global WebGUI layout")
+    for asset in sorted(static_assets):
+        if package.extractfile(f"{assets_dir}/{asset.name}").read() != asset.read_bytes():
             raise SystemExit(f"Packaged asset {asset.name} differs from the reviewed source")
     if package.extractfile(f"{libexec}/index.html").read() != (static / "index.html").read_bytes():
         raise SystemExit("Packaged browser document differs from the reviewed source")
