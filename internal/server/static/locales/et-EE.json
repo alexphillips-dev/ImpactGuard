@@ -59,8 +59,6 @@
     "Choose two different snapshots.": "Valige kaks erinevat hetktõmmist.",
     "Clear path highlight": "Selge tee esiletõst",
     "Collected": "Kogutud",
-    "Collector coverage": "Kollektsionääri katvus",
-    "Collector coverage is unavailable.": "Koguja katvus pole saadaval.",
     "Collector unavailable. Check component state and permissions.": "Koguja pole saadaval. Kontrollige komponendi olekut ja õigusi.",
     "Compare": "Võrdle",
     "Compare desired and current settings, then review restart requirements.": "Võrrelge soovitud ja praeguseid sätteid ning seejärel vaadake üle taaskäivitusnõuded.",
@@ -579,7 +577,6 @@
     "{label} · stale evidence": "{label} · vananenud tõendid",
     "{message} {warning}": "{message} {warning}",
     "{name} · {kind}": "{name} · {kind}",
-    "{reason} ({count})": "{reason} ({count})",
     "{risk} · {score}/{maximum} heuristic": "{risk} · {score}/{maximum} heuristiline",
     "{source} contained malformed or conflicting records.": "{source} sisaldas valesti vormindatud või vastuolulisi kirjeid.",
     "{source} could not be read.": "{source} ei saanud lugeda.",
@@ -618,10 +615,6 @@
     "{count} components": {
       "one": "{count} komponent",
       "other": "{count} komponenti"
-    },
-    "{count} dependencies": {
-      "one": "{count} sõltuvus",
-      "other": "{count} sõltuvust"
     },
     "{count} hops": {
       "one": "{count} hop",

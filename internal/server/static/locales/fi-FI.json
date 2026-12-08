@@ -59,8 +59,6 @@
     "Choose two different snapshots.": "Valitse kaksi erilaista tilannekuvaa.",
     "Clear path highlight": "Tyhjennä polun korostus",
     "Collected": "Kerätty",
-    "Collector coverage": "Keräilijän kattavuus",
-    "Collector coverage is unavailable.": "Keräilijän kattavuus ei ole saatavilla.",
     "Collector unavailable. Check component state and permissions.": "Keräilijä ei saatavilla. Tarkista komponenttien tila ja käyttöoikeudet.",
     "Compare": "Vertaa",
     "Compare desired and current settings, then review restart requirements.": "Vertaa haluttuja ja nykyisiä asetuksia ja tarkista sitten uudelleenkäynnistysvaatimukset.",
@@ -579,7 +577,6 @@
     "{label} · stale evidence": "{label} · vanhentunut todiste",
     "{message} {warning}": "{message} {warning}",
     "{name} · {kind}": "{name} · {kind}",
-    "{reason} ({count})": "{reason} ({count})",
     "{risk} · {score}/{maximum} heuristic": "{risk} · {score}/{maximum} heuristinen",
     "{source} contained malformed or conflicting records.": "{source} sisälsi väärin muotoiltuja tai ristiriitaisia ​​tietueita.",
     "{source} could not be read.": "{source} ei voitu lukea.",
@@ -618,10 +615,6 @@
     "{count} components": {
       "one": "{count} komponentti",
       "other": "{count} komponenttia"
-    },
-    "{count} dependencies": {
-      "one": "{count} riippuvuus",
-      "other": "{count} riippuvuutta"
     },
     "{count} hops": {
       "one": "{count} hop",

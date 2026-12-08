@@ -59,8 +59,6 @@
     "Choose two different snapshots.": "Pilih dua snapshot berbeda.",
     "Clear path highlight": "Hapus sorotan jalur",
     "Collected": "Dikumpulkan",
-    "Collector coverage": "Cakupan kolektor",
-    "Collector coverage is unavailable.": "Cakupan kolektor tidak tersedia.",
     "Collector unavailable. Check component state and permissions.": "Kolektor tidak tersedia. Periksa status dan izin komponen.",
     "Compare": "Membandingkan",
     "Compare desired and current settings, then review restart requirements.": "Bandingkan pengaturan yang diinginkan dan saat ini, lalu tinjau persyaratan mulai ulang.",
@@ -579,7 +577,6 @@
     "{label} · stale evidence": "{label} · bukti basi",
     "{message} {warning}": "{message} {warning}",
     "{name} · {kind}": "{name} · {kind}",
-    "{reason} ({count})": "{reason} ({count})",
     "{risk} · {score}/{maximum} heuristic": "{risk} · {score}/{maximum} heuristik",
     "{source} contained malformed or conflicting records.": "{source} berisi catatan yang formatnya salah atau bertentangan.",
     "{source} could not be read.": "{source} tidak dapat dibaca.",
@@ -611,9 +608,6 @@
     },
     "{count} components": {
       "other": "{count} komponen"
-    },
-    "{count} dependencies": {
-      "other": "{count} ketergantungan"
     },
     "{count} hops": {
       "other": "{count} lompatan"

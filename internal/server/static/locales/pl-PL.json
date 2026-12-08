@@ -59,8 +59,6 @@
     "Choose two different snapshots.": "Wybierz dwa różne migawki.",
     "Clear path highlight": "Wyczyść podświetlenie ścieżki",
     "Collected": "Zebrane",
-    "Collector coverage": "Ubezpieczenie kolekcjonerskie",
-    "Collector coverage is unavailable.": "Ochrona kolekcjonerska jest niedostępna.",
     "Collector unavailable. Check component state and permissions.": "Kolekcjoner niedostępny. Sprawdź stan komponentu i uprawnienia.",
     "Compare": "Porównywać",
     "Compare desired and current settings, then review restart requirements.": "Porównaj żądane i bieżące ustawienia, a następnie przejrzyj wymagania dotyczące ponownego uruchomienia.",
@@ -579,7 +577,6 @@
     "{label} · stale evidence": "{label} · nieaktualne dowody",
     "{message} {warning}": "{message} {warning}",
     "{name} · {kind}": "{name} · {kind}",
-    "{reason} ({count})": "{reason} ({count})",
     "{risk} · {score}/{maximum} heuristic": "{risk} · {score}/{maximum} heurystyka",
     "{source} contained malformed or conflicting records.": "{source} zawierało zniekształcone lub sprzeczne zapisy.",
     "{source} could not be read.": "Nie można odczytać {source}.",
@@ -632,12 +629,6 @@
       "few": "{count} komponenty",
       "many": "{count} komponentów",
       "other": "{count} komponentu"
-    },
-    "{count} dependencies": {
-      "one": "{count} zależność",
-      "few": "{count} zależności",
-      "many": "{count} zależności",
-      "other": "{count} zależności"
     },
     "{count} hops": {
       "one": "{count} przeskok",

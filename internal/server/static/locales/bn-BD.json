@@ -59,8 +59,6 @@
     "Choose two different snapshots.": "দুটি ভিন্ন স্ন্যাপশট চয়ন করুন.",
     "Clear path highlight": "পরিষ্কার পাথ হাইলাইট",
     "Collected": "সংগৃহীত",
-    "Collector coverage": "কালেক্টর কভারেজ",
-    "Collector coverage is unavailable.": "সংগ্রাহক কভারেজ অনুপলব্ধ.",
     "Collector unavailable. Check component state and permissions.": "সংগ্রাহক অনুপলব্ধ. উপাদান অবস্থা এবং অনুমতি পরীক্ষা করুন.",
     "Compare": "তুলনা করুন",
     "Compare desired and current settings, then review restart requirements.": "পছন্দসই এবং বর্তমান সেটিংস তুলনা করুন, তারপর পুনরায় চালু করার প্রয়োজনীয়তা পর্যালোচনা করুন।",
@@ -579,7 +577,6 @@
     "{label} · stale evidence": "{label} · বাসি প্রমাণ",
     "{message} {warning}": "{message} {warning}",
     "{name} · {kind}": "{name} · {kind}",
-    "{reason} ({count})": "{reason} ({count})",
     "{risk} · {score}/{maximum} heuristic": "{risk} · {score}/{maximum} হিউরিস্টিক",
     "{source} contained malformed or conflicting records.": "{source} বিকৃত বা বিরোধপূর্ণ রেকর্ড রয়েছে।",
     "{source} could not be read.": "{source} পড়া যায়নি।",
@@ -618,10 +615,6 @@
     "{count} components": {
       "one": "{count} উপাদান",
       "other": "{count} উপাদান"
-    },
-    "{count} dependencies": {
-      "one": "{count} নির্ভরতা",
-      "other": "{count} নির্ভরতা"
     },
     "{count} hops": {
       "one": "{count} হপ",

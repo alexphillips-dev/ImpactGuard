@@ -59,8 +59,6 @@
     "Choose two different snapshots.": "Odaberite dva različita snimka.",
     "Clear path highlight": "Jasno isticanje putanje",
     "Collected": "Prikupljeno",
-    "Collector coverage": "Pokrivenost kolektora",
-    "Collector coverage is unavailable.": "Pokrivenost kolektora nije dostupna.",
     "Collector unavailable. Check component state and permissions.": "Kolektor nedostupan. Provjerite stanje komponente i dozvole.",
     "Compare": "Uporedite",
     "Compare desired and current settings, then review restart requirements.": "Uporedite željene i trenutne postavke, a zatim pregledajte zahtjeve za ponovno pokretanje.",
@@ -579,7 +577,6 @@
     "{label} · stale evidence": "{label} · zastarjeli dokazi",
     "{message} {warning}": "{message} {warning}",
     "{name} · {kind}": "{name} · {kind}",
-    "{reason} ({count})": "{reason} ({count})",
     "{risk} · {score}/{maximum} heuristic": "{risk} · {score}/{maximum} heuristički",
     "{source} contained malformed or conflicting records.": "{source} sadržavao je pogrešno oblikovane ili konfliktne zapise.",
     "{source} could not be read.": "{source} nije bilo moguće pročitati.",
@@ -625,11 +622,6 @@
       "one": "{count} komponenta",
       "few": "{count} komponente",
       "other": "{count} komponenti"
-    },
-    "{count} dependencies": {
-      "one": "{count} zavisnost",
-      "few": "{count} zavisnosti",
-      "other": "{count} zavisnosti"
     },
     "{count} hops": {
       "one": "{count} skok",

@@ -59,8 +59,6 @@
     "Choose two different snapshots.": "Välj två olika ögonblicksbilder.",
     "Clear path highlight": "Markera tydlig väg",
     "Collected": "Samlade",
-    "Collector coverage": "Samlartäckning",
-    "Collector coverage is unavailable.": "Samlartäckning är inte tillgänglig.",
     "Collector unavailable. Check component state and permissions.": "Samlare inte tillgänglig. Kontrollera komponenttillstånd och behörigheter.",
     "Compare": "Jämföra",
     "Compare desired and current settings, then review restart requirements.": "Jämför önskade och aktuella inställningar och granska sedan omstartskraven.",
@@ -579,7 +577,6 @@
     "{label} · stale evidence": "{label} · inaktuella bevis",
     "{message} {warning}": "{message} {warning}",
     "{name} · {kind}": "{name} · {kind}",
-    "{reason} ({count})": "{reason} ({count})",
     "{risk} · {score}/{maximum} heuristic": "{risk} · {score}/{maximum} heuristik",
     "{source} contained malformed or conflicting records.": "{source} innehöll felaktiga eller motstridiga poster.",
     "{source} could not be read.": "{source} kunde inte läsas.",
@@ -618,10 +615,6 @@
     "{count} components": {
       "one": "{count} komponent",
       "other": "{count} komponenter"
-    },
-    "{count} dependencies": {
-      "one": "{count} beroende",
-      "other": "{count} beroenden"
     },
     "{count} hops": {
       "one": "{count} hopp",

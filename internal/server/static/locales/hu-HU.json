@@ -59,8 +59,6 @@
     "Choose two different snapshots.": "Válasszon két különböző pillanatképet.",
     "Clear path highlight": "Tiszta útvonal kiemelése",
     "Collected": "Összegyűjtött",
-    "Collector coverage": "Gyűjtői lefedettség",
-    "Collector coverage is unavailable.": "A gyűjtői lefedettség nem érhető el.",
     "Collector unavailable. Check component state and permissions.": "A gyűjtő nem elérhető. Ellenőrizze az összetevők állapotát és engedélyeit.",
     "Compare": "Hasonlítsa össze",
     "Compare desired and current settings, then review restart requirements.": "Hasonlítsa össze a kívánt és az aktuális beállításokat, majd tekintse át az újraindítási követelményeket.",
@@ -579,7 +577,6 @@
     "{label} · stale evidence": "{label} · elavult bizonyíték",
     "{message} {warning}": "{message} {warning}",
     "{name} · {kind}": "{name} · {kind}",
-    "{reason} ({count})": "{reason} ({count})",
     "{risk} · {score}/{maximum} heuristic": "{risk} · {score}/{maximum} heurisztika",
     "{source} contained malformed or conflicting records.": "{source} hibásan formázott vagy ütköző rekordokat tartalmazott.",
     "{source} could not be read.": "{source} nem olvasható.",
@@ -618,10 +615,6 @@
     "{count} components": {
       "one": "{count} komponens",
       "other": "{count} komponens"
-    },
-    "{count} dependencies": {
-      "one": "{count} függőség",
-      "other": "{count} függőség"
     },
     "{count} hops": {
       "one": "{count} ugrás",

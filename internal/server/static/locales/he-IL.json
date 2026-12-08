@@ -59,8 +59,6 @@
     "Choose two different snapshots.": "בחר שתי תמונות שונות.",
     "Clear path highlight": "סימון נתיב ברור",
     "Collected": "נאסף",
-    "Collector coverage": "כיסוי אספנים",
-    "Collector coverage is unavailable.": "כיסוי אספנים אינו זמין.",
     "Collector unavailable. Check component state and permissions.": "אספן לא זמין. בדוק את מצב הרכיב וההרשאות.",
     "Compare": "לְהַשְׁווֹת",
     "Compare desired and current settings, then review restart requirements.": "השווה את ההגדרות הרצויות והעדכניות, ולאחר מכן סקור את דרישות ההפעלה מחדש.",
@@ -579,7 +577,6 @@
     "{label} · stale evidence": "{label} · עדויות מעופשות",
     "{message} {warning}": "{message} {warning}",
     "{name} · {kind}": "{name} · {kind}",
-    "{reason} ({count})": "{reason} ({count})",
     "{risk} · {score}/{maximum} heuristic": "{risk} · יוריסטית {score}/{maximum}",
     "{source} contained malformed or conflicting records.": "{source} הכילו רשומות פגומות או סותרות.",
     "{source} could not be read.": "לא ניתן היה לקרוא את {source}.",
@@ -625,11 +622,6 @@
       "one": "רכיב {count}",
       "two": "{count} רכיבים",
       "other": "{count} רכיבים"
-    },
-    "{count} dependencies": {
-      "one": "{count} תלות",
-      "two": "{count} תלות",
-      "other": "{count} תלות"
     },
     "{count} hops": {
       "one": "{count} קפיצה",

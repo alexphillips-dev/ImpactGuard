@@ -159,5 +159,6 @@
 ### IG-022 — Sanitized support diagnostics
 - [x] Dedicated Diagnostics tab with preview, local JSON download, and a browser-only fallback.
 - [x] Invalidate the cached Diagnostics summary after a capture and reload it when Diagnostics is next opened.
+- [x] Show detailed data coverage in Diagnostics with a grouped system summary and a local snapshot status fallback.
 - [x] Allowlisted runtime and inventory summaries, bounded refresh evidence, and recent browser operation outcomes.
 - [x] Validate hostile inputs, empty and partial inventories, authentication boundaries, and real download redaction.

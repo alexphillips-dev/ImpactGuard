@@ -59,8 +59,6 @@
     "Choose two different snapshots.": "Wählen Sie zwei verschiedene Schnappschüsse.",
     "Clear path highlight": "Klare Pfadhervorhebung",
     "Collected": "Gesammelt",
-    "Collector coverage": "Kollektorabdeckung",
-    "Collector coverage is unavailable.": "Die Collector-Abdeckung ist nicht verfügbar.",
     "Collector unavailable. Check component state and permissions.": "Sammler nicht verfügbar. Überprüfen Sie den Komponentenstatus und die Berechtigungen.",
     "Compare": "Vergleichen",
     "Compare desired and current settings, then review restart requirements.": "Vergleichen Sie die gewünschten und aktuellen Einstellungen und überprüfen Sie dann die Neustartanforderungen.",
@@ -579,7 +577,6 @@
     "{label} · stale evidence": "{label} · veraltete Beweise",
     "{message} {warning}": "{message} {warning}",
     "{name} · {kind}": "{name} · {kind}",
-    "{reason} ({count})": "{reason} ({count})",
     "{risk} · {score}/{maximum} heuristic": "{risk} · {score}/{maximum}-Heuristik",
     "{source} contained malformed or conflicting records.": "{source} enthielt fehlerhafte oder widersprüchliche Datensätze.",
     "{source} could not be read.": "{source} konnte nicht gelesen werden.",
@@ -618,10 +615,6 @@
     "{count} components": {
       "one": "{count} Komponente",
       "other": "{count} Komponenten"
-    },
-    "{count} dependencies": {
-      "one": "{count} Abhängigkeit",
-      "other": "{count} Abhängigkeiten"
     },
     "{count} hops": {
       "one": "{count} Hop",

@@ -59,8 +59,6 @@
     "Choose two different snapshots.": "เลือกสแนปชอตที่แตกต่างกันสองภาพ",
     "Clear path highlight": "ไฮไลท์เส้นทางที่ชัดเจน",
     "Collected": "รวบรวม",
-    "Collector coverage": "ความคุ้มครองของนักสะสม",
-    "Collector coverage is unavailable.": "ไม่มีความคุ้มครองสำหรับผู้สะสม",
     "Collector unavailable. Check component state and permissions.": "นักสะสมไม่พร้อมใช้งาน ตรวจสอบสถานะส่วนประกอบและการอนุญาต",
     "Compare": "เปรียบเทียบ",
     "Compare desired and current settings, then review restart requirements.": "เปรียบเทียบการตั้งค่าที่ต้องการและปัจจุบัน จากนั้นตรวจสอบข้อกำหนดในการรีสตาร์ท",
@@ -579,7 +577,6 @@
     "{label} · stale evidence": "{label} · หลักฐานเก่า",
     "{message} {warning}": "{message} {warning}",
     "{name} · {kind}": "{name} · {kind}",
-    "{reason} ({count})": "{reason} ({count})",
     "{risk} · {score}/{maximum} heuristic": "{risk} · การวิเคราะห์พฤติกรรม {score}/{maximum}",
     "{source} contained malformed or conflicting records.": "{source} มีบันทึกที่มีรูปแบบไม่ถูกต้องหรือขัดแย้งกัน",
     "{source} could not be read.": "{source} ไม่สามารถอ่านได้",
@@ -611,9 +608,6 @@
     },
     "{count} components": {
       "other": "{count} ส่วนประกอบ"
-    },
-    "{count} dependencies": {
-      "other": "{count} การพึ่งพา"
     },
     "{count} hops": {
       "other": "{count} ฮอป"

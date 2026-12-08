@@ -59,8 +59,6 @@
     "Choose two different snapshots.": "Kies twee verschillende momentopnamen.",
     "Clear path highlight": "Duidelijke padmarkering",
     "Collected": "Verzameld",
-    "Collector coverage": "Collectordekking",
-    "Collector coverage is unavailable.": "Collectordekking is niet beschikbaar.",
     "Collector unavailable. Check component state and permissions.": "Verzamelaar niet beschikbaar. Controleer de componentstatus en -rechten.",
     "Compare": "Vergelijken",
     "Compare desired and current settings, then review restart requirements.": "Vergelijk de gewenste en huidige instellingen en bekijk vervolgens de herstartvereisten.",
@@ -579,7 +577,6 @@
     "{label} · stale evidence": "{label} · oud bewijsmateriaal",
     "{message} {warning}": "{message} {warning}",
     "{name} · {kind}": "{name} · {kind}",
-    "{reason} ({count})": "{reason} ({count})",
     "{risk} · {score}/{maximum} heuristic": "{risk} · {score}/{maximum} heuristische",
     "{source} contained malformed or conflicting records.": "{source} bevatte onjuist opgemaakte of conflicterende records.",
     "{source} could not be read.": "{source} kon niet worden gelezen.",
@@ -618,10 +615,6 @@
     "{count} components": {
       "one": "{count} onderdeel",
       "other": "{count} componenten"
-    },
-    "{count} dependencies": {
-      "one": "{count} afhankelijkheid",
-      "other": "{count} afhankelijkheden"
     },
     "{count} hops": {
       "one": "{count} hop",

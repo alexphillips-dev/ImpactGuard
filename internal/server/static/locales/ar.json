@@ -59,8 +59,6 @@
     "Choose two different snapshots.": "اختر لقطتين مختلفتين.",
     "Clear path highlight": "تسليط الضوء على المسار الواضح",
     "Collected": "تم جمعها",
-    "Collector coverage": "تغطية المجمع",
-    "Collector coverage is unavailable.": "تغطية المجمع غير متوفرة.",
     "Collector unavailable. Check component state and permissions.": "المجمع غير متوفر. التحقق من حالة المكون والأذونات.",
     "Compare": "يقارن",
     "Compare desired and current settings, then review restart requirements.": "قارن بين الإعدادات المطلوبة والحالية، ثم قم بمراجعة متطلبات إعادة التشغيل.",
@@ -579,7 +577,6 @@
     "{label} · stale evidence": "{label} · الأدلة التي لا معنى لها",
     "{message} {warning}": "{message} {warning}",
     "{name} · {kind}": "{name} · {kind}",
-    "{reason} ({count})": "{reason} ({count})",
     "{risk} · {score}/{maximum} heuristic": "{risk} · {score}/{maximum} إرشادي",
     "{source} contained malformed or conflicting records.": "{source} يحتوي على سجلات مشوهة أو متضاربة.",
     "{source} could not be read.": "{source} لا يمكن قراءتها.",
@@ -646,14 +643,6 @@
       "few": "{count} مكوّنات",
       "many": "{count} مكوّنًا",
       "other": "عدد المكوّنات: {count}"
-    },
-    "{count} dependencies": {
-      "zero": "{count} التبعيات",
-      "one": "{count} التبعية",
-      "two": "{count} التبعيات",
-      "few": "{count} التبعيات",
-      "many": "{count} تبعيات",
-      "other": "{count} التبعيات"
     },
     "{count} hops": {
       "zero": "{count} القفزات",

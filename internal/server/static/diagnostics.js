@@ -1,6 +1,6 @@
-import {element} from './presentation.js';
+import {element, renderCoverage} from './presentation.js';
 import {
-  captureStateLabel, coverageReasonLabel, coverageSourceLabel, coverageStateLabel, safeCoverageReason, safeFindingRule,
+  coverageReasonLabel, coverageSourceLabel, safeCoverageReason, safeFindingRule, snapshotFacts,
 } from './explorer.js';
 import {msg, number, p, t} from './i18n.js';
 
@@ -274,7 +274,7 @@ export function bindWorkspaceTabs(root, opened) {
   }
 }
 
-export function createDiagnostics(root, loadSupport) {
+export function createDiagnostics(root, request) {
   const lookup = id => root.querySelector('#' + id);
   const status = lookup('diagnostic-status');
   const reload = lookup('diagnostic-reload');
@@ -282,11 +282,20 @@ export function createDiagnostics(root, loadSupport) {
   const preview = lookup('diagnostic-preview');
   const panel = lookup('diagnostics-panel');
   const summary = lookup('diagnostic-summary');
-  const coverage = lookup('diagnostic-coverage');
+  const coverage = {freshness: lookup('snapshot-freshness'), coverageStatus: lookup('coverage-status'), coverageList: lookup('coverage-list')};
+  const mode = lookup('diagnostic-mode');
+  const versions = lookup('diagnostic-environment');
+  const counts = lookup('diagnostic-inventory');
+  const historyFacts = lookup('diagnostic-history');
+  const storage = lookup('diagnostic-storage');
+  const storageCounts = lookup('diagnostic-storage-counts');
+  const storageUnresolved = lookup('diagnostic-storage-unresolved');
+  const storageReasons = lookup('diagnostic-storage-reasons');
   const captures = lookup('diagnostic-captures');
   const requestList = lookup('diagnostic-operations');
   const recentOperations = [];
   let server = null;
+  let snapshotStatus = null;
   let activeScenario = null;
   let loaded = false;
   let loading = false;
@@ -321,55 +330,73 @@ export function createDiagnostics(root, loadSupport) {
     if (!requestList.children.length) requestList.append(element('li', t('No requests recorded yet.')));
   }
 
+  function renderFacts(list, entries) {
+    list.replaceChildren(...entries.map(([label, value]) => {
+      const fact = element('div');
+      fact.append(element('dt', label), element('dd', value));
+      return fact;
+    }));
+  }
+
+  function renderSummary() {
+    summary.hidden = !server;
+    if (!server) return;
+    const {environment, snapshot, inventory, history, discovery} = server;
+    mode.textContent = t(modeLabels.get(environment.mode));
+    renderFacts(versions, [
+      [t('ImpactGuard version'), environment.plugin_version === 'unknown' ? t('unknown') : environment.plugin_version],
+      [t('Unraid version'), environment.unraid_version === 'unknown' ? t('unknown') : environment.unraid_version],
+    ]);
+    renderFacts(counts, [
+      [t('Components'), snapshot.state === 'available' ? number(inventory.node_count) : t('Unavailable')],
+      [t('Dependencies'), snapshot.state === 'available' ? number(inventory.edge_count) : t('Unavailable')],
+    ]);
+    const historyRows = [
+      [t('History'), history.state === 'available' ? p('{count} snapshot', '{count} snapshots', history.snapshots) : readable(history.state)],
+      [t('Refresh history'), discovery.attempts.length
+        ? p('{count} recorded attempt', '{count} recorded attempts', discovery.attempts.length) : readable(discovery.journal_state)],
+    ];
+    if (snapshot.state !== 'available') historyRows.unshift([t('Snapshot'), readable(snapshot.state)]);
+    renderFacts(historyFacts, historyRows);
+
+    const {verified = 0, virtual_share: shareLevel = 0, missing = 0, unresolved = 0} = inventory.storage_resolution;
+    const reasons = Object.entries(inventory.storage_unresolved_reasons ?? {});
+    storage.hidden = !(verified || shareLevel || missing || unresolved || reasons.length);
+    storageUnresolved.hidden = !reasons.length;
+    storageCounts.replaceChildren(...[
+      t('{count} physically verified', {count: number(verified)}),
+      inventory.storage_possible_backing
+        ? t('{count} share-level ({possible} with possible backing)', {count: number(shareLevel), possible: number(inventory.storage_possible_backing)})
+        : t('{count} share-level', {count: number(shareLevel)}),
+      t('{count} missing', {count: number(missing)}),
+      t('{count} unresolved', {count: number(unresolved)}),
+    ].map(text => element('li', text)));
+    renderFacts(storageReasons, reasons.map(([reason, total]) => [t(storageReasonLabels.get(reason)), number(total)]));
+  }
+
+  function renderDataCoverage() {
+    // Treat local status and sanitized diagnostics as independent captures.
+    if (Array.isArray(snapshotStatus?.coverage) && (snapshotStatus.coverage.length || !server?.coverage.length)) {
+      const facts = snapshotFacts({origin: snapshotStatus.origin}, snapshotStatus);
+      if (snapshotStatus.origin === 'unavailable') facts.capturedAt = undefined;
+      renderCoverage(coverage, facts);
+      return;
+    }
+    renderCoverage(coverage, {
+      captureState: server?.snapshot.capture_freshness ?? server?.snapshot.freshness,
+      coverageState: server?.snapshot.coverage_state ?? 'unknown',
+      isDemo: server?.environment.mode === 'demo',
+      coverage: server?.coverage.slice(0, 16) ?? [],
+      limited: server?.coverage.length > 16,
+    });
+  }
+
   function render() {
-    summary.replaceChildren();
-    coverage.replaceChildren();
+    renderSummary();
+    renderDataCoverage();
     captures.replaceChildren();
     if (server) {
-      const {environment, snapshot, inventory, history, discovery} = server;
-      const {verified = 0, virtual_share: shareLevel = 0, missing = 0, unresolved = 0} = inventory.storage_resolution;
-      const storageReasons = Object.entries(inventory.storage_unresolved_reasons ?? {}).map(([reason, total]) =>
-        t('{reason} ({count})', {reason: t(storageReasonLabels.get(reason)), count: number(total)}));
-      const facts = [
-        [t('Environment'), t(modeLabels.get(environment.mode))],
-        [t('ImpactGuard version'), environment.plugin_version === 'unknown' ? t('unknown') : environment.plugin_version],
-        [t('Unraid version'), environment.unraid_version === 'unknown' ? t('unknown') : environment.unraid_version],
-        [t('Snapshot'), [captureStateLabel(snapshot.capture_freshness ?? snapshot.freshness), coverageStateLabel(snapshot.coverage_state),
-          snapshot.state === 'available' ? '' : readable(snapshot.state)].filter(Boolean).join(' · ')],
-        [t('Inventory'), [
-          p('{count} component', '{count} components', inventory.node_count),
-          p('{count} dependency', '{count} dependencies', inventory.edge_count),
-        ].join(' · ')],
-      ];
-      if (verified || shareLevel || missing || unresolved) {
-        const shareCount = number(shareLevel);
-        facts.push([t('Storage path coverage'), [
-          t('{count} physically verified', {count: number(verified)}),
-          inventory.storage_possible_backing
-            ? t('{count} share-level ({possible} with possible backing)', {count: shareCount, possible: number(inventory.storage_possible_backing)})
-            : t('{count} share-level', {count: shareCount}),
-          t('{count} missing', {count: number(missing)}),
-          t('{count} unresolved', {count: number(unresolved)}),
-        ].join(' · ')]);
-      }
-      if (storageReasons.length) facts.push([t('Unresolved storage paths'), storageReasons.join(' · ')]);
-      facts.push(
-        [t('History'), history.state === 'available' ? p('{count} snapshot', '{count} snapshots', history.snapshots) : readable(history.state)],
-        [t('Refresh history'), discovery.attempts.length
-          ? p('{count} recorded attempt', '{count} recorded attempts', discovery.attempts.length)
-          : readable(discovery.journal_state)],
-      );
-      for (const [label, value] of facts) {
-        const fact = element('div');
-        fact.append(element('dt', label), element('dd', value));
-        summary.append(fact);
-      }
-      for (const row of server.coverage.slice(0, 16)) {
-        coverage.append(element('li', [coverageSourceLabel(row.source), readable(row.status), row.stale ? t('retained stale data') : '',
-          coverageReasonLabel(row.reason)].filter(Boolean).join(' · ')));
-      }
-      if (server.coverage.length > 16) coverage.append(element('li', t('Additional coverage is available in the support file.')));
-      for (const attempt of discovery.attempts.slice(0, 5)) {
+      for (const attempt of server.discovery.attempts.slice(0, 5)) {
         const item = element('li', [attempt.outcome, attempt.age, attempt.duration].map(readable).join(' · '));
         const reasons = attempt.sources.filter(row => row.reason);
         if (reasons.length) {
@@ -382,7 +409,6 @@ export function createDiagnostics(root, loadSupport) {
         captures.append(item);
       }
     }
-    if (!coverage.children.length) coverage.append(element('li', t('Collector coverage is unavailable.')));
     if (!captures.children.length) captures.append(element('li', t('No refresh attempts are available.')));
     renderOperations();
     updatePreview();
@@ -404,18 +430,21 @@ export function createDiagnostics(root, loadSupport) {
     needsReload = false;
     reload.disabled = true;
     download.disabled = true;
+    delete status.dataset.state;
     status.textContent = t('Loading diagnostics…');
     const started = performance.now();
+    const signal = AbortSignal.timeout(10_000);
     try {
-      server = projectDiagnosticSummary(await loadSupport(AbortSignal.timeout(10_000)));
-      if (!server) record('diagnostics', 'invalid_response', performance.now() - started);
-    } catch {
-      server = null;
+      const [support, details] = await Promise.allSettled([request('diagnostics', signal), request('status', signal)]);
+      server = support.status === 'fulfilled' ? projectDiagnosticSummary(support.value) : null;
+      if (support.status === 'fulfilled' && !server) record('diagnostics', 'invalid_response', performance.now() - started);
+      snapshotStatus = details.status === 'fulfilled' && asRecord(details.value) ? details.value : null;
     } finally {
       loading = false;
       loaded = true;
       reload.disabled = false;
       download.disabled = false;
+      status.dataset.state = server ? 'ready' : 'unavailable';
       status.textContent = server
         ? t('The support file is ready to preview or download.')
         : t('Server diagnostics are unavailable. You can still download the browser diagnostics.');

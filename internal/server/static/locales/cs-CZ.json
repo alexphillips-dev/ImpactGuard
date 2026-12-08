@@ -59,8 +59,6 @@
     "Choose two different snapshots.": "Vyberte dva různé snímky.",
     "Clear path highlight": "Jasné zvýraznění cesty",
     "Collected": "Shromážděno",
-    "Collector coverage": "Pokrytí kolektoru",
-    "Collector coverage is unavailable.": "Pokrytí kolektoru není k dispozici.",
     "Collector unavailable. Check component state and permissions.": "Sběratel není k dispozici. Zkontrolujte stav součásti a oprávnění.",
     "Compare": "Porovnejte",
     "Compare desired and current settings, then review restart requirements.": "Porovnejte požadovaná a aktuální nastavení a poté zkontrolujte požadavky na restart.",
@@ -579,7 +577,6 @@
     "{label} · stale evidence": "{label} · zastaralé důkazy",
     "{message} {warning}": "{message} {warning}",
     "{name} · {kind}": "{name} · {kind}",
-    "{reason} ({count})": "{reason} ({count})",
     "{risk} · {score}/{maximum} heuristic": "{risk} · Heuristika {score}/{maximum}",
     "{source} contained malformed or conflicting records.": "{source} obsahoval chybné nebo konfliktní záznamy.",
     "{source} could not be read.": "{source} nelze přečíst.",
@@ -632,12 +629,6 @@
       "few": "{count} komponenty",
       "many": "{count} součástek",
       "other": "{count} komponentů"
-    },
-    "{count} dependencies": {
-      "one": "{count} závislost",
-      "few": "{count} závislosti",
-      "many": "{count} závislostí",
-      "other": "{count} závislostí"
     },
     "{count} hops": {
       "one": "{count} poskok",

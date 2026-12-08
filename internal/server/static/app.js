@@ -1,5 +1,5 @@
-import {filterNodes, indexGraph, routeURL, scenarioAllowed, snapshotFacts} from './explorer.js';
-import {element, kindLabel, renderCoverage, renderReport} from './presentation.js';
+import {captureStateLabel, filterNodes, indexGraph, routeURL, scenarioAllowed, snapshotFacts} from './explorer.js';
+import {element, kindLabel, renderReport} from './presentation.js';
 import {bindWorkspaceTabs, createDiagnostics} from './diagnostics.js';
 import {createDependencyMap} from './map.js';
 import {createSnapshotComparison} from './comparison.js';
@@ -11,17 +11,16 @@ const root = document.getElementById('impactguard-app');
 const elements = Object.fromEntries(Object.entries({
   mode: 'mode', workspace: 'workspace-name', refresh: 'refresh', search: 'node-search', kind: 'kind-filter',
   component: 'component', scenario: 'scenario', run: 'run', nodeCount: 'node-count', edgeCount: 'edge-count',
-  observedCount: 'observed-count', inferredCount: 'inferred-count', freshness: 'snapshot-freshness',
-  coverageStatus: 'coverage-status', coverageList: 'coverage-list', results: 'impact-results', resultsStatus: 'results-status',
+  observedCount: 'observed-count', inferredCount: 'inferred-count', refreshStatus: 'refresh-status',
+  results: 'impact-results', resultsStatus: 'results-status',
   resultsContent: 'results-content', selectedBadge: 'selected-badge', risk: 'risk',
 }).map(([name, id]) => [name, root.querySelector(`#${id}`)]));
 
 const state = {
   graph: null, index: null, selected: '', snapshotID: '', legacyIncomplete: true, snapshotRequest: null, analysisRequest: null,
 };
-const diagnostics = createDiagnostics(root, async signal => {
-  const {value} = await fetchJSON(apiURL('diagnostics'), {signal}, 'diagnostics');
-  return value;
+const diagnostics = createDiagnostics(root, async (route, signal) => {
+  return (await fetchJSON(apiURL(route), {signal}, route)).value;
 });
 const dependencyMap = createDependencyMap(root, {
   selectComponent: chooseFromGraph,
@@ -146,10 +145,11 @@ function installGraph(graph, status, snapshotID) {
   state.index = indexGraph(graph);
   state.snapshotID = graph.snapshot_id ?? '';
   state.legacyIncomplete = !facts.isDemo && (facts.captureState !== 'fresh' || facts.coverageState !== 'complete');
-  elements.mode.textContent = facts.isDemo ? t('Synthetic demo') : t('Read-only snapshot');
+  elements.mode.textContent = facts.isDemo ? t('Synthetic demo')
+    : facts.captureState === 'stale' ? captureStateLabel(facts.captureState) : t('Read-only snapshot');
   elements.workspace.textContent = facts.isDemo ? t('Example workspace') : t('Local workspace');
   summarize(graph);
-  renderCoverage(elements, facts);
+  showRefreshNotice('');
   dependencyMap.setSnapshot(graph, state.index, facts);
 
   const kindBefore = elements.kind.value;
@@ -192,7 +192,7 @@ async function analyze() {
     if (report.freshness === 'stale' || report.freshness === 'unknown') state.legacyIncomplete = true;
     const captureFreshness = report.capture_freshness ?? report.freshness;
     if (sameCapture && (captureFreshness === 'stale' || captureFreshness === 'unknown')) {
-      renderCoverage(elements, snapshotFacts(state.graph, report));
+      elements.mode.textContent = captureStateLabel(captureFreshness);
     }
     if (sameCapture) dependencyMap.setReport(report);
     renderReport(elements, report, state.index.nodes, state.legacyIncomplete, sameCapture ? dependencyMap.focusImpact : undefined);
@@ -242,11 +242,11 @@ async function loadSnapshot() {
   } catch (error) {
     if (state.snapshotRequest !== request) return;
     if (!state.graph) elements.mode.textContent = t('Snapshot unavailable');
-    elements.coverageStatus.textContent = state.graph
+    const message = state.graph
       ? t('Could not reload the snapshot. Showing the previously loaded data.')
       : t('Could not load the dependency snapshot. Reload the page to try again.');
-    elements.coverageStatus.hidden = false;
-    resetReport(error.name === 'TimeoutError' ? t('Timed out while loading the dependency snapshot.') : elements.coverageStatus.textContent);
+    showRefreshNotice(message);
+    resetReport(error.name === 'TimeoutError' ? t('Timed out while loading the dependency snapshot.') : message);
     return false;
   } finally {
     clearTimeout(timer);
@@ -266,11 +266,10 @@ async function refreshSnapshot() {
     }, 'refresh').finally(diagnostics.inventoryChanged);
     const reloaded = await loadSnapshot();
     if (reloaded && typeof result.warning === 'string' && result.warning.trim()) {
-      const existing = elements.coverageStatus.hidden ? '' : elements.coverageStatus.textContent;
       const warning = result.warning === historyCopyWarning
         ? t(historyCopyWarning)
         : t('Inventory refreshed with a warning.');
-      showRefreshNotice([existing, warning].filter(Boolean).join(' '));
+      showRefreshNotice(warning);
     }
   } catch (error) {
     if (!state.graph) await loadSnapshot();
@@ -293,8 +292,8 @@ async function refreshSnapshot() {
 }
 
 function showRefreshNotice(message) {
-  elements.coverageStatus.textContent = message;
-  elements.coverageStatus.hidden = false;
+  elements.refreshStatus.textContent = message;
+  elements.refreshStatus.hidden = !message;
 }
 
 elements.search.addEventListener('input', () => updateOptions());

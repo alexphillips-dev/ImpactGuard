@@ -59,8 +59,6 @@
     "Choose two different snapshots.": "दो अलग-अलग स्नैपशॉट चुनें.",
     "Clear path highlight": "साफ़ पथ हाइलाइट",
     "Collected": "एकत्र किया हुआ",
-    "Collector coverage": "कलेक्टर कवरेज",
-    "Collector coverage is unavailable.": "कलेक्टर कवरेज उपलब्ध नहीं है.",
     "Collector unavailable. Check component state and permissions.": "कलेक्टर अनुपलब्ध. घटक स्थिति और अनुमतियाँ जाँचें।",
     "Compare": "तुलना करना",
     "Compare desired and current settings, then review restart requirements.": "वांछित और वर्तमान सेटिंग्स की तुलना करें, फिर पुनरारंभ आवश्यकताओं की समीक्षा करें।",
@@ -579,7 +577,6 @@
     "{label} · stale evidence": "{label} · बासी साक्ष्य",
     "{message} {warning}": "{message} {warning}",
     "{name} · {kind}": "{name} · {kind}",
-    "{reason} ({count})": "{reason} ({count})",
     "{risk} · {score}/{maximum} heuristic": "{risk} · {score}/{maximum} अनुमानी",
     "{source} contained malformed or conflicting records.": "{source} में विकृत या परस्पर विरोधी रिकॉर्ड शामिल हैं।",
     "{source} could not be read.": "{source} पढ़ा नहीं जा सका।",
@@ -618,10 +615,6 @@
     "{count} components": {
       "one": "{count} घटक",
       "other": "{count} घटक"
-    },
-    "{count} dependencies": {
-      "one": "{count} निर्भरता",
-      "other": "{count} निर्भरताएँ"
     },
     "{count} hops": {
       "one": "{count} हॉप",

@@ -59,8 +59,6 @@
     "Choose two different snapshots.": "选择两个不同的快照。",
     "Clear path highlight": "清晰的路径突出显示",
     "Collected": "集",
-    "Collector coverage": "收集器覆盖范围",
-    "Collector coverage is unavailable.": "收集器覆盖范围不可用。",
     "Collector unavailable. Check component state and permissions.": "收集器不可用。检查组件状态和权限。",
     "Compare": "比较",
     "Compare desired and current settings, then review restart requirements.": "比较所需设置和当前设置，然后查看重新启动要求。",
@@ -579,7 +577,6 @@
     "{label} · stale evidence": "{label} · 过时的证据",
     "{message} {warning}": "{message}{warning}",
     "{name} · {kind}": "{name} · {kind}",
-    "{reason} ({count})": "{reason} ({count})",
     "{risk} · {score}/{maximum} heuristic": "{risk} · {score}/{maximum} 启发式",
     "{source} contained malformed or conflicting records.": "{source} 包含格式错误或冲突的记录。",
     "{source} could not be read.": "{source}无法读取。",
@@ -611,9 +608,6 @@
     },
     "{count} components": {
       "other": "{count} 个组件"
-    },
-    "{count} dependencies": {
-      "other": "{count} 个依赖项"
     },
     "{count} hops": {
       "other": "{count} 跳"

@@ -59,8 +59,6 @@
     "Choose two different snapshots.": "İki farklı anlık görüntü seçin.",
     "Clear path highlight": "Yol vurgusunu temizle",
     "Collected": "Toplanan",
-    "Collector coverage": "Kolektör kapsamı",
-    "Collector coverage is unavailable.": "Kollektör kapsamı mevcut değil.",
     "Collector unavailable. Check component state and permissions.": "Koleksiyoncu kullanılamıyor. Bileşen durumunu ve izinlerini kontrol edin.",
     "Compare": "Karşılaştırmak",
     "Compare desired and current settings, then review restart requirements.": "İstenilen ve mevcut ayarları karşılaştırın, ardından yeniden başlatma gereksinimlerini gözden geçirin.",
@@ -579,7 +577,6 @@
     "{label} · stale evidence": "{label} · eski kanıtlar",
     "{message} {warning}": "{message} {warning}",
     "{name} · {kind}": "{name} · {kind}",
-    "{reason} ({count})": "{reason} ({count})",
     "{risk} · {score}/{maximum} heuristic": "{risk} · {score}/{maximum} buluşsal yöntemi",
     "{source} contained malformed or conflicting records.": "{source} hatalı biçimlendirilmiş veya çakışan kayıtlar içeriyordu.",
     "{source} could not be read.": "{source} okunamadı.",
@@ -618,10 +615,6 @@
     "{count} components": {
       "one": "{count} bileşen",
       "other": "{count} bileşen"
-    },
-    "{count} dependencies": {
-      "one": "{count} bağımlılık",
-      "other": "{count} bağımlılık"
     },
     "{count} hops": {
       "one": "{count} atlama",

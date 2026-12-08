@@ -59,8 +59,6 @@
     "Choose two different snapshots.": "Elija dos instantáneas diferentes.",
     "Clear path highlight": "Borrar resaltado de ruta",
     "Collected": "Coleccionado",
-    "Collector coverage": "Cobertura de coleccionista",
-    "Collector coverage is unavailable.": "La cobertura de coleccionista no está disponible.",
     "Collector unavailable. Check component state and permissions.": "Coleccionista no disponible. Verifique el estado y los permisos del componente.",
     "Compare": "Comparar",
     "Compare desired and current settings, then review restart requirements.": "Compare las configuraciones deseadas y actuales, luego revise los requisitos de reinicio.",
@@ -579,7 +577,6 @@
     "{label} · stale evidence": "{label} · evidencia obsoleta",
     "{message} {warning}": "{message} {warning}",
     "{name} · {kind}": "{name} · {kind}",
-    "{reason} ({count})": "{reason} ({count})",
     "{risk} · {score}/{maximum} heuristic": "Heurística {risk} · {score}/{maximum}",
     "{source} contained malformed or conflicting records.": "{source} contenía registros con formato incorrecto o contradictorios.",
     "{source} could not be read.": "{source} no se pudo leer.",
@@ -625,11 +622,6 @@
       "one": "{count} componente",
       "many": "{count} componentes",
       "other": "{count} componentes"
-    },
-    "{count} dependencies": {
-      "one": "{count} dependencia",
-      "many": "{count} dependencias",
-      "other": "{count} dependencias"
     },
     "{count} hops": {
       "one": "{count} salto",

@@ -365,6 +365,12 @@ function readTheme() {
     ['#map-evidence-heading', '#map-inspector'], ['#comparison-heading', '#snapshot-comparison'],
     ['#results-heading', '#impact-results'], ['#diagnostic-summary-heading', '.diagnostic-card'],
   ].map(([foreground, surface]) => [foreground, contrast(rgb(getComputedStyle(document.querySelector(foreground)).color), surfaces[surface])]));
+  for (const selector of ['.diagnostic-group', '.coverage-source']) {
+    surfaces[selector] = background(document.querySelector(selector));
+  }
+  for (const label of document.querySelectorAll('.diagnostic-group :is(dt, dd), .coverage-source-status')) {
+    checks[`${label.textContent} (${Object.keys(checks).length})`] = contrast(rgb(getComputedStyle(label).color), background(label));
+  }
   if (!list) {
     const card = document.querySelector('#network-svg .map-node[data-anchor="false"]');
     assertElement(card);
@@ -454,7 +460,7 @@ test('the four stock Unraid themes drive the complete workspace palette', {timeo
   const measure = () => evaluate(`(${readTheme})()`);
   const resize = width => cdp('Emulation.setDeviceMetricsOverride', {width, height: 900, deviceScaleFactor: 1, mobile: false});
   const neutral = (surface, label) => assert.ok(Math.max(...surface) - Math.min(...surface) <= 0.045, `${label} has a tinted base surface (${surface})`);
-  const diagnostics = async expected => {
+  const openDiagnostics = async expected => {
     await evaluate("document.querySelector('#diagnostics-tab').click()");
     const environment = await until(() => evaluate(`(() => {
       const value = document.querySelector('#diagnostic-preview').textContent;
@@ -464,7 +470,6 @@ test('the four stock Unraid themes drive the complete workspace palette', {timeo
     const theme = expected.host || expected.injected;
     assert.equal(environment.unraid_theme, ['white', 'black', 'azure', 'gray'].includes(theme) ? theme : undefined,
       'Diagnostics exports only a known stock theme');
-    await evaluate("document.querySelector('#explorer-tab').click()");
   };
   const signatures = new Set();
   const titlePalettes = new Map();
@@ -475,6 +480,13 @@ test('the four stock Unraid themes drive the complete workspace palette', {timeo
     await until(() => evaluate(`document.documentElement.dataset.themeFixture === ${JSON.stringify(name)} &&
       document.querySelector('#selected-badge')?.textContent === 'Cache apps'`), `${name} workspace did not load`);
     await until(() => evaluate("document.querySelector('.brand img.mark')?.naturalWidth > 0"), `${name} sidebar shield did not load`);
+    await openDiagnostics({...expected, scheme: await evaluate("getComputedStyle(document.querySelector('#impactguard-app')).colorScheme")});
+    const diagnosticDesktop = await measure();
+    for (const selector of ['.diagnostic-group', '.coverage-source']) neutral(diagnosticDesktop.surfaces[selector], `${name} ${selector}`);
+    for (const [selector, ratio] of Object.entries(diagnosticDesktop.checks)) {
+      assert.ok(ratio >= 4.5, `${name} ${selector} text has ${ratio.toFixed(2)}:1 contrast`);
+    }
+    await evaluate("document.querySelector('#explorer-tab').click()");
     const desktop = await measure();
     const logoPath = Object.hasOwn(expected, 'injected') ? nativeShieldPath : '/impactguard.png';
     assert.deepEqual(desktop.logo, {path: logoPath, alt: '', width: 30, height: 30, fit: 'contain'}, name);
@@ -505,7 +517,6 @@ test('the four stock Unraid themes drive the complete workspace palette', {timeo
     assert.ok(inferred && inferred.dash !== 'none', `${name} inferred links remain dashed`);
     for (const link of [observed, inferred]) assert.ok(link.contrast >= 3, `${name} ${link.confidence} link has ${link.contrast.toFixed(2)}:1 contrast`);
     if (expected.host) signatures.add(JSON.stringify(desktop.surfaces));
-    await diagnostics({...expected, scheme: desktop.scheme});
     if (expected.host) {
       await resize(390);
       await until(() => evaluate("!document.querySelector('#graph-alternative').hidden"), `${name} did not switch to List at phone width`);
@@ -541,6 +552,8 @@ test('impact explorer works with Chromium and the native gateway contract', {tim
   let omitImpactID = false;
   let diagnosticMode = 'available';
   let diagnosticReads = 0;
+  let coverageMode = 'available';
+  const detail = 'Fixture local collector detail <b>unescaped text</b>';
   let failGraph = false;
   let scopedCoverageMode = 'legacy';
   const server = createServer(async (request, response) => {
@@ -553,7 +566,17 @@ test('impact explorer works with Chromium and the native gateway contract', {tim
           return json(response, initialGraph, 200, {'X-ImpactGuard-Snapshot-ID': snapshotID});
         }
         if (route === 'status') {
-          return json(response, {snapshot_id: snapshotID, freshness: 'stale', capture_freshness: refreshCount ? 'fresh' : 'stale', collected_at: capture, coverage});
+          if (coverageMode === 'failure') return json(response, {error: diagnosticsSecret}, 503);
+          if (coverageMode === 'no-capture') {
+            return json(response, {origin: 'unavailable', collected_at: '1970-01-01T00:00:00Z', capture_freshness: 'unknown', coverage: []});
+          }
+          const detailed = coverage.map(row => {
+            if (row.source === 'Docker') return {source: 'docker', status: 'partial', stale: true, detail, last_success_at: capture};
+            if (row.source === 'libvirt' && refreshCount >= 2) return {...row, reason: 'vm_service_unreachable'};
+            return row;
+          });
+          return json(response, {snapshot_id: snapshotID, freshness: 'stale', capture_freshness: refreshCount ? 'fresh' : 'stale',
+            collected_at: capture, coverage: detailed});
         }
         if (route === 'impact') {
           const selected = url.searchParams.get('node') === first.id ? first : second;
@@ -630,6 +653,10 @@ test('impact explorer works with Chromium and the native gateway contract', {tim
             ...diagnosticSummary,
             inventory: {...diagnosticSummary.inventory, storage_possible_backing: diagnosticsSecret},
           });
+          if (diagnosticMode === 'no-capture') return json(response, {...diagnosticSummary, coverage: [],
+            snapshot: {state: 'absent'},
+            inventory: {node_count: 0, edge_count: 0},
+          });
           const summary = refreshCount < 2 ? diagnosticSummary : {
             ...diagnosticSummary,
             coverage: diagnosticSummary.coverage.map(row => row.source === 'libvirt'
@@ -677,10 +704,8 @@ test('impact explorer works with Chromium and the native gateway contract', {tim
   releaseStartupRefresh();
   await waitFor("document.querySelector('#selected-badge')?.textContent === 'Cache apps'", 'Initial analysis did not load');
   assert.equal(refreshRequests, 1);
-  assert.match(await state("document.querySelector('#coverage-status').textContent"), /incomplete/i);
-  assert.match(await state("document.querySelector('#coverage-list').textContent"), /partial/);
-  assert.match(await state("document.querySelector('#coverage-list').textContent"), /VM Manager disabled/);
-  assert.match(await state("document.querySelector('#snapshot-freshness').textContent"), /Captured/);
+  assert.equal(await state("document.querySelector('#explorer-panel #coverage-heading')"), null);
+  assert.equal(await state("document.querySelector('#coverage-list').getClientRects().length"), 0);
   assert.deepEqual(await state("Array.from(document.querySelectorAll('#impactguard-app img'), img => img.getAttribute('src'))"), [nativeShieldPath]);
   assert.equal(await state("document.querySelectorAll('#results-content svg').length"), 0);
   assert.match(await state("document.querySelector('.impact-row').textContent"), /<img src=x>/);
@@ -742,19 +767,34 @@ test('impact explorer works with Chromium and the native gateway contract', {tim
   assert.equal(await state("document.activeElement.id"), 'diagnostics-tab');
   assert.equal(await state("document.querySelector('#explorer-panel').hidden"), true);
   assert.equal(await state("document.querySelector('#explorer-tab').tabIndex"), -1);
-  assert.match(await state("document.querySelector('#diagnostic-summary').textContent"), /7\.4\.1/);
-  assert.match(await state("document.querySelector('#diagnostic-summary').textContent"), /Fresh capture · Partial coverage/);
-  const summaryText = await state("document.querySelector('#diagnostic-summary').textContent");
-  assert.match(summaryText, /Storage path coverage\s*1 physically verified · 2 share-level \(1 with possible backing\) · 1 missing · 3 unresolved/);
-  assert.match(summaryText, /Unresolved storage paths.*Outside managed storage \(2\).*Mount scope uncertain \(1\)/);
-  assert.doesNotMatch(summaryText, new RegExp(diagnosticsSecret));
-  assert.match(await state("document.querySelector('#diagnostic-coverage').textContent"), /Docker.*partial.*stale/);
-  assert.match(await state("document.querySelector('#diagnostic-coverage').textContent"), /VM Manager disabled/);
+  assert.equal(await state("document.querySelectorAll('#diagnostics-panel #coverage-list').length"), 1);
+  assert.equal(await state("document.querySelector('#diagnostic-coverage')"), null);
+  assert.deepEqual(await state("[...document.querySelectorAll('#diagnostic-summary h3')].map(heading => heading.textContent)"),
+    ['Environment', 'Inventory', 'Storage path coverage']);
+  assert.deepEqual(await state("[...document.querySelectorAll('#diagnostic-inventory dd')].map(value => value.textContent)"), ['2', '1']);
+  assert.match(await state("document.querySelector('#diagnostic-environment').textContent"), /7\.4\.1/);
+  assert.match(await state("document.querySelector('#diagnostic-storage-counts').textContent"), /1 physically verified.*2 share-level \(1 with possible backing\).*1 missing.*3 unresolved/);
+  assert.match(await state("document.querySelector('#diagnostic-storage-reasons').textContent"), /Outside managed storage2.*Mount scope uncertain1/);
+  assert.doesNotMatch(await state("document.querySelector('#diagnostic-summary').textContent"), new RegExp(diagnosticsSecret));
+  assert.match(await state("document.querySelector('#coverage-status').textContent"), /incomplete/i);
+  assert.match(await state("document.querySelector('#snapshot-freshness').textContent"), /Fresh capture · Partial coverage · Captured/);
+  assert.match(await state("document.querySelector('#coverage-list').textContent"), /Docker.*partial.*stale/);
+  assert.match(await state("document.querySelector('#coverage-list').textContent"), /VM Manager disabled/);
+  assert.equal(await state(`document.querySelector('#coverage-list').textContent.includes(${JSON.stringify(detail)})`), true);
+  assert.equal(await state("document.querySelector('#coverage-list b')"), null);
+  assert.match(await state("document.querySelector('#coverage-list small').textContent"), /Last observed/);
+  const groups = "[...document.querySelectorAll('#diagnostic-summary .diagnostic-group')].map(item => item.getBoundingClientRect().toJSON())";
+  const desktopGroups = await state(groups);
+  assert.equal(desktopGroups[0].top, desktopGroups[1].top, 'Environment and inventory must sit side by side at desktop width');
+  assert.ok(desktopGroups[2].width > desktopGroups[0].width, 'Storage must span the full summary at desktop width');
   assert.match(await state("document.querySelector('#diagnostic-captures').textContent"), /partial.*100 milliseconds to 1 second/);
   assert.match(await state("document.querySelector('#diagnostic-captures').textContent"), /VM discovery timed out.*No VM domains were configured/);
   await cdp('Emulation.setDeviceMetricsOverride', {width: 320, height: 900, deviceScaleFactor: 1, mobile: false});
   assert.equal(await state("document.querySelector('#diagnostics-tab').getBoundingClientRect().width > 0"), true);
   assert.equal(await state("document.documentElement.scrollWidth"), await state("document.documentElement.clientWidth"));
+  const mobileGroups = await state(groups);
+  assert.equal(mobileGroups[0].width, mobileGroups[1].width);
+  assert.ok(mobileGroups[0].bottom < mobileGroups[1].top, 'Summary groups must stack at phone width');
   await evaluate("document.querySelector('.diagnostic-preview').open = true");
   const readsBeforeDownload = diagnosticReads;
   const fetchCountBeforeDownload = await state("performance.getEntriesByType('resource').filter(entry => entry.initiatorType === 'fetch').length");
@@ -788,6 +828,7 @@ test('impact explorer works with Chromium and the native gateway contract', {tim
   assert.ok(['fresh', 'stale'].includes(support.browser.scenario.capture_freshness));
   assert.ok(support.browser.operations.some(event => event.operation === 'graph' && event.outcome === 'ok'));
   assert.doesNotMatch(supportText, new RegExp(diagnosticsSecret));
+  assert.doesNotMatch(supportText, /Fixture local collector detail/);
   assert.doesNotMatch(supportText, /host\.internal|\/mnt\/user|\/private\/snapshots|fixture-csrf-token|container:db|pool:cache_apps|<img|<svg|[a-c]{64}|[0-9]{4}-[0-9]{2}-[0-9]{2}T/);
 
   diagnosticMode = 'failure';
@@ -797,6 +838,8 @@ test('impact explorer works with Chromium and the native gateway contract', {tim
   const fallback = JSON.parse(await evaluate('window.downloadedReport.text()'));
   assert.equal(fallback.server_status, 'unavailable');
   assert.equal(fallback.server, null);
+  assert.equal(await state("document.querySelector('#diagnostic-summary').hidden"), true);
+  assert.match(await state("document.querySelector('#coverage-list').textContent"), /Fixture local collector detail/);
   assert.ok(fallback.browser.operations.some(event => event.operation === 'diagnostics' && event.outcome === 'http_error' && event.http_status === 503));
   assert.doesNotMatch(JSON.stringify(fallback), new RegExp(diagnosticsSecret));
   assert.match(await state("document.querySelector('#diagnostic-operations').textContent"), /Server diagnostics.*HTTP 503/);
@@ -811,6 +854,21 @@ test('impact explorer works with Chromium and the native gateway contract', {tim
   assert.equal(Object.hasOwn(invalidBacking.server.inventory, 'storage_possible_backing'), false);
   assert.doesNotMatch(await state("document.querySelector('#diagnostic-summary').textContent"), /with possible backing/);
   diagnosticMode = 'available';
+  coverageMode = 'failure';
+  await evaluate("document.querySelector('#diagnostic-reload').click()");
+  await waitFor("document.querySelector('#diagnostic-status').textContent.includes('ready')", 'Diagnostics did not recover with unavailable snapshot status');
+  assert.match(await state("document.querySelector('#coverage-list').textContent"), /Docker.*partial.*Multiple recorded reasons/);
+  assert.doesNotMatch(await state("document.querySelector('#coverage-list').textContent"), /Fixture local collector detail/);
+  assert.match(await state("document.querySelector('#snapshot-freshness').textContent"), /Capture time unavailable/);
+  coverageMode = 'no-capture';
+  diagnosticMode = 'no-capture';
+  await evaluate("document.querySelector('#diagnostic-reload').click()");
+  await waitFor("document.querySelector('#diagnostic-status').textContent.includes('ready')", 'Diagnostics did not render missing inventory');
+  assert.doesNotMatch(await state("document.querySelector('#snapshot-freshness').textContent"), /1970/);
+  assert.deepEqual(await state("[...document.querySelectorAll('#diagnostic-inventory dd')].map(value => value.textContent)"), ['Unavailable', 'Unavailable']);
+  assert.equal(await state("document.querySelector('#diagnostic-storage').hidden"), true);
+  coverageMode = 'available';
+  diagnosticMode = 'available';
   await evaluate(`
     (async () => {
       const reload = document.querySelector('#diagnostic-reload');
@@ -822,7 +880,7 @@ test('impact explorer works with Chromium and the native gateway contract', {tim
   `);
   const boundedSupport = JSON.parse(await state("document.querySelector('#diagnostic-preview').textContent"));
   assert.equal(boundedSupport.browser.operations.length, 32);
-  assert.ok(boundedSupport.browser.operations.every(event => event.operation === 'diagnostics'));
+  assert.deepEqual([...new Set(boundedSupport.browser.operations.map(event => event.operation))].sort(), ['diagnostics', 'status']);
   await evaluate(`
     const diagnostics = document.querySelector('#diagnostics-tab');
     diagnostics.dispatchEvent(new KeyboardEvent('keydown', {key: 'Home', bubbles: true, cancelable: true}));
@@ -890,12 +948,13 @@ test('impact explorer works with Chromium and the native gateway contract', {tim
   await evaluate("document.querySelector('#refresh').click()");
   await until(() => refreshCount === 2, 'Manual refresh did not submit a second CSRF-protected capture');
   await waitFor("document.querySelector('#selected-badge').textContent.includes('Literal service')", 'Refresh did not reload and analyze the snapshot');
-  assert.match(await state("document.querySelector('#coverage-status').textContent"), /incomplete/i);
-  assert.match(await state("document.querySelector('#coverage-status').textContent"), /history copy could not be saved/);
-  assert.match(await state("document.querySelector('#snapshot-freshness').textContent"), /^Fresh capture · Partial coverage/);
+  await waitFor("document.querySelector('#refresh-status').textContent.includes('history copy could not be saved')", 'Refresh warning did not appear');
   const readsAfterRefresh = diagnosticReads;
   await evaluate("document.querySelector('#diagnostics-tab').click()");
-  await waitFor("document.querySelector('#diagnostic-coverage').textContent.includes('VM service could not be reached')", 'Diagnostics kept the summary from before the capture');
+  await waitFor("document.querySelector('#coverage-list').textContent.includes('VM service could not be reached')", 'Diagnostics kept coverage from before the capture');
+  assert.match(await state("document.querySelector('#snapshot-freshness').textContent"), /^Fresh capture · Partial coverage/);
+  assert.equal(await state("document.querySelector('#refresh-status').hidden"), false);
+  assert.match(await state("document.querySelector('#refresh-status').textContent"), /history copy could not be saved/);
   assert.equal(diagnosticReads, readsAfterRefresh + 1);
   assert.equal(refreshRequests, 2);
   await evaluate("document.querySelector('#explorer-tab').click()");
@@ -905,7 +964,6 @@ test('impact explorer works with Chromium and the native gateway contract', {tim
   await waitFor("document.querySelector('.scope-coverage')?.textContent.includes('Complete coverage')", 'Scoped completeness did not render with unavailable VM inventory');
   assert.equal(await state("document.querySelector('#risk').textContent"), 'low · 0/100 heuristic');
   assert.match(await state("document.querySelector('#results-content').textContent"), /No dependent components were found for this scenario/);
-  assert.match(await state("document.querySelector('#coverage-list').textContent"), /VM Manager disabled/);
 
   scopedCoverageMode = 'blocker';
   await evaluate("document.querySelector('#run').click()");
@@ -958,14 +1016,14 @@ test('impact explorer works with Chromium and the native gateway contract', {tim
 
   refreshStatus = 429;
   await cdp('Page.navigate', {url: `${address}/ImpactGuard?visit=limited`});
-  await waitFor("document.querySelector('#coverage-status').textContent.includes('Showing the latest saved capture')", 'Rate-limited startup did not fall back to saved inventory');
+  await waitFor("document.querySelector('#refresh-status').textContent.includes('Showing the latest saved capture')", 'Rate-limited startup did not fall back to saved inventory');
   assert.equal(await state("document.querySelector('#node-count').textContent"), '2');
   assert.equal(await state("document.querySelector('#refresh').disabled"), false);
   assert.equal(refreshRequests, 3, 'Rate-limited startup retried the capture');
   await evaluate("document.querySelector('#refresh').click()");
   await until(() => refreshRequests === 4, 'Manual capture could not be requested after rate limiting');
   await waitFor("!document.querySelector('#refresh').disabled", 'Refresh did not finish after rate-limit response');
-  assert.equal(await state("document.querySelector('#coverage-status').textContent.match(/rate-limited/g).length"), 1);
+  assert.equal(await state("document.querySelector('#refresh-status').textContent.match(/rate-limited/g).length"), 1);
 
   failGraph = true;
   refreshStatus = 503;
@@ -993,7 +1051,7 @@ test('impact explorer works with Chromium and the native gateway contract', {tim
   assert.equal(standalone.browser.environment.mode, 'standalone');
   assert.equal(Object.hasOwn(standalone.server.inventory, 'storage_possible_backing'), false);
   assert.equal(Object.hasOwn(standalone.server.inventory, 'storage_unresolved_reasons'), false);
-  assert.doesNotMatch(await state("document.querySelector('#diagnostic-summary').textContent"), /Storage path coverage|Unresolved storage paths/);
+  assert.equal(await state("document.querySelector('#diagnostic-storage').hidden"), true);
   assert.equal(refreshRequests, 5, 'Standalone mode ran an inventory capture');
   await cdp('Emulation.setScriptExecutionDisabled', {value: true});
   await cdp('Page.navigate', {url: `${address}/no-script`});
@@ -1120,11 +1178,11 @@ test('browser and Unraid locales drive the live workspace while diagnostics JSON
     await analysis(2);
 
     if (locale === 'fr-FR') {
-      assert.ok((await read('coverage-status')).includes(msg(historyWarning)));
+      assert.ok((await read('refresh-status')).includes(msg(historyWarning)));
       refreshWarning = diagnosticsSecret;
       await click('refresh');
-      await until(async () => (await read('coverage-status')).includes(msg('Inventory refreshed with a warning.')), 'French refresh did not render the safe fallback');
-      assert.doesNotMatch(await read('coverage-status'), new RegExp(diagnosticsSecret));
+      await until(async () => (await read('refresh-status')).includes(msg('Inventory refreshed with a warning.')), 'French refresh did not render the safe fallback');
+      assert.doesNotMatch(await read('refresh-status'), new RegExp(diagnosticsSecret));
       refreshWarning = historyWarning;
     }
 
@@ -1152,6 +1210,9 @@ test('browser and Unraid locales drive the live workspace while diagnostics JSON
     }
     await until(async () => await read('diagnostic-status') === msg('The support file is ready to preview or download.'),
       `${locale} did not finish loading diagnostics`);
+    assert.equal(await read('diagnostic-environment-heading'), msg('Environment'));
+    assert.equal(await read('coverage-heading'), msg('Data coverage'));
+    assert.equal(await evaluate('document.documentElement.scrollWidth'), await evaluate('document.documentElement.clientWidth'));
     const captures = await read('diagnostic-captures');
     assert.ok(captures.includes(msg('15 seconds to 30 seconds')));
     if (locale === 'fr-FR') {

@@ -59,8 +59,6 @@
     "Choose two different snapshots.": "دو عکس فوری متفاوت را انتخاب کنید.",
     "Clear path highlight": "مشخص کردن مسیر",
     "Collected": "جمع آوری شد",
-    "Collector coverage": "پوشش کلکتور",
-    "Collector coverage is unavailable.": "پوشش مجموعه در دسترس نیست.",
     "Collector unavailable. Check component state and permissions.": "گردآورنده در دسترس نیست. وضعیت اجزا و مجوزها را بررسی کنید.",
     "Compare": "مقایسه کنید",
     "Compare desired and current settings, then review restart requirements.": "تنظیمات مورد نظر و فعلی را مقایسه کنید، سپس الزامات راه اندازی مجدد را مرور کنید.",
@@ -579,7 +577,6 @@
     "{label} · stale evidence": "{label} · شواهد کهنه",
     "{message} {warning}": "{message} {warning}",
     "{name} · {kind}": "{name} · {kind}",
-    "{reason} ({count})": "{reason} ({count})",
     "{risk} · {score}/{maximum} heuristic": "{risk} · {score}/{maximum} اکتشافی",
     "{source} contained malformed or conflicting records.": "{source} حاوی سوابق نادرست یا متناقض بود.",
     "{source} could not be read.": "{source} قابل خواندن نیست.",
@@ -618,10 +615,6 @@
     "{count} components": {
       "one": "{count} جزء",
       "other": "{count} جزء"
-    },
-    "{count} dependencies": {
-      "one": "{count} وابستگی",
-      "other": "{count} وابستگی"
     },
     "{count} hops": {
       "one": "{count} پرش",

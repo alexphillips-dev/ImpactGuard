@@ -59,8 +59,6 @@
     "Choose two different snapshots.": "Vælg to forskellige snapshots.",
     "Clear path highlight": "Fremhæv tydelig sti",
     "Collected": "Samlet",
-    "Collector coverage": "Samlerdækning",
-    "Collector coverage is unavailable.": "Samlerdækning er ikke tilgængelig.",
     "Collector unavailable. Check component state and permissions.": "Samler ikke tilgængelig. Tjek komponenttilstand og tilladelser.",
     "Compare": "Sammenligne",
     "Compare desired and current settings, then review restart requirements.": "Sammenlign ønskede og aktuelle indstillinger, og gennemgå derefter genstartskravene.",
@@ -579,7 +577,6 @@
     "{label} · stale evidence": "{label} · uaktuelle beviser",
     "{message} {warning}": "{message} {warning}",
     "{name} · {kind}": "{name} · {kind}",
-    "{reason} ({count})": "{reason} ({count})",
     "{risk} · {score}/{maximum} heuristic": "{risk} · {score}/{maximum} heuristik",
     "{source} contained malformed or conflicting records.": "{source} indeholdt forkerte eller modstridende optegnelser.",
     "{source} could not be read.": "{source} kunne ikke læses.",
@@ -618,10 +615,6 @@
     "{count} components": {
       "one": "{count} komponent",
       "other": "{count} komponenter"
-    },
-    "{count} dependencies": {
-      "one": "{count} afhængighed",
-      "other": "{count} afhængigheder"
     },
     "{count} hops": {
       "one": "{count} hop",

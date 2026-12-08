@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026.12.08.17 — Data coverage and a redesigned System summary in Diagnostics
+
+Diagnostics shows collector details and capture times alongside grouped environment, inventory, and storage information. See the [release notes](docs/releases/2026.12.08.17.md).
+
 ## 2026.12.08.16 — Clean arrow joins in the dependency diagram
 
 Solid and dashed relationship lines join the center of the arrowhead base. See the [release notes](docs/releases/2026.12.08.16.md).

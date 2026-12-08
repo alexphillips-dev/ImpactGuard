@@ -59,8 +59,6 @@
     "Choose two different snapshots.": "Roghnaigh dhá ghrianghraf éagsúla.",
     "Clear path highlight": "Aibhsiú cosán soiléir",
     "Collected": "Bailithe",
-    "Collector coverage": "Clúdach bailitheoir",
-    "Collector coverage is unavailable.": "Níl clúdach an bhailitheora ar fáil.",
     "Collector unavailable. Check component state and permissions.": "Níl an bailitheoir ar fáil. Seiceáil staid na gcomhpháirteanna agus na ceadanna.",
     "Compare": "Déan comparáid idir",
     "Compare desired and current settings, then review restart requirements.": "Déan comparáid idir na socruithe atá uait agus na socruithe reatha, ansin athbhreithnigh na riachtanais atosú.",
@@ -579,7 +577,6 @@
     "{label} · stale evidence": "{label} · fianaise sean",
     "{message} {warning}": "{message} {warning}",
     "{name} · {kind}": "{name} · {kind}",
-    "{reason} ({count})": "{reason} ({count})",
     "{risk} · {score}/{maximum} heuristic": "{risk} · {score}/{maximum} heoristic",
     "{source} contained malformed or conflicting records.": "In {source} bhí taifid mhíchumtha nó choinbhleachta.",
     "{source} could not be read.": "{source} Níorbh fhéidir a léamh.",
@@ -639,13 +636,6 @@
       "few": "{count} chomhpháirt",
       "many": "{count} gcomhpháirteanna",
       "other": "{count} chomhpháirt"
-    },
-    "{count} dependencies": {
-      "one": "{count} spleáchas",
-      "two": "{count} spleáchas",
-      "few": "{count} spleáchas",
-      "many": "{count} spleáchas",
-      "other": "{count} spleáchas"
     },
     "{count} hops": {
       "one": "{count} leann",

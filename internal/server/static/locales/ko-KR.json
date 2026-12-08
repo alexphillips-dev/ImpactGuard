@@ -59,8 +59,6 @@
     "Choose two different snapshots.": "두 개의 서로 다른 스냅샷을 선택합니다.",
     "Clear path highlight": "경로 강조 표시 지우기",
     "Collected": "모은",
-    "Collector coverage": "수집가 적용 범위",
-    "Collector coverage is unavailable.": "콜렉터 보장을 이용할 수 없습니다.",
     "Collector unavailable. Check component state and permissions.": "수집기를 사용할 수 없습니다. 구성 요소 상태 및 권한을 확인하세요.",
     "Compare": "비교하다",
     "Compare desired and current settings, then review restart requirements.": "원하는 설정과 현재 설정을 비교한 다음 다시 시작 요구 사항을 검토합니다.",
@@ -579,7 +577,6 @@
     "{label} · stale evidence": "{label} · 오래된 증거",
     "{message} {warning}": "{message} {warning}",
     "{name} · {kind}": "{name} · {kind}",
-    "{reason} ({count})": "{reason} ({count})",
     "{risk} · {score}/{maximum} heuristic": "{risk} · {score}/{maximum} 휴리스틱",
     "{source} contained malformed or conflicting records.": "{source}에는 형식이 잘못되었거나 충돌하는 기록이 포함되어 있습니다.",
     "{source} could not be read.": "{source}를 읽을 수 없습니다.",
@@ -611,9 +608,6 @@
     },
     "{count} components": {
       "other": "구성품 {count}개"
-    },
-    "{count} dependencies": {
-      "other": "종속성 {count}개"
     },
     "{count} hops": {
       "other": "홉 {count}개"

@@ -59,8 +59,6 @@
     "Choose two different snapshots.": "Velg to forskjellige øyeblikksbilder.",
     "Clear path highlight": "Marker tydelig sti",
     "Collected": "Samlet",
-    "Collector coverage": "Samlerdekning",
-    "Collector coverage is unavailable.": "Samlerdekning er utilgjengelig.",
     "Collector unavailable. Check component state and permissions.": "Samler utilgjengelig. Sjekk komponentstatus og tillatelser.",
     "Compare": "Sammenligne",
     "Compare desired and current settings, then review restart requirements.": "Sammenlign ønskede og gjeldende innstillinger, og se gjennom omstartskravene.",
@@ -579,7 +577,6 @@
     "{label} · stale evidence": "{label} · foreldede bevis",
     "{message} {warning}": "{message} {warning}",
     "{name} · {kind}": "{name} · {kind}",
-    "{reason} ({count})": "{reason} ({count})",
     "{risk} · {score}/{maximum} heuristic": "{risk} · {score}/{maximum} heuristisk",
     "{source} contained malformed or conflicting records.": "{source} inneholdt misformede eller motstridende poster.",
     "{source} could not be read.": "{source} kunne ikke leses.",
@@ -618,10 +615,6 @@
     "{count} components": {
       "one": "{count} komponent",
       "other": "{count} komponenter"
-    },
-    "{count} dependencies": {
-      "one": "{count} avhengighet",
-      "other": "{count} avhengigheter"
     },
     "{count} hops": {
       "one": "{count} hopp",

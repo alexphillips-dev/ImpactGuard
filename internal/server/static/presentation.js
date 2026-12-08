@@ -33,17 +33,30 @@ export function renderCoverage(elements, facts) {
   elements.coverageStatus.hidden = notices.length === 0;
   elements.coverageList.replaceChildren();
   for (const source of facts.coverage) {
-    const item = coverageItem(source);
-    if (source.detail) item.append(element('p', backendText(source.detail)));
+    const state = coverageSourceState(source);
+    const item = element('li', undefined, 'coverage-source');
+    const heading = element('div', undefined, 'coverage-source-header');
+    const label = element('span', displayLabel(state), 'coverage-source-status');
+    label.dataset.state = state;
+    heading.append(element('strong', coverageSourceLabel(source.source)), label);
+    item.append(heading);
+    const description = [source.stale === true ? t('retained stale data') : '', coverageReasonLabel(source.reason)].filter(Boolean);
+    if (description.length) item.append(element('p', description.join(' · '), 'coverage-source-reason'));
+    if (typeof source.detail === 'string' && source.detail) item.append(element('p', backendText(source.detail)));
     const observedAt = dateText(source.last_success_at ?? source.observed_at);
     if (observedAt) item.append(element('small', t('Last observed {time}', {time: observedAt})));
     elements.coverageList.append(item);
   }
+  if (facts.limited) elements.coverageList.append(element('li', t('Additional coverage is available in the support file.')));
   if (!facts.coverage.length) elements.coverageList.append(element('li', t('Source coverage is unavailable.')));
 }
 
+function coverageSourceState(source) {
+  return ['complete', 'partial', 'unavailable', 'demo'].includes(source.status) ? source.status : 'unknown';
+}
+
 function coverageItem(source) {
-  const state = ['complete', 'partial', 'unavailable', 'demo'].includes(source.status) ? source.status : 'unknown';
+  const state = coverageSourceState(source);
   const reason = coverageReasonLabel(source.reason);
   const context = [displayLabel(state), source.stale === true ? t('retained stale data') : '', reason].filter(Boolean).join(' · ');
   const item = element('li');

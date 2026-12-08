@@ -59,8 +59,6 @@
     "Choose two different snapshots.": "Выберите два разных снимка.",
     "Clear path highlight": "Очистить выделение пути",
     "Collected": "Собрано",
-    "Collector coverage": "Покрытие коллектора",
-    "Collector coverage is unavailable.": "Коллекторское покрытие отсутствует.",
     "Collector unavailable. Check component state and permissions.": "Коллектор недоступен. Проверьте состояние и разрешения компонента.",
     "Compare": "Сравнивать",
     "Compare desired and current settings, then review restart requirements.": "Сравните желаемые и текущие настройки, а затем просмотрите требования к перезапуску.",
@@ -579,7 +577,6 @@
     "{label} · stale evidence": "{label} · устаревшие доказательства",
     "{message} {warning}": "{message} {warning}",
     "{name} · {kind}": "{name} · {kind}",
-    "{reason} ({count})": "{reason} ({count})",
     "{risk} · {score}/{maximum} heuristic": "{risk} · {score}/{maximum} эвристика",
     "{source} contained malformed or conflicting records.": "{source} содержал некорректные или противоречивые записи.",
     "{source} could not be read.": "{source} не удалось прочитать.",
@@ -632,12 +629,6 @@
       "few": "{count} компонента",
       "many": "{count} компонентов",
       "other": "{count} компонента"
-    },
-    "{count} dependencies": {
-      "one": "{count} зависимость",
-      "few": "{count} зависимости",
-      "many": "{count} зависимостей",
-      "other": "{count} зависимости"
     },
     "{count} hops": {
       "one": "{count} прыжок",

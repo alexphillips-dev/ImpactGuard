@@ -24,5 +24,6 @@ named version and recorded host evidence.
 | IG-019 | Shield and description in the Plugins list | Package guard checks the manifest icon, packaged PNG bytes, and native README. Isolated stock Plugins renderer exercises the installed row. |
 | IG-019 | Shield in the ImpactGuard sidebar | Browser checks exercise the decoded logo and its desktop and mobile sizing. The native sidebar uses the same packaged image as the Plugins list. |
 | IG-022 | Sanitized native diagnostic API, bounded capture journal, Diagnostics tab, and versioned JSON export | Hostile-input and degraded-inventory tests, native worker and history-mode tests, Chromium checks for reloading the Diagnostics summary after a capture and sanitized download/fallback, and closed schemas for aggregate unresolved storage reasons and the possible-backing count |
+| IG-022 | Diagnostics data coverage and grouped system summary | Browser checks for desktop and mobile layouts, stock theme contrast, independent endpoint failures, refresh feedback, and exact collector details excluded from support exports |
 
 GraphQL capability negotiation (IG-007), incident correlation (IG-016), and the future Unraid 8 adapter (IG-021) are outside this preview.

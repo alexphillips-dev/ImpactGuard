@@ -27,6 +27,7 @@
           <span id="mode" class="mode">Loading snapshot</span>
           <button id="refresh" type="button" class="secondary" hidden>Refresh</button>
         </div>
+        <p id="refresh-status" class="state-notice refresh-notice" role="status" hidden></p>
       </header>
       <div id="explorer-panel" class="content" role="tabpanel" aria-labelledby="explorer-tab" tabindex="0">
         <div class="title-row">
@@ -143,14 +144,6 @@
           <p id="results-status" class="results-status" role="status">Select a component to see its downstream dependencies.</p>
           <div id="results-content"></div>
         </section>
-        <section class="panel coverage map-coverage" aria-labelledby="coverage-heading">
-          <div class="panel-header">
-            <h2 id="coverage-heading">Data coverage</h2>
-            <p id="snapshot-freshness" class="freshness">Capture time unavailable</p>
-          </div>
-          <p id="coverage-status" class="state-notice" role="status" hidden></p>
-          <ul id="coverage-list"><li>Source coverage is unavailable.</li></ul>
-        </section>
         <footer>ImpactGuard · Read-only development preview</footer>
       </div>
       <div id="diagnostics-panel" class="content" role="tabpanel" aria-labelledby="diagnostics-tab" tabindex="0" hidden>
@@ -163,10 +156,35 @@
             <h2 id="diagnostic-summary-heading">System summary</h2>
             <button id="diagnostic-reload" type="button" class="secondary">Reload diagnostics</button>
           </div>
-          <p id="diagnostic-status" class="state-notice" role="status">Open Diagnostics to load the summary.</p>
-          <dl id="diagnostic-summary" class="diagnostic-facts"></dl>
-          <h3>Collector coverage</h3>
-          <ul id="diagnostic-coverage" class="diagnostic-list"></ul>
+          <p id="diagnostic-status" class="diagnostic-status" role="status">Open Diagnostics to load the summary.</p>
+          <div id="diagnostic-summary" class="diagnostic-summary" hidden>
+            <section class="diagnostic-group" aria-labelledby="diagnostic-environment-heading">
+              <h3 id="diagnostic-environment-heading">Environment</h3>
+              <p id="diagnostic-mode" class="diagnostic-mode"></p>
+              <dl id="diagnostic-environment" class="diagnostic-facts"></dl>
+            </section>
+            <section class="diagnostic-group" aria-labelledby="diagnostic-inventory-heading">
+              <h3 id="diagnostic-inventory-heading">Inventory</h3>
+              <dl id="diagnostic-inventory" class="diagnostic-counts"></dl>
+              <dl id="diagnostic-history" class="diagnostic-facts"></dl>
+            </section>
+            <section id="diagnostic-storage" class="diagnostic-group diagnostic-storage" aria-labelledby="diagnostic-storage-heading" hidden>
+              <h3 id="diagnostic-storage-heading">Storage path coverage</h3>
+              <ul id="diagnostic-storage-counts" class="diagnostic-storage-counts" role="list"></ul>
+              <div id="diagnostic-storage-unresolved" hidden>
+                <h4>Unresolved storage paths</h4>
+                <dl id="diagnostic-storage-reasons" class="diagnostic-facts"></dl>
+              </div>
+            </section>
+          </div>
+        </section>
+        <section class="panel diagnostic-card coverage" aria-labelledby="coverage-heading">
+          <div class="panel-header">
+            <h2 id="coverage-heading">Data coverage</h2>
+            <p id="snapshot-freshness" class="freshness">Capture time unavailable</p>
+          </div>
+          <p id="coverage-status" class="state-notice" role="status" hidden></p>
+          <ul id="coverage-list" class="coverage-list" role="list"><li>Source coverage is unavailable.</li></ul>
         </section>
         <section class="panel diagnostic-card" aria-labelledby="diagnostic-activity-heading">
           <h2 id="diagnostic-activity-heading">Recent activity</h2>
