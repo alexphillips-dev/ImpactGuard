@@ -1,6 +1,6 @@
 # Diagnostics and support bundles
 
-Open **Diagnostics** in ImpactGuard to review the current capture and build a support bundle. Diagnostics reloads its summary after a capture or when you next open it. Preview the JSON and use **Download sanitized JSON**. The download stays in the browser until you share it. It still includes browser-side observations when the diagnostics endpoint cannot be reached.
+Open **Diagnostics** in ImpactGuard to review the current capture. In **Support file**, open **Preview support file** to inspect the sanitized JSON and see the filename and size. **Download sanitized JSON** saves the file locally. When the diagnostics endpoint cannot be reached, the panel offers a browser-only bundle.
 
 ## What the download contains
 

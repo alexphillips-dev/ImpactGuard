@@ -156,7 +156,6 @@
             <h2 id="diagnostic-summary-heading">System summary</h2>
             <button id="diagnostic-reload" type="button" class="secondary">Reload diagnostics</button>
           </div>
-          <p id="diagnostic-status" class="diagnostic-status" role="status">Open Diagnostics to load the summary.</p>
           <div id="diagnostic-summary" class="diagnostic-summary" hidden>
             <section class="diagnostic-group" aria-labelledby="diagnostic-environment-heading">
               <h3 id="diagnostic-environment-heading">Environment</h3>
@@ -186,26 +185,24 @@
           <p id="coverage-status" class="state-notice" role="status" hidden></p>
           <ul id="coverage-list" class="coverage-list" role="list"><li>Source coverage is unavailable.</li></ul>
         </section>
-        <section class="panel diagnostic-card" aria-labelledby="diagnostic-activity-heading">
-          <h2 id="diagnostic-activity-heading">Recent activity</h2>
-          <div class="diagnostic-activity">
-            <div>
-              <h3>Inventory refreshes</h3>
-              <ul id="diagnostic-captures" class="diagnostic-list"></ul>
-            </div>
-            <div>
-              <h3>Browser requests</h3>
-              <ul id="diagnostic-operations" class="diagnostic-list"></ul>
-            </div>
-          </div>
-        </section>
         <section class="panel diagnostic-card" aria-labelledby="diagnostic-support-heading">
-          <h2 id="diagnostic-support-heading">Support file</h2>
-          <p>This JSON file includes diagnostic counts, status codes, and timing ranges. Downloading it keeps it on this device.</p>
-          <button id="diagnostic-download" type="button" class="secondary" disabled>Download sanitized JSON</button>
-          <details class="diagnostic-preview">
-            <summary>Preview support file</summary>
-            <pre id="diagnostic-preview" tabindex="0"></pre>
+          <div class="panel-header support-file-header">
+            <div>
+              <h2 id="diagnostic-support-heading">Support file</h2>
+              <p>This JSON file includes diagnostic counts, status codes, and timing ranges. Downloading it keeps it on this device.</p>
+            </div>
+            <button id="diagnostic-download" type="button" class="primary" disabled>Download sanitized JSON</button>
+          </div>
+          <p id="diagnostic-status" class="diagnostic-status" role="status"></p>
+          <details id="diagnostic-file" class="diagnostic-preview" hidden>
+            <summary>
+              <span class="diagnostic-file-label">
+                <strong>Preview support file</strong>
+                <bdi id="diagnostic-filename" dir="ltr"></bdi>
+              </span>
+              <span id="diagnostic-size"></span>
+            </summary>
+            <pre id="diagnostic-preview" role="region" aria-label="Preview support file" tabindex="0" dir="ltr"></pre>
           </details>
         </section>
       </div>

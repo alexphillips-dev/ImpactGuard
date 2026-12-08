@@ -365,10 +365,12 @@ function readTheme() {
     ['#map-evidence-heading', '#map-inspector'], ['#comparison-heading', '#snapshot-comparison'],
     ['#results-heading', '#impact-results'], ['#diagnostic-summary-heading', '.diagnostic-card'],
   ].map(([foreground, surface]) => [foreground, contrast(rgb(getComputedStyle(document.querySelector(foreground)).color), surfaces[surface])]));
-  for (const selector of ['.diagnostic-group', '.coverage-source']) {
+  for (const selector of ['.diagnostic-group', '.coverage-source', '.diagnostic-preview']) {
     surfaces[selector] = background(document.querySelector(selector));
   }
-  for (const label of document.querySelectorAll('.diagnostic-group :is(dt, dd), .coverage-source-status')) {
+  for (const label of document.querySelectorAll(
+    '.diagnostic-group :is(dt, dd), .coverage-source-status, #diagnostic-download, .diagnostic-preview strong, #diagnostic-filename, #diagnostic-size',
+  )) {
     checks[`${label.textContent} (${Object.keys(checks).length})`] = contrast(rgb(getComputedStyle(label).color), background(label));
   }
   if (!list) {
@@ -482,7 +484,9 @@ test('the four stock Unraid themes drive the complete workspace palette', {timeo
     await until(() => evaluate("document.querySelector('.brand img.mark')?.naturalWidth > 0"), `${name} sidebar shield did not load`);
     await openDiagnostics({...expected, scheme: await evaluate("getComputedStyle(document.querySelector('#impactguard-app')).colorScheme")});
     const diagnosticDesktop = await measure();
-    for (const selector of ['.diagnostic-group', '.coverage-source']) neutral(diagnosticDesktop.surfaces[selector], `${name} ${selector}`);
+    for (const selector of ['.diagnostic-group', '.coverage-source', '.diagnostic-preview']) {
+      neutral(diagnosticDesktop.surfaces[selector], `${name} ${selector}`);
+    }
     for (const [selector, ratio] of Object.entries(diagnosticDesktop.checks)) {
       assert.ok(ratio >= 4.5, `${name} ${selector} text has ${ratio.toFixed(2)}:1 contrast`);
     }
@@ -774,6 +778,9 @@ test('impact explorer works with Chromium and the native gateway contract', {tim
   assert.equal(await state("document.querySelector('#explorer-tab').tabIndex"), -1);
   assert.equal(await state("document.querySelectorAll('#diagnostics-panel #coverage-list').length"), 1);
   assert.equal(await state("document.querySelector('#diagnostic-coverage')"), null);
+  assert.equal(await state("document.querySelector('#diagnostic-activity-heading, #diagnostic-captures, #diagnostic-operations')"), null);
+  assert.equal(await state("document.querySelector('#diagnostic-status').closest('section').getAttribute('aria-labelledby')"),
+    'diagnostic-support-heading');
   assert.deepEqual(await state("[...document.querySelectorAll('#diagnostic-summary h3')].map(heading => heading.textContent)"),
     ['Environment', 'Inventory', 'Storage path coverage']);
   assert.deepEqual(await state("[...document.querySelectorAll('#diagnostic-inventory dd')].map(value => value.textContent)"), ['2', '1']);
@@ -792,21 +799,41 @@ test('impact explorer works with Chromium and the native gateway contract', {tim
   const desktopGroups = await state(groups);
   assert.equal(desktopGroups[0].top, desktopGroups[1].top, 'Environment and inventory must sit side by side at desktop width');
   assert.ok(desktopGroups[2].width > desktopGroups[0].width, 'Storage must span the full summary at desktop width');
-  assert.match(await state("document.querySelector('#diagnostic-captures').textContent"), /partial.*100 milliseconds to 1 second/);
-  assert.match(await state("document.querySelector('#diagnostic-captures').textContent"), /VM discovery timed out.*No VM domains were configured/);
+  assert.equal(await state("document.querySelector('#diagnostic-file').open"), false, 'The preview starts collapsed');
+  assert.equal(await state("document.querySelector('#diagnostic-filename').textContent"), 'impactguard-diagnostics.json');
+  assert.ok(await state("document.querySelector('#diagnostic-size').textContent.trim().length > 0"));
   await cdp('Emulation.setDeviceMetricsOverride', {width: 320, height: 900, deviceScaleFactor: 1, mobile: false});
   assert.equal(await state("document.querySelector('#diagnostics-tab').getBoundingClientRect().width > 0"), true);
   assert.equal(await state("document.documentElement.scrollWidth"), await state("document.documentElement.clientWidth"));
   const mobileGroups = await state(groups);
   assert.equal(mobileGroups[0].width, mobileGroups[1].width);
   assert.ok(mobileGroups[0].bottom < mobileGroups[1].top, 'Summary groups must stack at phone width');
-  await evaluate("document.querySelector('.diagnostic-preview').open = true");
+  const previewReads = await state("performance.getEntriesByType('resource').filter(entry => entry.initiatorType === 'fetch').length");
+  await evaluate("document.querySelector('#diagnostic-file summary').focus()");
+  for (const type of ['keyDown', 'keyUp']) {
+    await cdp('Input.dispatchKeyEvent', {type, key: ' ', code: 'Space', windowsVirtualKeyCode: 32});
+  }
+  await waitFor("document.querySelector('#diagnostic-file').open", 'The preview did not open from the keyboard');
+  assert.equal(await state("document.documentElement.scrollWidth"), await state("document.documentElement.clientWidth"));
+  assert.equal(await state(`{
+    const view = document.querySelector('#diagnostic-preview');
+    return view.tabIndex === 0 && view.dir === 'ltr' && view.scrollHeight > view.clientHeight
+      && view.scrollWidth === view.clientWidth && view.clientHeight < innerHeight;
+  }`), true, 'The open preview must be a bounded, focusable viewer at phone width');
+  assert.equal(await state("performance.getEntriesByType('resource').filter(entry => entry.initiatorType === 'fetch').length"), previewReads);
   const readsBeforeDownload = diagnosticReads;
   const fetchCountBeforeDownload = await state("performance.getEntriesByType('resource').filter(entry => entry.initiatorType === 'fetch').length");
   await evaluate("document.querySelector('#diagnostic-download').click()");
   const supportText = await evaluate('window.downloadedReport.text()');
   assert.equal(supportText, await state("document.querySelector('#diagnostic-preview').textContent"));
   assert.equal(await state('window.downloadedName'), 'impactguard-diagnostics.json');
+  assert.equal(await state(`{
+    const bytes = window.downloadedReport.size;
+    const formatted = new Intl.NumberFormat('en-US', {
+      style: 'unit', unit: bytes >= 1000 ? 'kilobyte' : 'byte', maximumFractionDigits: 1,
+    }).format(bytes >= 1000 ? bytes / 1000 : bytes);
+    return document.querySelector('#diagnostic-size').textContent === formatted;
+  }`), true, 'The displayed file size must match the bytes offered for download');
   assert.equal(diagnosticReads, readsBeforeDownload);
   assert.equal(await state("performance.getEntriesByType('resource').filter(entry => entry.initiatorType === 'fetch').length"), fetchCountBeforeDownload);
   const support = JSON.parse(supportText);
@@ -824,6 +851,7 @@ test('impact explorer works with Chromium and the native gateway contract', {tim
   assert.equal(Object.hasOwn(support.server.coverage[1], 'reason'), false);
   assert.equal(support.server.coverage[2].reason, 'vm_manager_disabled');
   assert.equal(Object.hasOwn(support.server.discovery.attempts[0].sources[0], 'reason'), false);
+  assert.equal(support.server.discovery.attempts[0].duration, '100ms_to_1s');
   assert.equal(support.server.discovery.attempts[0].sources[1].reason, 'vm_discovery_timeout');
   assert.equal(Object.hasOwn(support.server.discovery.attempts[0].sources[2], 'reason'), false);
   assert.equal(support.browser.environment.viewport, 'compact');
@@ -843,11 +871,14 @@ test('impact explorer works with Chromium and the native gateway contract', {tim
   const fallback = JSON.parse(await evaluate('window.downloadedReport.text()'));
   assert.equal(fallback.server_status, 'unavailable');
   assert.equal(fallback.server, null);
+  assert.equal(await state("document.querySelector('#diagnostic-status').classList.contains('sr-only')"), false);
+  assert.equal(await state("document.querySelector('#diagnostic-file').hidden"), false);
+  assert.equal(await state("document.querySelector('#diagnostic-file').open"), true);
+  assert.deepEqual(fallback, JSON.parse(await state("document.querySelector('#diagnostic-preview').textContent")));
   assert.equal(await state("document.querySelector('#diagnostic-summary').hidden"), true);
   assert.match(await state("document.querySelector('#coverage-list').textContent"), /Fixture local collector detail/);
   assert.ok(fallback.browser.operations.some(event => event.operation === 'diagnostics' && event.outcome === 'http_error' && event.http_status === 503));
   assert.doesNotMatch(JSON.stringify(fallback), new RegExp(diagnosticsSecret));
-  assert.match(await state("document.querySelector('#diagnostic-operations').textContent"), /Server diagnostics.*HTTP 503/);
 
   diagnosticMode = 'invalid';
   await evaluate("document.querySelector('#diagnostic-reload').click()");
@@ -1259,12 +1290,10 @@ test('browser and Unraid locales drive the live workspace while diagnostics JSON
     assert.equal(await read('diagnostic-environment-heading'), msg('Environment'));
     assert.equal(await read('coverage-heading'), msg('Data coverage'));
     assert.equal(await evaluate('document.documentElement.scrollWidth'), await evaluate('document.documentElement.clientWidth'));
-    const captures = await read('diagnostic-captures');
-    assert.ok(captures.includes(msg('15 seconds to 30 seconds')));
-    if (locale === 'fr-FR') {
-      assert.match(captures, /secondes/iu);
-      assert.doesNotMatch(captures, /\bans\b/iu);
-    }
+    assert.equal(await read('diagnostic-download'), msg('Download sanitized JSON'));
+    assert.equal(await read('diagnostic-filename'), 'impactguard-diagnostics.json');
+    assert.equal(await evaluate("document.querySelector('#diagnostic-file strong').textContent"), msg('Preview support file'));
+    assert.equal(await evaluate("document.querySelector('#diagnostic-preview').getAttribute('aria-label')"), msg('Preview support file'));
     assert.equal(await read('diagnostic-reload'), msg('Reload diagnostics'));
     const preview = await read('diagnostic-preview');
     const bundle = JSON.parse(preview);

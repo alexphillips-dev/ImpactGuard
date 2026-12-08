@@ -1,10 +1,11 @@
 import {element, renderCoverage} from './presentation.js';
 import {
-  coverageReasonLabel, coverageSourceLabel, safeCoverageReason, safeFindingRule, snapshotFacts,
+  safeCoverageReason, safeFindingRule, snapshotFacts,
 } from './explorer.js';
 import {msg, number, p, t} from './i18n.js';
 
 const maxOperations = 32;
+const supportFilename = 'impactguard-diagnostics.json';
 const environmentModes = ['demo', 'standalone', 'unraid'];
 const freshness = ['demo', 'fresh', 'stale', 'unknown'];
 const ages = ['under_1m', '1m_to_15m', '15m_to_1h', '1h_to_1d', '1d_to_7d', 'over_7d', 'future', 'unknown'];
@@ -209,29 +210,17 @@ function browserEnvironment(root) {
 }
 
 const modeLabels = new Map([['demo', msg('Synthetic demo')], ['standalone', msg('Standalone')], ['unraid', msg('Unraid WebGUI')]]);
-const operationLabels = new Map([
-  ['graph', msg('Dependency snapshot')], ['status', msg('Snapshot status')], ['impact', msg('Impact analysis')],
-  ['refresh', msg('Inventory refresh')], ['diagnostics', msg('Server diagnostics')],
-  ['history', msg('Saved snapshots')], ['compare', msg('Snapshot comparison')],
-]);
 const statusLabels = new Map([
   ['available', msg('available')], ['absent', msg('absent')], ['rejected', msg('rejected')], ['invalid', msg('invalid')],
-  ['busy', msg('busy')], ['complete', msg('complete')], ['partial', msg('partial')], ['unavailable', msg('unavailable')], ['demo', msg('demo')],
-  ['succeeded', msg('succeeded')], ['failed', msg('failed')], ['in_progress', msg('in progress')],
-  ['ok', msg('ok')], ['warning', msg('warning')], ['http_error', msg('HTTP error')], ['network_error', msg('network error')],
-  ['invalid_response', msg('invalid response')], ['aborted', msg('aborted')], ['timed_out', msg('timed out')], ['snapshot_changed', msg('snapshot changed')],
-  ['under_1m', msg('under 1 minute')], ['1m_to_15m', msg('1 minute to 15 minutes')], ['15m_to_1h', msg('15 minutes to 1 hour')],
-  ['1h_to_1d', msg('1 hour to 1 day')], ['1d_to_7d', msg('1 day to 7 days')], ['over_7d', msg('over 7 days')], ['future', msg('future')],
-  ['under_100ms', msg('under 100 milliseconds')], ['100ms_to_1s', msg('100 milliseconds to 1 second')], ['1s_to_5s', msg('1 second to 5 seconds')],
-  ['5s_to_15s', msg('5 seconds to 15 seconds')], ['15s_to_30s', msg('15 seconds to 30 seconds')], ['over_30s', msg('over 30 seconds')],
+  ['busy', msg('busy')], ['unavailable', msg('unavailable')],
 ]);
 const readable = value => t(statusLabels.get(value) ?? msg('unknown'));
 
-function downloadBundle(root, content) {
-  const url = URL.createObjectURL(new Blob([content], {type: 'application/json'}));
+function downloadBundle(root, file) {
+  const url = URL.createObjectURL(file);
   const link = element('a');
   link.href = url;
-  link.download = 'impactguard-diagnostics.json';
+  link.download = supportFilename;
   root.append(link);
   link.click();
   link.remove();
@@ -280,6 +269,9 @@ export function createDiagnostics(root, request) {
   const reload = lookup('diagnostic-reload');
   const download = lookup('diagnostic-download');
   const preview = lookup('diagnostic-preview');
+  const disclosure = lookup('diagnostic-file');
+  const fileSize = lookup('diagnostic-size');
+  lookup('diagnostic-filename').textContent = supportFilename;
   const panel = lookup('diagnostics-panel');
   const summary = lookup('diagnostic-summary');
   const coverage = {freshness: lookup('snapshot-freshness'), coverageStatus: lookup('coverage-status'), coverageList: lookup('coverage-list')};
@@ -291,8 +283,6 @@ export function createDiagnostics(root, request) {
   const storageCounts = lookup('diagnostic-storage-counts');
   const storageUnresolved = lookup('diagnostic-storage-unresolved');
   const storageReasons = lookup('diagnostic-storage-reasons');
-  const captures = lookup('diagnostic-captures');
-  const requestList = lookup('diagnostic-operations');
   const recentOperations = [];
   let server = null;
   let snapshotStatus = null;
@@ -317,17 +307,18 @@ export function createDiagnostics(root, request) {
   }
 
   function updatePreview() {
-    if (loaded && !panel.hidden) preview.textContent = serializedBundle();
-  }
-
-  function renderOperations() {
-    requestList.replaceChildren();
-    for (const event of recentOperations.slice(-5).reverse()) {
-      const details = [t(operationLabels.get(event.operation)), readable(event.outcome), readable(event.duration)];
-      if (event.http_status) details.push(t('HTTP {status}', {status: number(event.http_status, {useGrouping: false})}));
-      requestList.append(element('li', details.join(' · ')));
+    if (!loaded || panel.hidden) return;
+    const content = serializedBundle();
+    const file = new Blob([content], {type: 'application/json'});
+    if (preview.textContent !== content) {
+      preview.textContent = content;
+      const kilobytes = file.size >= 1000;
+      fileSize.textContent = number(kilobytes ? file.size / 1000 : file.size, {
+        style: 'unit', unit: kilobytes ? 'kilobyte' : 'byte', maximumFractionDigits: 1,
+      });
     }
-    if (!requestList.children.length) requestList.append(element('li', t('No requests recorded yet.')));
+    disclosure.hidden = false;
+    return file;
   }
 
   function renderFacts(list, entries) {
@@ -394,23 +385,6 @@ export function createDiagnostics(root, request) {
   function render() {
     renderSummary();
     renderDataCoverage();
-    captures.replaceChildren();
-    if (server) {
-      for (const attempt of server.discovery.attempts.slice(0, 5)) {
-        const item = element('li', [attempt.outcome, attempt.age, attempt.duration].map(readable).join(' · '));
-        const reasons = attempt.sources.filter(row => row.reason);
-        if (reasons.length) {
-          const list = element('ul');
-          for (const row of reasons) {
-            list.append(element('li', [coverageSourceLabel(row.source), coverageReasonLabel(row.reason)].join(' · ')));
-          }
-          item.append(list);
-        }
-        captures.append(item);
-      }
-    }
-    if (!captures.children.length) captures.append(element('li', t('No refresh attempts are available.')));
-    renderOperations();
     updatePreview();
   }
 
@@ -420,7 +394,6 @@ export function createDiagnostics(root, request) {
     if (Number.isSafeInteger(httpStatus) && httpStatus >= 100 && httpStatus <= 599) event.http_status = httpStatus;
     if (recentOperations.length >= maxOperations) recentOperations.shift();
     recentOperations.push(event);
-    if (!panel.hidden) renderOperations();
     updatePreview();
   }
 
@@ -429,7 +402,9 @@ export function createDiagnostics(root, request) {
     loading = true;
     needsReload = false;
     reload.disabled = true;
+    reload.textContent = t('Loading diagnostics…');
     download.disabled = true;
+    status.classList.remove('sr-only');
     delete status.dataset.state;
     status.textContent = t('Loading diagnostics…');
     const started = performance.now();
@@ -443,8 +418,10 @@ export function createDiagnostics(root, request) {
       loading = false;
       loaded = true;
       reload.disabled = false;
+      reload.textContent = t('Reload diagnostics');
       download.disabled = false;
       status.dataset.state = server ? 'ready' : 'unavailable';
+      status.classList.toggle('sr-only', Boolean(server));
       status.textContent = server
         ? t('The support file is ready to preview or download.')
         : t('Server diagnostics are unavailable. You can still download the browser diagnostics.');
@@ -454,10 +431,12 @@ export function createDiagnostics(root, request) {
   }
 
   reload.addEventListener('click', load);
+  disclosure.addEventListener('toggle', () => {
+    if (disclosure.open) updatePreview();
+  });
   download.addEventListener('click', () => {
-    const content = serializedBundle();
-    preview.textContent = content;
-    downloadBundle(root, content);
+    const file = updatePreview();
+    if (file) downloadBundle(root, file);
   });
   return {
     open() {

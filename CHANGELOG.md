@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026.12.08.19 — Redesigned support file panel
+
+Diagnostics shows the sanitized JSON filename, size, preview, and download together. Refresh and browser activity are included in the support file. See the [release notes](docs/releases/2026.12.08.19.md).
+
 ## 2026.12.08.18 — Inventory, recovery, and WebGUI reliability
 
 ImpactGuard preserves verified storage evidence during partial captures, handles more dependency and port checks, and requires current matching inventory for verified recovery. See the [release notes](docs/releases/2026.12.08.18.md).
