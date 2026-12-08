@@ -351,7 +351,9 @@ function readTheme() {
     ['#map-evidence-heading', '#map-inspector'], ['#comparison-heading', '#snapshot-comparison'],
     ['#results-heading', '#impact-results'], ['#diagnostic-summary-heading', '.diagnostic-card'],
   ].map(([foreground, surface]) => [foreground, contrast(rgb(getComputedStyle(document.querySelector(foreground)).color), surfaces[surface])]));
-  checks['SVG node name'] = contrast(rgb(getComputedStyle(card.querySelector('.map-node-name')).fill), cardSurface);
+  const label = card.querySelector('.map-node-name');
+  const labelStyle = getComputedStyle(label);
+  checks['Diagram node name'] = contrast(rgb(label instanceof SVGElement ? labelStyle.fill : labelStyle.color), cardSurface);
   const links = [...document.querySelectorAll('.map-edge .edge-line')].map(line => {
     const style = getComputedStyle(line);
     return {
@@ -955,6 +957,11 @@ test('dependency map explores exact scenario paths and compares saved snapshots'
   const multiPath = {id: 'path:multiple', kind: 'storage_path', name: '/mnt/user/example/library',
     attributes: {storage_resolution: 'virtual_share', storage_share_backing_reason: 'multiple_locations'}};
   const share = {id: 'share:example', kind: 'share', name: 'Example share'};
+  const labelAnchor = {id: 'service:labels', kind: 'service', name: 'Label fixture'};
+  const longPath = {id: 'path:long', kind: 'storage_path',
+    name: '/mnt/user/example/メディア/' + 'W'.repeat(25) + '/<img src=x>/More folders/final-file.ext'};
+  const shortPath = {id: 'path:short', kind: 'storage_path', name: '/mnt/user/short'};
+  const longContainer = {id: 'container:long', kind: 'container', name: 'AnotherContainer' + 'W'.repeat(32)};
   const extra = Array.from({length: 18}, (_, index) => ({id: `container:extra-${index}`, kind: 'container',
     name: `Fixture container ${String(index).padStart(2, '0')}`}));
   function relationship(from, to, relation, confidence = 'observed', source = 'docker inspect', detail = 'Fixture evidence') {
@@ -967,11 +974,14 @@ test('dependency map explores exact scenario paths and compares saved snapshots'
   const mapCoverage = [{source: 'docker', status: 'partial', stale: true},
     {source: 'unraid-shares', status: 'complete'}, {source: 'storage-path-resolution', status: 'complete'}];
   const graph = {schema_version: '1.0', origin: 'fixture', collected_at: capture,
-    nodes: [pool, disk, workload, peer, brokenIcon, network, backingPath, multiPath, share, ...extra],
+    nodes: [pool, disk, workload, peer, brokenIcon, network, backingPath, multiPath, share,
+      labelAnchor, longPath, shortPath, longContainer, ...extra],
     edges: [bind, possible, parallel, relationship(pool, disk, 'requires'),
       relationship(backingPath, share, 'within_share'), relationship(multiPath, share, 'within_share'),
       relationship(workload, network, 'attached_to'), relationship(peer, network, 'attached_to'),
       relationship(brokenIcon, network, 'attached_to'),
+      relationship(labelAnchor, longPath, 'mounts'), relationship(labelAnchor, shortPath, 'mounts'),
+      relationship(labelAnchor, longContainer, 'requires'),
       ...extra.map(node => relationship(node, pool, 'mounts'))], coverage: mapCoverage};
   const before = 'c'.repeat(64);
   const after = 'd'.repeat(64);
@@ -1010,7 +1020,7 @@ test('dependency map explores exact scenario paths and compares saved snapshots'
       case 'container-icon': {
         const name = url.searchParams.get('name');
         iconRequests.add(name);
-        if (name === workload.name) {
+        if (name === workload.name || name === longContainer.name) {
           return response.writeHead(200, {'Content-Type': 'image/svg+xml'}).end(
             '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" fill="green"/></svg>',
           );
@@ -1412,6 +1422,60 @@ test('dependency map explores exact scenario paths and compares saved snapshots'
   assert.ok(comparisonSupport.browser.operations.some(event => event.operation === 'compare' && event.http_status === 404));
   assert.doesNotMatch(comparisonSupportText, /Example-Web_App\.2|fixture-untrusted-image|Previous path|\/[a-z]+\/example|[cd]{64}|PRIVATE_DIAGNOSTIC_SENTINEL/);
 
+  await click('#explorer-tab');
+  await choose(labelAnchor.id);
+  await click('[data-map-mode="diagram"]');
+  await evaluate("document.querySelector('#map-diagram').scrollIntoView({block: 'center'})");
+  await click('#map-fit');
+  const shortCard = await card(shortPath.id);
+  const labelBounds = id => state(`{
+    const label = document.querySelector(${JSON.stringify(`${graphNode(id)} .map-node-name`)});
+    const range = document.createRange();
+    range.selectNodeContents(label);
+    return {text: label.textContent, renderedMarkup: Boolean(label.querySelector('img')),
+      lines: [...range.getClientRects()].map(rect => rect.toJSON())};
+  }`);
+  for (const node of [longPath, longContainer]) {
+    const label = await labelBounds(node.id);
+    assert.equal(label.text, node.name, `${node.kind} label must preserve the entire name`);
+    assert.equal(label.renderedMarkup, false);
+    assert.ok(label.lines.length > 1, `${node.kind} label should wrap across several lines`);
+    const box = await card(node.id);
+    closeTo(box.width, shortCard.width, 'Wrapped labels should keep the same card width');
+    assert.ok(box.height > shortCard.height, 'The card did not grow with its label');
+    assert.ok(label.lines.every(line => line.left >= box.left && line.right <= box.right + 1
+      && line.top >= box.top && line.bottom <= box.bottom), 'A wrapped line falls outside the card');
+  }
+  assert.ok((await card(longPath.id)).bottom < shortCard.top, 'Tall cards collided with the following card in the same lane');
+  const longArtwork = `${graphNode(longContainer.id)} .map-node-icon`;
+  await waitFor(`{
+    const node = document.querySelector(${JSON.stringify(graphNode(longContainer.id))});
+    return node.querySelector('.map-node-icon') && getComputedStyle(node.querySelector('.map-node-icon-fallback')).visibility === 'hidden';
+  }`, 'Long container name did not receive its artwork');
+  const artworkBounds = await state(`document.querySelector(${JSON.stringify(longArtwork)}).getBoundingClientRect().toJSON()`);
+  assert.ok(artworkBounds.right < (await labelBounds(longContainer.id)).lines[0].left, 'Artwork overlapped the wrapped container name');
+
+  const oldPathBox = await card(longPath.id);
+  const anchorBox = await card(labelAnchor.id);
+  const tallPathCenter = {x: oldPathBox.x + oldPathBox.width / 2, y: oldPathBox.y + oldPathBox.height / 2};
+  const belowAnchor = {x: anchorBox.x + anchorBox.width / 2, y: anchorBox.bottom + oldPathBox.height / 2 + 42};
+  await press(tallPathCenter.x, tallPathCenter.y);
+  await move(belowAnchor.x, belowAnchor.y);
+  await waitFor("document.querySelector('#map-diagram').dataset.dragging === 'node'", 'The tall storage card could not be dragged');
+  const tallConnection = `#network-plot ${selector('edge-from', labelAnchor.id)}${selector('edge-to', longPath.id)}`;
+  const endpoints = await state(`{
+    const line = document.querySelector(${JSON.stringify(`${tallConnection} .edge-line`)});
+    const y = distance => line.getPointAtLength(distance).matrixTransform(line.getScreenCTM()).y;
+    return [y(0), y(line.getTotalLength()), line.getScreenCTM().d];
+  }`);
+  closeTo(endpoints[0], anchorBox.bottom, 'Vertical connection must leave from the source card border');
+  closeTo(endpoints[1], (await card(longPath.id)).top - 3 * endpoints[2], 'Vertical connection must reach the tall card border before release');
+  await release(belowAnchor.x, belowAnchor.y);
+  await click('#map-fit');
+  const fittedPath = await card(longPath.id);
+  const fittedCanvas = (await viewport()).svg;
+  assert.ok(fittedPath.top >= fittedCanvas.top && fittedPath.bottom <= fittedCanvas.bottom, 'Fit clipped the moved tall card');
+
   await responsive(375);
   await cdp('Page.navigate', {url: `${address}/ImpactGuard?layout=mobile`});
   await waitFor("document.querySelector('#component')?.options.length > 10", 'Mobile dependency map did not load');
@@ -1441,5 +1505,11 @@ test('dependency map explores exact scenario paths and compares saved snapshots'
   await cdp('Input.dispatchTouchEvent', {type: 'touchEnd', touchPoints: []});
   assert.equal(await valueFor('#map-diagram', 'data-dragging'), null);
   assert.equal(await state('scrollY'), mobileScroll, 'Touch panning scrolled the page');
+  await choose(labelAnchor.id);
+  await click('#map-fit');
+  const mobileLabel = await labelBounds(longPath.id);
+  assert.equal(mobileLabel.text, longPath.name, 'Mobile diagram did not preserve the full storage path');
+  assert.ok(mobileLabel.lines.length > 1, 'Mobile diagram did not wrap the storage path');
+  assert.equal(await state('document.documentElement.scrollWidth'), await state('document.documentElement.clientWidth'));
   assert.deepEqual(runtimeErrors, []);
 });

@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026.12.08.08 — Full names on dependency diagram cards
+
+Long paths and component names wrap inside cards so the complete label is visible. See the [release notes](docs/releases/2026.12.08.08.md).
+
 ## 2026.12.08.07 — Container artwork in the dependency diagram
 
 The diagram removes the three column headings and displays the Docker tab’s cached artwork beside container names. See the [release notes](docs/releases/2026.12.08.07.md).

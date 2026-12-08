@@ -129,7 +129,7 @@ export function projectMap(index, edges, selected, filter, expansions, trace, hi
   };
 }
 
-export function layoutMap(nodes, slots) {
+export function layoutMap(nodes, slots, heights) {
   const used = new Map();
   for (const [id, {layer}] of nodes) {
     const existing = slots.get(id);
@@ -137,6 +137,7 @@ export function layoutMap(nodes, slots) {
     if (existing?.layer === layer) used.get(layer).add(existing.row);
   }
   const positions = new Map();
+  const cardsByLayer = new Map();
   for (const [id, {layer}] of nodes) {
     const taken = used.get(layer);
     let row = slots.get(id)?.layer === layer ? slots.get(id).row : 0;
@@ -145,7 +146,20 @@ export function layoutMap(nodes, slots) {
       taken.add(row);
     }
     slots.set(id, {layer, row});
-    positions.set(id, {x: layer * laneWidth, y: layer === 0 ? 128 : 82 + row * rowHeight, layer});
+    const position = {x: layer * laneWidth, y: 0, height: heights.get(id), layer};
+    positions.set(id, position);
+    if (!cardsByLayer.has(layer)) cardsByLayer.set(layer, []);
+    cardsByLayer.get(layer).push({row, position});
+  }
+  for (const [layer, cards] of cardsByLayer) {
+    cards.sort((a, b) => a.row - b.row);
+    let nextTop = 0;
+    for (const {row, position} of cards) {
+      const baseline = (layer === 0 ? 128 : 82) - cardHeight / 2 + row * rowHeight;
+      const top = Math.max(baseline, nextTop);
+      position.y = top + position.height / 2;
+      nextTop = top + position.height + (rowHeight - cardHeight);
+    }
   }
   // Reuse the positions of visible nodes and bound retained layout state.
   for (const id of slots.keys()) {
@@ -156,6 +170,6 @@ export function layoutMap(nodes, slots) {
     positions,
     left: lanes[0] * laneWidth - laneWidth / 2,
     width: (lanes.at(-1) - lanes[0] + 1) * laneWidth,
-    height: Math.max(266, ...[...positions.values()].map(position => position.y + cardHeight / 2 + 22)),
+    height: Math.max(266, ...[...positions.values()].map(position => position.y + position.height / 2 + 22)),
   };
 }

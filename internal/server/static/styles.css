@@ -341,9 +341,26 @@ html:not(:where(.Theme--white, .Theme--black, .Theme--azure, .Theme--gray)) #imp
 #impactguard-app .map-node-box { fill: var(--ig-panel); stroke: var(--ig-control-border); stroke-width: 1.25; }
 #impactguard-app .map-kind-dot { fill: var(--ig-muted); }
 #impactguard-app .map-node-kind { fill: var(--ig-muted); font-size: 10px; font-weight: 650; }
-#impactguard-app .map-node-name { fill: var(--ig-text); font-size: 12px; font-weight: 700; }
+#impactguard-app .map-node-name {
+  margin: 0;
+  padding: 0;
+  color: var(--ig-text);
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 16px;
+  white-space: break-spaces;
+  overflow-wrap: anywhere;
+}
+#impactguard-app .map-label-measure {
+  position: fixed;
+  inset: 0 auto auto 0;
+  width: 0;
+  height: 0;
+  overflow: hidden;
+  visibility: hidden;
+}
 #impactguard-app .map-node-icon-fallback { fill: none; stroke: var(--ig-muted); stroke-width: 1.5; stroke-linejoin: round; }
-#impactguard-app .map-node > :is(text, circle, image, path, svg) { pointer-events: none; }
+#impactguard-app .map-node > :is(text, circle, image, path, foreignObject) { pointer-events: none; }
 #impactguard-app .map-node[data-anchor="true"] .map-node-box { fill: var(--ig-selected); stroke: var(--ig-accent); stroke-width: 2; }
 #impactguard-app :is(.map-node, .map-edge) { outline: none; }
 #impactguard-app .map-node { cursor: grab; }
