@@ -39,6 +39,7 @@
 - [x] Verify the exact Unraid mapper device for encrypted XFS array disks. Export sanitized counts for why paths could not be verified.
 - [x] Verify configured exclusive user-share paths against the live share symlink and the backing pool mount. Preserve the logical share relationship.
 - [x] Show possible backing for a regular `/mnt/user` entry when Unraid reports one location and the direct path and mount agree. Preserve share-level classification and export only the aggregate count.
+- [x] Recognize Unraid 7.4.1's `/mnt` self-bind after verifying the original root and the parent of each direct storage mount. Ignore unusable records with a known mount point outside the storage hierarchy.
 - **Accept:** test cache_apps and cache_data, multi-pool share, share with mover, symbolic link; no false pool attribution.
 
 ### IG-006 — Libvirt VM collector

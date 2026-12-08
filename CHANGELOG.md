@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026.12.08.02 — Recognize Unraid's storage mount layout
+
+ImpactGuard recognizes Unraid's `/mnt` self-bind, reads stock SHFS location data, and limits mount-record coverage warnings to records that can affect storage. See the [release notes](docs/releases/2026.12.08.02.md).
+
 ## 2026.12.07.09 — Show possible backing for regular user shares
 
 ImpactGuard can show a possible disk or pool dependency for a configured regular share path when Unraid reports one current location and the direct path matches. See the [release notes](docs/releases/2026.12.07.09.md).

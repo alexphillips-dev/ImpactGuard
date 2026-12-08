@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<PLUGIN name="impactguard" author="alexphillips-dev" version="2026.12.07.09" launch="ImpactGuard" min="7.2.9" pluginURL="https://raw.githubusercontent.com/alexphillips-dev/ImpactGuard/dev/impactguard.plg" support="https://github.com/alexphillips-dev/ImpactGuard">
+<PLUGIN name="impactguard" author="alexphillips-dev" version="2026.12.08.02" launch="ImpactGuard" min="7.2.9" pluginURL="https://raw.githubusercontent.com/alexphillips-dev/ImpactGuard/dev/impactguard.plg" support="https://github.com/alexphillips-dev/ImpactGuard">
   <CHANGES>
-### 2026.12.07.09
+### 2026.12.08.02
 - Development preview of the read-only ImpactGuard WebGUI plugin.
   </CHANGES>
 
@@ -22,7 +22,7 @@ for path in /boot/config/plugins/impactguard /usr/local/libexec/impactguard /usr
         exit 1
     fi
 done
-archive=/boot/config/plugins/impactguard/impactguard-2026.12.07.09-x86_64-1.txz
+archive=/boot/config/plugins/impactguard/impactguard-2026.12.08.02-x86_64-1.txz
 if [[ -L $archive || ( -e $archive && ! -f $archive ) ]]; then
     printf '%s\n' 'ImpactGuard archive cache path is not an ordinary file.' >&2
     exit 1
@@ -30,9 +30,9 @@ fi
     ]]></INLINE>
   </FILE>
 
-  <FILE Name="/boot/config/plugins/impactguard/impactguard-2026.12.07.09-x86_64-1.txz">
-    <URL>https://raw.githubusercontent.com/alexphillips-dev/ImpactGuard/dev/archive/impactguard-2026.12.07.09-x86_64-1.txz</URL>
-    <SHA256>102f94638538118f84d014f9a09ed3802ed42f042b71e0348c98ab0c54073bda</SHA256>
+  <FILE Name="/boot/config/plugins/impactguard/impactguard-2026.12.08.02-x86_64-1.txz">
+    <URL>https://raw.githubusercontent.com/alexphillips-dev/ImpactGuard/dev/archive/impactguard-2026.12.08.02-x86_64-1.txz</URL>
+    <SHA256>6aaea4619d953e1f623dfe05d2875af7b23430a7fc61ea75cfe08a2bbca2e3f2</SHA256>
   </FILE>
 
   <FILE Run="/bin/bash">
@@ -42,9 +42,9 @@ export PATH=/usr/bin:/usr/sbin:/bin:/sbin
 unset ROOT
 umask 077
 cache=/boot/config/plugins/impactguard
-package=impactguard-2026.12.07.09-x86_64-1
+package=impactguard-2026.12.08.02-x86_64-1
 archive=$cache/$package.txz
-expected=102f94638538118f84d014f9a09ed3802ed42f042b71e0348c98ab0c54073bda
+expected=6aaea4619d953e1f623dfe05d2875af7b23430a7fc61ea75cfe08a2bbca2e3f2
 package_pattern='^impactguard-[0-9]{4}\.[0-9]{2}\.[0-9]{2}\.[0-9]{2}-x86_64-1$'
 exec 8<"$cache"
 if ! flock -x -w 30 8; then
@@ -138,7 +138,7 @@ set -euo pipefail
 export PATH=/usr/bin:/usr/sbin:/bin:/sbin
 unset ROOT
 umask 077
-package=impactguard-2026.12.07.09-x86_64-1
+package=impactguard-2026.12.08.02-x86_64-1
 cache=/boot/config/plugins/impactguard
 runtime=/run/impactguard
 record=/var/lib/pkgtools/packages/$package

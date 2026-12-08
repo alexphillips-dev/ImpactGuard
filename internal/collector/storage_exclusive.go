@@ -50,6 +50,10 @@ func exclusiveShareBacking(name string, share model.Node, volumes map[string]sto
 }
 
 func userShareMountVisible(name string, mounts []storageMount) bool {
+	parentID, parentVerified := storageMountParent(mounts)
+	if !parentVerified {
+		return false
+	}
 	rootSeen, userSharesSeen := false, false
 	for _, mount := range mounts {
 		if mount.point == "/" {
@@ -59,10 +63,14 @@ func userShareMountVisible(name string, mounts []storageMount) bool {
 			rootSeen = true
 			continue
 		}
+		if mount.point == "/mnt" {
+			continue
+		}
 		if mount.point != name && !strings.HasPrefix(name, mount.point+"/") {
 			continue
 		}
-		if userSharesSeen || mount.uncertain || mount.point != "/mnt/user" || mount.root != "/" || mount.filesystem != "fuse.shfs" || mount.source != "shfs" {
+		if userSharesSeen || mount.uncertain || mount.point != "/mnt/user" || mount.root != "/" || mount.filesystem != "fuse.shfs" || mount.source != "shfs" ||
+			(parentID != "" && mount.parentID != parentID) {
 			return false
 		}
 		userSharesSeen = true

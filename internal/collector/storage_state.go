@@ -85,6 +85,9 @@ func readStorageINI(ctx context.Context, read storageRead, file string, allowed 
 }
 
 type storageMount struct {
+	id         string
+	parentID   string
+	device     string
 	point      string
 	root       string
 	filesystem string
@@ -140,6 +143,11 @@ func parseMountTable(data []byte) ([]storageMount, string) {
 			}
 			return nil, "mountinfo_parse_failed"
 		}
+		if m.uncertain && m.point != "/" && m.point != "/mnt" && !strings.HasPrefix(m.point, "/mnt/") {
+			// Managed storage and user shares are below /mnt. This mount's
+			// known point cannot hide a path the storage collector checks.
+			continue
+		}
 		if !m.uncertain {
 			validRecords++
 		} else if tooLong {
@@ -150,7 +158,7 @@ func parseMountTable(data []byte) ([]storageMount, string) {
 		mounts = append(mounts, m)
 	}
 	if validRecords == 0 {
-		if reason == "mountinfo_partial" {
+		if reason == "" || reason == "mountinfo_partial" {
 			return nil, "mountinfo_parse_failed"
 		}
 		return nil, reason
@@ -173,7 +181,7 @@ func parseMountRecord(line string, tooLong bool) storageMount {
 	if !pointOK {
 		return storageMount{}
 	}
-	m := storageMount{point: point, uncertain: true}
+	m := storageMount{id: base[0], parentID: base[1], device: base[2], point: point, uncertain: true}
 	if tooLong || len(base) != 7 {
 		return m
 	}
@@ -204,7 +212,8 @@ func parseMountRecord(line string, tooLong bool) storageMount {
 	if !fsOK || !sourceOK {
 		return m
 	}
-	return storageMount{point: point, root: root, filesystem: filesystem, source: source}
+	m.root, m.filesystem, m.source, m.uncertain = root, filesystem, source, false
+	return m
 }
 
 func mountNumber(field string) bool {
@@ -249,9 +258,42 @@ func decodeMountField(field string) (string, bool) {
 	return decoded.String(), true
 }
 
+// Unraid 7.4.1 binds /mnt onto itself during startup before mounting
+// storage. Require the original directory on the same root filesystem,
+// then use the bind's mount ID to check visibility of direct children.
+func storageMountParent(mounts []storageMount) (string, bool) {
+	var root, bind *storageMount
+	rootCount := 0
+	for i := range mounts {
+		mount := &mounts[i]
+		switch mount.point {
+		case "/":
+			root, rootCount = mount, rootCount+1
+		case "/mnt":
+			if bind != nil {
+				return "", false
+			}
+			bind = mount
+		}
+	}
+	if bind == nil {
+		return "", true
+	}
+	if rootCount != 1 || root.uncertain || root.root != "/" || bind.uncertain || bind.root != "/mnt" ||
+		bind.id == root.id || bind.parentID != root.id || bind.device != root.device ||
+		bind.filesystem != root.filesystem || bind.source != root.source {
+		return "", false
+	}
+	return bind.id, true
+}
+
 func volumeMountUnresolvedReason(volume storageVolume, target string, mounts []storageMount) string {
 	if len(mounts) == 0 {
 		return model.StorageMountTableUnavailable
+	}
+	parentID, parentVerified := storageMountParent(mounts)
+	if !parentVerified {
+		return model.StorageMountScopeUncertain
 	}
 	found := false
 	seen := map[string]bool{}
@@ -263,7 +305,7 @@ func volumeMountUnresolvedReason(volume storageVolume, target string, mounts []s
 			return model.StorageMountScopeUncertain
 		}
 		seen[m.point] = true
-		if m.point == "/" {
+		if m.point == "/" || m.point == "/mnt" {
 			continue
 		}
 		if m.point != volume.mountPoint && !strings.HasPrefix(m.point, volume.mountPoint+"/") {
@@ -275,6 +317,9 @@ func volumeMountUnresolvedReason(volume storageVolume, target string, mounts []s
 			return model.StorageMountBackingMismatch
 		}
 		if m.point == volume.mountPoint {
+			if parentID != "" && m.parentID != parentID {
+				return model.StorageMountScopeUncertain
+			}
 			if !matchesVolumeSource(volume, m.source) {
 				return model.StorageMountBackingMismatch
 			}
