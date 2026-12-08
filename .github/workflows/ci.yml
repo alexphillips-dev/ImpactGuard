@@ -45,6 +45,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
+      - name: Check bundled translations and plural forms
+        run: node scripts/localize.mjs --check
       - name: Browser workflows
         run: node --test tests/browser/explorer.test.mjs
       - name: HTTP smoke
@@ -54,4 +56,5 @@ jobs:
           php -l integrations/unraid7/web/ImpactGuard.page
           php -l integrations/unraid7/web/bridge.php
           php -l integrations/unraid7/web/api.php
+          php -l integrations/unraid7/web/i18n.php
           bash scripts/test-unraid-package.sh

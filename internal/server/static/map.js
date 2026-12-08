@@ -1,4 +1,6 @@
-import {coverageReasonLabel, coverageSourceLabel, coverageStateLabel} from './explorer.js';
+import {backendText} from './backend-text.js';
+import {coverageReasonLabel, coverageSourceLabel, coverageStateLabel, dateText, displayLabel, evidenceSourceLabel} from './explorer.js';
+import {direction, locale, number, p, t} from './i18n.js';
 import {element, kindLabel} from './presentation.js';
 import {cardHeight, compareNodes, edgeKey, exactEdgeIndex, layoutMap, minCardWidth, projectMap} from './map-model.js';
 import {createMapViewport, maxMapScale} from './map-viewport.js';
@@ -10,34 +12,34 @@ const labelRightPadding = 10;
 const impactPageSize = 8;
 const overviewPageSize = 12;
 const kindGroups = new Map([
-  ['container', 'Containers'], ['vm', 'Virtual machines'], ['pool', 'Pools'], ['disk', 'Disks'],
-  ['share', 'Shares'], ['storage_path', 'Storage paths'], ['network', 'Networks'], ['service', 'Services'],
-  ['backup', 'Backups'], ['filesystem', 'Filesystems'], ['device', 'Devices'], ['host', 'Hosts'],
+  ['container', t('Containers')], ['vm', t('Virtual machines')], ['pool', t('Pools')], ['disk', t('Disks')],
+  ['share', t('Shares')], ['storage_path', t('Storage paths')], ['network', t('Networks')], ['service', t('Services')],
+  ['backup', t('Backups')], ['filesystem', t('Filesystems')], ['device', t('Devices')], ['host', t('Hosts')],
 ]);
 const shareReasons = new Map([
-  ['aggregate_share_view', 'This is the aggregate user-share mount.'],
-  ['array_only_share_view', 'This path uses the array-only user-share view.'],
-  ['path_missing', 'The configured share entry is missing.'],
-  ['unsupported_entry_type', 'The share entry is neither a file nor a directory.'],
-  ['location_missing', 'Unraid returned no storage location for this entry.'],
-  ['location_unreadable', 'ImpactGuard could not read the current share location.'],
-  ['multiple_locations', 'Unraid reports multiple storage locations for this entry.'],
-  ['location_invalid', 'Unraid returned a location that could not be interpreted.'],
-  ['location_unknown', 'The location is outside the known disk and pool inventory.'],
-  ['backing_path_missing', 'The matching path is missing from the reported volume.'],
-  ['backing_path_type_mismatch', 'The share entry and backing path have different types.'],
-  ['exclusive_alias_unverified', 'ImpactGuard could not verify the exclusive share link.'],
+  ['aggregate_share_view', t('This is the aggregate user-share mount.')],
+  ['array_only_share_view', t('This path uses the array-only user-share view.')],
+  ['path_missing', t('The configured share entry is missing.')],
+  ['unsupported_entry_type', t('The share entry is neither a file nor a directory.')],
+  ['location_missing', t('Unraid returned no storage location for this entry.')],
+  ['location_unreadable', t('ImpactGuard could not read the current share location.')],
+  ['multiple_locations', t('Unraid reports multiple storage locations for this entry.')],
+  ['location_invalid', t('Unraid returned a location that could not be interpreted.')],
+  ['location_unknown', t('The location is outside the known disk and pool inventory.')],
+  ['backing_path_missing', t('The matching path is missing from the reported volume.')],
+  ['backing_path_type_mismatch', t('The share entry and backing path have different types.')],
+  ['exclusive_alias_unverified', t('ImpactGuard could not verify the exclusive share link.')],
 ]);
 const pathReasons = new Map([
-  ['invalid_path', 'The configured path could not be checked as a local path.'],
-  ['outside_managed_storage', 'The path is outside managed storage.'],
-  ['volume_unverified', 'ImpactGuard could not verify the disk or pool.'],
-  ['mount_table_unavailable', 'Kernel mount evidence is unavailable.'],
-  ['mount_not_found', 'The expected mount could not be found.'],
-  ['mount_scope_uncertain', 'A covering mount could not be verified.'],
-  ['mount_backing_mismatch', 'Kernel mount evidence and volume inventory differ.'],
-  ['symlink', 'A symbolic link prevented verification of the path.'],
-  ['path_metadata_unavailable', 'ImpactGuard could not read path metadata.'],
+  ['invalid_path', t('The configured path could not be checked as a local path.')],
+  ['outside_managed_storage', t('The path is outside managed storage.')],
+  ['volume_unverified', t('ImpactGuard could not verify the disk or pool.')],
+  ['mount_table_unavailable', t('Kernel mount evidence is unavailable.')],
+  ['mount_not_found', t('The expected mount could not be found.')],
+  ['mount_scope_uncertain', t('A covering mount could not be verified.')],
+  ['mount_backing_mismatch', t('Kernel mount evidence and volume inventory differ.')],
+  ['symlink', t('A symbolic link prevented verification of the path.')],
+  ['path_metadata_unavailable', t('ImpactGuard could not read path metadata.')],
 ]);
 const evidenceSources = new Map([
   ['docker inspect', ['docker']], ['libvirt domain XML', ['libvirt', 'libvirt-dependencies']],
@@ -47,15 +49,11 @@ const evidenceSources = new Map([
   ['Unraid share entry location and kernel mount table', ['unraid-shares', 'unraid-storage', 'storage-path-resolution']],
 ]);
 const confidenceValues = new Set(['observed', 'inferred']);
-const dateFormat = new Intl.DateTimeFormat(undefined, {dateStyle: 'medium', timeStyle: 'short'});
+const pathLabels = {observed: t('observed path'), inferred: t('inferred path'), unknown: t('unknown path')};
+const sourceStates = new Set(['complete', 'partial', 'unavailable', 'demo']);
 
 function confidenceOf(edge) {
   return confidenceValues.has(edge.confidence) ? edge.confidence : 'unknown';
-}
-
-function dateLabel(value) {
-  const date = Date.parse(value);
-  return Number.isFinite(date) ? dateFormat.format(date) : '';
 }
 
 function button(label, click, className = 'secondary') {
@@ -189,7 +187,14 @@ export function createDependencyMap(root, {selectComponent, containerIconURL}) {
   }
 
   function edgeName(edge) {
-    return `${index.nodes.get(edge.from).name} → ${index.nodes.get(edge.to).name} · ${kindLabel(edge.relation)} · ${confidenceOf(edge)}`;
+    return t('{from} → {to} · {relation} · {confidence}', {
+      from: index.nodes.get(edge.from).name, to: index.nodes.get(edge.to).name,
+      relation: kindLabel(edge.relation), confidence: displayLabel(confidenceOf(edge)),
+    });
+  }
+
+  function nodeName(node) {
+    return t('{name} · {kind}', {name: node.name, kind: kindLabel(node.kind)});
   }
 
   function controlsFor(type, key, control) {
@@ -223,11 +228,12 @@ export function createDependencyMap(root, {selectComponent, containerIconURL}) {
   function drawEdge(key, edge, offset) {
     const isStale = stale(edgeSources(edge));
     const confidence = confidenceOf(edge);
+    const label = edgeName(edge);
     const group = svgControl({
       class: 'map-edge', 'data-edge-from': edge.from, 'data-edge-to': edge.to, 'data-edge-relation': edge.relation,
       'data-confidence': confidence, 'data-stale': isStale, 'data-highlighted': highlights.has(key),
       'data-active-path': projection.active.has(key),
-    }, `${edgeName(edge)}${isStale ? ' · stale evidence' : ''}`, () => inspect('edge', key, media.matches));
+    }, isStale ? t('{label} · stale evidence', {label}) : label, () => inspect('edge', key, media.matches));
     const hit = svgElement('path', {class: 'edge-hit', 'aria-hidden': true});
     const line = svgElement('path', {class: 'edge-line', 'marker-end': `url(#ig-${confidence}-arrow)`, 'aria-hidden': true});
     const badge = isStale ? svgElement('circle', {r: 4, class: 'map-stale-edge', 'aria-hidden': true}) : null;
@@ -253,12 +259,12 @@ export function createDependencyMap(root, {selectComponent, containerIconURL}) {
     const position = layout.positions.get(id);
     const isStale = stale(nodeSources(node));
     const active = trace?.path?.includes(id) === true;
+    const title = nodeName(node);
     const group = svgControl({
       class: 'map-node', 'data-node-id': id, 'data-layer': position.layer, 'data-anchor': id === selection,
       'data-highlighted': highlightedNodes.has(id), 'data-active-path': active, 'data-stale': isStale, 'data-kind': node.kind,
-    }, `${node.name} · ${kindLabel(node.kind)}${isStale ? ' · stale evidence' : ''}`, () => inspect('node', id, media.matches));
+    }, isStale ? t('{label} · stale evidence', {label: title}) : title, () => inspect('node', id, media.matches));
     group.append(svgElement('rect', {width: position.width, height: cardHeight, rx: 7, class: 'map-node-box', 'aria-hidden': true}));
-    const kind = `${kindLabel(node.kind)}${isStale ? ' · stale' : ''}`;
     if (node.kind === 'container') {
       const fallback = svgElement('path', {
         class: 'map-node-icon-fallback', transform: 'translate(10 14)',
@@ -275,7 +281,8 @@ export function createDependencyMap(root, {selectComponent, containerIconURL}) {
     } else {
       group.append(svgElement('circle', {cx: 12, cy: 13.5, r: 3, class: 'map-kind-dot', 'aria-hidden': true}));
     }
-    group.append(svgElement('text', {x: node.kind === 'container' ? label.x : 21, y: 17, class: 'map-node-kind', 'aria-hidden': true}, kind));
+    label.kind.setAttribute('x', direction === 'rtl' ? position.width - labelRightPadding : label.kindX);
+    group.append(label.kind);
     const name = svgElement('foreignObject', {
       x: label.x, y: labelTop, width: position.width - label.x - labelRightPadding,
       height: cardHeight - labelTop, overflow: 'visible', 'aria-hidden': true,
@@ -319,17 +326,26 @@ export function createDependencyMap(root, {selectComponent, containerIconURL}) {
     // Measure each unbroken label in one batch before positioning the cards.
     const probe = element('div', undefined, 'map-label-measure');
     probe.setAttribute('aria-hidden', 'true');
+    const kindProbe = svgElement('svg', {});
+    probe.append(kindProbe);
     for (const [id, {node}] of nodes) {
       const x = node.kind === 'container' ? 38 : 11;
+      const kindX = node.kind === 'container' ? x : 21;
       // A legal filename can contain a line break. Keep its card on one line.
       const name = element('div', node.name.replaceAll('\n', '␊').replaceAll('\r', '␍'), 'map-node-name');
       name.dir = 'auto';
-      labels.set(id, {x, element: name});
+      const kindName = kindLabel(node.kind);
+      const kind = svgElement('text', {y: 17, class: 'map-node-kind', direction, 'aria-hidden': true},
+        stale(nodeSources(node)) ? t('{kind} · stale', {kind: kindName}) : kindName);
+      kindProbe.append(kind);
+      labels.set(id, {x, kindX, element: name, kind});
       probe.append(name);
     }
     root.append(probe);
     for (const label of labels.values()) {
-      label.cardWidth = Math.max(minCardWidth, label.x + label.element.offsetWidth + labelRightPadding + 1);
+      const nameEnd = label.x + label.element.offsetWidth;
+      const kindEnd = label.kindX + Math.ceil(label.kind.getComputedTextLength());
+      label.cardWidth = Math.max(minCardWidth, Math.max(nameEnd, kindEnd) + labelRightPadding + 1);
     }
     probe.remove();
     return labels;
@@ -361,7 +377,7 @@ export function createDependencyMap(root, {selectComponent, containerIconURL}) {
 
   function renderList() {
     const lanes = element('div', undefined, 'map-list-lanes');
-    for (const [label, sign] of [['Dependents', -1], ['Selected component', 0], ['Prerequisites', 1]]) {
+    for (const [label, sign] of [[t('Dependents'), -1], [t('Selected component'), 0], [t('Prerequisites'), 1]]) {
       const column = element('div');
       const list = element('ul');
       column.append(element('h3', label), list);
@@ -370,7 +386,8 @@ export function createDependencyMap(root, {selectComponent, containerIconURL}) {
         if (Math.sign(layer) !== sign) continue;
         count += 1;
         const item = element('li');
-        const entry = button(`${node.name} · ${kindLabel(node.kind)}${stale(nodeSources(node)) ? ' · stale' : ''}`,
+        const label = nodeName(node);
+        const entry = button(stale(nodeSources(node)) ? t('{label} · stale', {label}) : label,
           () => inspect('node', id, media.matches), 'component-button');
         entry.dataset.nodeId = id;
         entry.dataset.layer = layer;
@@ -380,7 +397,7 @@ export function createDependencyMap(root, {selectComponent, containerIconURL}) {
         item.append(entry);
         list.append(item);
       }
-      if (sign !== 0 && !count) list.append(element('li', 'None shown', 'impact-note'));
+      if (sign !== 0 && !count) list.append(element('li', t('None shown'), 'impact-note'));
       lanes.append(column);
     }
     peerList.replaceChildren(lanes);
@@ -388,7 +405,8 @@ export function createDependencyMap(root, {selectComponent, containerIconURL}) {
     for (const [key, edge] of projection.edges) {
       const isStale = stale(edgeSources(edge));
       const row = element('li');
-      const entry = button(`${edgeName(edge)}${isStale ? ' · stale' : ''}`, () => inspect('edge', key, media.matches), 'component-button');
+      const label = edgeName(edge);
+      const entry = button(isStale ? t('{label} · stale', {label}) : label, () => inspect('edge', key, media.matches), 'component-button');
       Object.assign(entry.dataset, {
         edgeFrom: edge.from, edgeTo: edge.to, edgeRelation: edge.relation, confidence: confidenceOf(edge),
         stale: String(isStale), highlighted: String(highlights.has(key)), activePath: String(projection.active.has(key)),
@@ -397,20 +415,22 @@ export function createDependencyMap(root, {selectComponent, containerIconURL}) {
       row.append(entry);
       relationshipList.append(row);
     }
-    if (!projection.edges.length) relationshipList.append(element('li', 'No matching relationships in this view.', 'impact-note'));
+    if (!projection.edges.length) relationshipList.append(element('li', t('No matching relationships in this view.'), 'impact-note'));
   }
 
   function sourceDetails(parent, sources) {
-    if (stale(sources)) parent.append(element('span', 'Stale evidence', 'map-status map-status-stale'));
+    if (stale(sources)) parent.append(element('span', t('Stale evidence'), 'map-status map-status-stale'));
     if (!sources.length) return;
     const list = element('ul', undefined, 'map-evidence-list');
     for (const source of sources) {
       const row = element('li');
       const reason = coverageReasonLabel(source.reason);
-      const status = ['complete', 'partial', 'unavailable', 'demo'].includes(source.status) ? source.status : 'unknown';
-      row.append(element('strong', coverageSourceLabel(source.source)), document.createTextNode(` · ${status}${reason ? ` · ${reason}` : ''}${source.stale === true ? ' · stale' : ''}`));
-      const date = dateLabel(source.last_success_at ?? source.observed_at);
-      if (date) row.append(element('p', `Observed ${date}`));
+      const state = sourceStates.has(source.status) ? source.status : 'unknown';
+      const values = {source: coverageSourceLabel(source.source), status: displayLabel(state)};
+      const label = reason ? t('{source} · {status} · {reason}', {...values, reason}) : t('{source} · {status}', values);
+      row.textContent = source.stale === true ? t('{label} · stale', {label}) : label;
+      const observedAt = dateText(source.last_success_at ?? source.observed_at);
+      if (observedAt) row.append(element('p', t('Observed {date}', {date: observedAt})));
       list.append(row);
     }
     parent.append(list);
@@ -418,18 +438,24 @@ export function createDependencyMap(root, {selectComponent, containerIconURL}) {
 
   function renderEdgeEvidence(edge) {
     const content = document.createDocumentFragment();
-    content.append(element('h4', kindLabel(edge.relation)), element('p', `${index.nodes.get(edge.from).name} → ${index.nodes.get(edge.to).name}`),
-      element('span', confidenceOf(edge), `confidence confidence-${confidenceOf(edge)}`));
+    const confidence = confidenceOf(edge);
+    const endpoints = t('{from} → {to}', {from: index.nodes.get(edge.from).name, to: index.nodes.get(edge.to).name});
+    content.append(element('h4', kindLabel(edge.relation)), element('p', endpoints),
+      element('span', displayLabel(confidence), `confidence confidence-${confidence}`));
     sourceDetails(content, edgeSources(edge));
     const list = element('ul', undefined, 'map-evidence-list');
     for (const item of (edge.evidence ?? []).slice(0, 12)) {
       const row = element('li');
-      row.append(element('strong', item.source || 'Source unavailable'), element('p', item.detail || 'No evidence detail was recorded.'),
-        element('small', dateLabel(item.observed_at) || 'Observation time unavailable'));
+      const source = element('strong', item.source ? evidenceSourceLabel(item.source) : t('Source unavailable'));
+      const detail = element('p', item.detail ? backendText(item.detail) : t('No evidence detail was recorded.'));
+      source.dir = detail.dir = 'auto';
+      row.append(source, detail, element('small', dateText(item.observed_at) || t('Observation time unavailable')));
       list.append(row);
     }
     if (list.children.length) content.append(list);
-    if ((edge.evidence?.length ?? 0) > 12) content.append(element('p', `${edge.evidence.length - 12} additional evidence records.`));
+    if ((edge.evidence?.length ?? 0) > 12) {
+      content.append(element('p', p('{count} additional evidence record.', '{count} additional evidence records.', edge.evidence.length - 12)));
+    }
     return content;
   }
 
@@ -437,22 +463,24 @@ export function createDependencyMap(root, {selectComponent, containerIconURL}) {
     const content = document.createDocumentFragment();
     const attributes = node.attributes ?? {};
     const actions = element('div', undefined, 'map-inspector-actions');
-    content.append(element('h4', node.name), element('p', kindLabel(node.kind)));
+    const heading = element('h4', node.name);
+    heading.dir = 'auto';
+    content.append(heading, element('p', kindLabel(node.kind)));
     if (node.kind === 'storage_path') {
       const observed = attributes.storage_resolution === 'verified';
       const virtual = attributes.storage_resolution === 'virtual_share';
       const possible = virtual && (index.connected.get(node.id) ?? []).some(edge => edge.from === node.id && edge.relation === 'hosted_on' && edge.confidence === 'inferred');
-      const state = observed ? 'Physically verified' : possible ? 'Share-level · possible backing' : virtual ? 'Share-level'
-        : attributes.storage_resolution === 'missing' ? 'Path missing' : 'Physical backing unknown';
+      const state = observed ? t('Physically verified') : possible ? t('Share-level · possible backing') : virtual ? t('Share-level')
+        : attributes.storage_resolution === 'missing' ? t('Path missing') : t('Physical backing unknown');
       content.append(element('span', state, 'map-status'));
       const code = virtual ? attributes.storage_share_backing_reason : attributes.storage_unresolved_reason;
       const reason = (virtual ? shareReasons.get(code) : undefined) ?? pathReasons.get(code);
       if (reason) content.append(element('p', reason));
-      else if (virtual && !possible) content.append(element('p', 'This snapshot has no recorded backing reason for this path.'));
+      else if (virtual && !possible) content.append(element('p', t('This snapshot has no recorded backing reason for this path.')));
     }
     sourceDetails(content, nodeSources(node));
     if (node.id !== selection) {
-      const focus = button('Focus component', () => focusComponent(node.id));
+      const focus = button(t('Focus component'), () => focusComponent(node.id));
       focus.dataset.focusTarget = node.id;
       actions.append(focus);
     }
@@ -462,9 +490,11 @@ export function createDependencyMap(root, {selectComponent, containerIconURL}) {
 
   function renderImpactEvidence(impact) {
     const content = document.createDocumentFragment();
-    content.append(element('h4', impact.name ?? index.nodes.get(impact.id)?.name ?? 'Affected component'),
-      element('p', `${confidenceOf({confidence: impact.classification})} path`, `confidence confidence-${confidenceOf({confidence: impact.classification})}`));
-    if (impact.assumption) content.append(element('p', impact.assumption));
+    const heading = element('h4', impact.name ?? index.nodes.get(impact.id)?.name ?? t('Affected component'));
+    heading.dir = 'auto';
+    const confidence = confidenceOf({confidence: impact.classification});
+    content.append(heading, element('p', pathLabels[confidence], `confidence confidence-${confidence}`));
+    if (impact.assumption) content.append(element('p', backendText(impact.assumption)));
     const steps = element('ol', undefined, 'map-path-steps');
     const hops = Array.isArray(impact.hops) ? impact.hops : [];
     let recorded = 0;
@@ -479,9 +509,9 @@ export function createDependencyMap(root, {selectComponent, containerIconURL}) {
       steps.append(step);
     }
     if (recorded) content.append(steps);
-    if (impact.path_truncated === true) content.append(element('p', '… The report abbreviated this path. Only recorded links are shown.'));
-    if (!recorded) content.append(element('p', 'Link-by-link evidence is unavailable for this path.'));
-    else if (projection.active.size < recorded) content.append(element('p', 'The diagram filters hide some of these links.'));
+    if (impact.path_truncated === true) content.append(element('p', t('… The report abbreviated this path. Only recorded links are shown.')));
+    if (!recorded) content.append(element('p', t('Link-by-link evidence is unavailable for this path.')));
+    else if (projection.active.size < recorded) content.append(element('p', t('The diagram filters hide some of these links.')));
     return content;
   }
 
@@ -489,7 +519,7 @@ export function createDependencyMap(root, {selectComponent, containerIconURL}) {
     const node = inspection?.type === 'node' ? index.nodes.get(inspection.key) : null;
     const edge = inspection?.type === 'edge' ? edges.get(inspection.key) : null;
     evidence.replaceChildren(node ? renderNodeEvidence(node) : edge ? renderEdgeEvidence(edge)
-      : inspection?.type === 'impact' && trace ? renderImpactEvidence(trace) : element('p', 'Select a component or a relationship.'));
+      : inspection?.type === 'impact' && trace ? renderImpactEvidence(trace) : element('p', t('Select a component or a relationship.')));
   }
 
   function renderImpacts() {
@@ -501,17 +531,18 @@ export function createDependencyMap(root, {selectComponent, containerIconURL}) {
     for (const impact of impacts.slice(0, impactPage)) {
       if (!index.nodes.has(impact.id)) continue;
       const control = button(index.nodes.get(impact.id).name, () => focusImpact(impact.id), 'component-button');
+      control.dir = 'auto';
       control.dataset.impactId = impact.id;
       control.setAttribute('aria-pressed', String(trace?.id === impact.id));
       actions.append(control);
     }
-    if (impacts.length > impactPage) actions.append(button('Show more affected components', () => {
+    if (impacts.length > impactPage) actions.append(button(t('Show more affected components'), () => {
       const firstNew = impacts[impactPage]?.id;
       impactPage += impactPageSize;
       renderImpacts();
       [...impactPanel.querySelectorAll('[data-impact-id]')].find(item => item.dataset.impactId === firstNew)?.focus();
     }));
-    if (trace) actions.append(button('Clear path highlight', () => {
+    if (trace) actions.append(button(t('Clear path highlight'), () => {
       const id = trace.id;
       trace = null;
       inspection = {type: 'node', key: selection};
@@ -519,9 +550,9 @@ export function createDependencyMap(root, {selectComponent, containerIconURL}) {
       [...impactPanel.querySelectorAll('[data-impact-id]')].find(item => item.dataset.impactId === id)?.focus();
     }));
     const count = Number.isSafeInteger(report.observed_count) && Number.isSafeInteger(report.inferred_count) ? report.observed_count + report.inferred_count : impacts.length;
-    impactPanel.append(element('h3', `Change impact · ${count} potentially affected`), actions);
+    impactPanel.append(element('h3', t('Change impact · {count} potentially affected', {count: number(count)})), actions);
     if (report.coverage_state) impactPanel.append(element('p', coverageStateLabel(report.coverage_state)));
-    if (report.details_limited === true) impactPanel.append(element('p', 'The report includes a limited number of detailed paths.'));
+    if (report.details_limited === true) impactPanel.append(element('p', t('The report includes a limited number of detailed paths.')));
   }
 
   function renderOverview() {
@@ -530,7 +561,7 @@ export function createDependencyMap(root, {selectComponent, containerIconURL}) {
       const group = element('details', undefined, 'map-overview-group');
       group.dataset.overviewKind = kind;
       group.open = groupsOpen.has(kind);
-      const summary = element('summary', `${kindGroups.get(kind) ?? kindLabel(kind)} · ${nodes.length}`);
+      const summary = element('summary', t('{group} · {count}', {group: kindGroups.get(kind) ?? kindLabel(kind), count: number(nodes.length)}));
       const list = element('ul', undefined, 'map-overview-items');
       const pagination = element('div', undefined, 'map-overview-pages');
       const fill = (focusId = '') => {
@@ -542,6 +573,7 @@ export function createDependencyMap(root, {selectComponent, containerIconURL}) {
         for (const node of nodes.slice(start, limit)) {
           const row = element('li');
           const entry = button(node.name, () => focusComponent(node.id), 'component-button');
+          entry.dir = 'auto';
           entry.dataset.overviewNode = node.id;
           row.append(entry);
           list.append(row);
@@ -552,9 +584,9 @@ export function createDependencyMap(root, {selectComponent, containerIconURL}) {
           groupPages.set(kind, offset);
           fill(nodes[offset].id);
         };
-        if (start > 0) pagination.append(button('Previous', () => changePage(start - overviewPageSize)));
-        pagination.append(element('span', `${start + 1}–${limit} of ${nodes.length}`));
-        if (limit < nodes.length) pagination.append(button('Next', () => changePage(limit)));
+        if (start > 0) pagination.append(button(t('Previous'), () => changePage(start - overviewPageSize)));
+        pagination.append(element('span', t('{start}–{limit} of {total}', {start: number(start + 1), limit: number(limit), total: number(nodes.length)})));
+        if (limit < nodes.length) pagination.append(button(t('Next'), () => changePage(limit)));
       };
       group.addEventListener('toggle', () => {
         if (group.open) groupsOpen.add(kind);
@@ -565,7 +597,7 @@ export function createDependencyMap(root, {selectComponent, containerIconURL}) {
       grid.append(group);
       fill();
     }
-    overview.replaceChildren(groups.size ? grid : element('p', 'No captured resources are available.'));
+    overview.replaceChildren(groups.size ? grid : element('p', t('No captured resources are available.')));
   }
 
   function setVisibility() {
@@ -582,8 +614,9 @@ export function createDependencyMap(root, {selectComponent, containerIconURL}) {
   }
 
   function updateZoomControls(scale, minimumScale) {
-    const percentage = scale * 100;
-    zoomStatus.textContent = `${percentage >= 1 ? Math.round(percentage) : Number(percentage.toPrecision(2))}%`;
+    zoomStatus.textContent = number(scale, scale >= 0.01
+      ? {style: 'percent', maximumFractionDigits: 0}
+      : {style: 'percent', maximumSignificantDigits: 2});
     zoomOut.disabled = !selection || scale <= minimumScale;
     zoomIn.disabled = !selection || scale >= maxMapScale;
   }
@@ -605,8 +638,10 @@ export function createDependencyMap(root, {selectComponent, containerIconURL}) {
       relationshipList.replaceChildren();
     } else renderList();
     const visibleCount = projection.nodes.size;
-    const scope = selection ? `${visibleCount} ${visibleCount === 1 ? 'component' : 'components'} · ${projection.edges.length} ${projection.edges.length === 1 ? 'relationship' : 'relationships'}`
-      : 'Choose a component to explore';
+    const scope = selection ? t('{components} · {relationships}', {
+      components: p('{count} component', '{count} components', visibleCount),
+      relationships: p('{count} relationship', '{count} relationships', projection.edges.length),
+    }) : t('Choose a component to explore');
     find('graph-scope').textContent = scope;
     find('map-fit').disabled = !visibleCount;
     confidence.disabled = !visibleCount;
@@ -638,9 +673,11 @@ export function createDependencyMap(root, {selectComponent, containerIconURL}) {
     const kinds = [...new Set([...kindGroups.keys(), ...groups.keys()])];
     groups = new Map(kinds.filter(kind => groups.has(kind)).map(kind => [kind, groups.get(kind).sort(compareNodes)]));
     const previous = relation.value;
-    const types = [...new Set([...edges.values()].map(edge => edge.relation))].sort();
-    relation.replaceChildren(new Option('All', ''), ...types.map(type => new Option(kindLabel(type), type)));
-    relation.value = types.includes(previous) ? previous : '';
+    const types = new Set([...edges.values()].map(edge => edge.relation));
+    const options = [...types].map(type => new Option(kindLabel(type), type));
+    options.sort((a, b) => a.text.localeCompare(b.text, locale));
+    relation.replaceChildren(new Option(t('All'), ''), ...options);
+    relation.value = types.has(previous) ? previous : '';
     slots.clear();
     groupPages.clear();
     for (const id of movedCards.keys()) {

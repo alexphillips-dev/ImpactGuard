@@ -1,6 +1,8 @@
 <?php
 declare(strict_types=1);
 
+require_once __DIR__ . '/i18n.php';
+
 const IG_BINARY = '/usr/local/libexec/impactguard/impactguard';
 const IG_WEB_ROOT = '/plugins/impactguard';
 const IG_INDEX = '/usr/local/libexec/impactguard/index.html';
@@ -155,6 +157,12 @@ function ig_run(array $arguments, int $seconds): ?array
 function ig_api_error(int $status, string $message): never
 {
     http_response_code($status);
-    echo json_encode(['error' => $message]);
+    $body = ['error' => $message];
+    $translation = ig_t($message);
+    if ($translation !== $message) {
+        header('Content-Language: ' . ig_locale()['tag']);
+        $body['message'] = $translation;
+    }
+    echo json_encode($body, JSON_UNESCAPED_UNICODE);
     exit;
 }

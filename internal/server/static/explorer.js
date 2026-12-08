@@ -1,3 +1,6 @@
+import {backendText} from './backend-text.js';
+import {date, locale, msg, number, t} from './i18n.js';
+
 export const staleAfterMilliseconds = 15 * 60 * 1000;
 
 const scenarioRequirements = {
@@ -11,9 +14,12 @@ export function scenarioAllowed(kind, scenario) {
 }
 
 export function filterNodes(nodes, search, kind) {
-  const query = search.trim().toLowerCase();
+  const text = search.trim();
+  const query = text.toLowerCase();
+  const localizedQuery = text.toLocaleLowerCase(locale);
   return nodes.filter(node => (!kind || node.kind === kind)
-    && `${node.name} ${node.kind.replaceAll('_', ' ')} ${node.id}`.toLowerCase().includes(query));
+    && (`${node.name} ${node.kind.replaceAll('_', ' ')} ${node.id}`.toLowerCase().includes(query)
+      || `${node.name} ${displayLabel(node.kind)} ${node.id}`.toLocaleLowerCase(locale).includes(localizedQuery)));
 }
 
 export function indexGraph({nodes, edges}) {
@@ -50,7 +56,7 @@ export function snapshotFacts(graph, status, now = Date.now()) {
 export function routeURL(pageURL, gateway, route, parameters = {}) {
   const page = new URL(pageURL);
   const url = new URL(gateway || `/api/v1/${route}`, page);
-  if (url.origin !== page.origin || !['http:', 'https:'].includes(url.protocol)) throw new Error('Invalid API route');
+  if (url.origin !== page.origin || !['http:', 'https:'].includes(url.protocol)) throw new Error(t('Invalid API route'));
   if (gateway) url.searchParams.set('route', route);
   for (const [key, value] of Object.entries(parameters)) url.searchParams.set(key, value);
   return url;
@@ -62,36 +68,79 @@ const riskLevels = new Set(['low', 'moderate', 'high', 'critical', 'unknown']);
 const freshnessLevels = new Set(['fresh', 'stale', 'unknown', 'demo']);
 const sourceStates = new Set(['complete', 'partial', 'unavailable', 'demo']);
 const coverageSourceLabels = new Map([
-  ['docker', 'Docker'], ['libvirt', 'VM definitions'], ['libvirt-dependencies', 'VM dependencies'],
-  ['unraid', 'Unraid'], ['unraid-storage', 'Pools and disks'], ['unraid-shares', 'Shares'],
-  ['storage-path-resolution', 'Storage paths'], ['other', 'Other sources'], ['unknown', 'Unknown source'],
+  ['docker', msg('Docker')], ['libvirt', msg('VM definitions')], ['libvirt-dependencies', msg('VM dependencies')],
+  ['unraid', msg('Unraid')], ['unraid-storage', msg('Pools and disks')], ['unraid-shares', msg('Shares')],
+  ['storage-path-resolution', msg('Storage paths')], ['other', msg('Other sources')], ['unknown', msg('Unknown source')],
+]);
+const evidenceSourceLabels = new Map([
+  ['docker inspect', msg('docker inspect')], ['libvirt domain XML', msg('libvirt domain XML')],
+  ['Unraid user share path', msg('Unraid user share path')],
+  ['Unraid disks.ini and kernel mount table', msg('Unraid disks.ini and kernel mount table')],
+  ['Unraid exclusive share and kernel mount table', msg('Unraid exclusive share and kernel mount table')],
+  ['Unraid share entry location and kernel mount table', msg('Unraid share entry location and kernel mount table')],
+]);
+const displayLabels = new Map([
+  ['backup', msg('backup')], ['container', msg('container')], ['disk', msg('disk')], ['filesystem', msg('filesystem')],
+  ['device', msg('device')], ['host', msg('host')], ['network', msg('network')], ['pool', msg('pool')],
+  ['service', msg('service')], ['share', msg('share')], ['storage_path', msg('storage path')], ['vm', msg('vm')],
+  ['attached_to', msg('attached to')], ['configured_for', msg('configured for')], ['disk_on', msg('disk on')],
+  ['hosted_on', msg('hosted on')], ['mounts', msg('mounts')], ['protected_by', msg('protected by')],
+  ['reads_from', msg('reads from')], ['requires', msg('requires')], ['routes_to', msg('routes to')],
+  ['shares_network_namespace', msg('shares network namespace')], ['within_share', msg('within share')],
+  ['complete', msg('complete')], ['partial', msg('partial')], ['unavailable', msg('unavailable')], ['demo', msg('demo')],
+  ['fresh', msg('fresh')], ['stale', msg('stale')], ['unknown', msg('unknown')],
+  ['observed', msg('observed')], ['inferred', msg('inferred')],
+  ['low', msg('low')], ['moderate', msg('moderate')], ['high', msg('high')], ['critical', msg('critical')],
+  ['info', msg('info')], ['warning', msg('warning')], ['blocker', msg('blocker')],
+  ['failure', msg('failure')], ['remove', msg('remove')], ['update', msg('update')], ['migration', msg('migration')],
+  ['path_change', msg('path change')], ['network_change', msg('network change')],
+  ['availability_loss', msg('availability loss')], ['permanent_removal', msg('permanent removal')],
+  ['restart_or_recreation', msg('restart or recreation')], ['migration_cutover', msg('migration cutover')],
+  ['storage_path_change', msg('storage path change')], ['network_reachability_change', msg('network reachability change')],
+  ['downstream_dependency', msg('downstream dependency')], ['storage_access', msg('storage access')],
+  ['vm_disk_access', msg('vm disk access')], ['network_attachment', msg('network attachment')],
+  ['shared_network_namespace', msg('shared network namespace')], ['service_endpoint', msg('service endpoint')],
+  ['configured_network_assignment', msg('configured network assignment')], ['missing_configured_path', msg('missing configured path')],
+  ['unverified_storage_path', msg('unverified storage path')], ['source_coverage', msg('source coverage')],
+  ['restore_evidence_required', msg('restore evidence required')], ['findings_abbreviated', msg('findings abbreviated')],
+  ['overlapping_host_port', msg('overlapping host port')],
+]);
+const ageLabels = new Map([
+  ['future', msg('Future')], ['under_1m', msg('Under 1 minute')], ['1m_to_15m', msg('1 to 15 minutes')],
+  ['15m_to_1h', msg('15 minutes to 1 hour')], ['1h_to_1d', msg('1 hour to 1 day')],
+  ['1d_to_7d', msg('1 to 7 days')], ['over_7d', msg('Over 7 days')], ['unknown', msg('Unknown')],
+]);
+const readinessLabels = new Map([
+  ['unknown', msg('Restore readiness unknown')],
+  ['backup_present_unverified', msg('Backup present. Restoration is unverified.')],
+  ['verified_restore', msg('A matching restore drill was verified')],
 ]);
 const reasonLabels = new Map([
-  ['mountinfo_open_failed', 'Kernel mount table could not be opened'],
-  ['mountinfo_access_denied', 'Access to the kernel mount table was denied'],
-  ['mountinfo_read_failed', 'Kernel mount table could not be read'],
-  ['mountinfo_too_large', 'Kernel mount table exceeded the capture size limit'],
-  ['mountinfo_empty', 'Kernel mount table was empty'],
-  ['mountinfo_line_too_long', 'A kernel mount table entry exceeded the capture size limit'],
-  ['mountinfo_parse_failed', 'ImpactGuard could not interpret the kernel mount records'],
-  ['mountinfo_partial', 'Some kernel mount table entries could not be used'],
-  ['storage_inventory_unavailable', 'Storage inventory unavailable for path verification'],
-  ['storage_path_limit', 'Storage path count exceeded the capture limit'],
-  ['storage_backing_unresolved', 'Some physical backing could not be verified'],
-  ['vm_manager_disabled', 'VM Manager disabled'],
-  ['vm_service_unreachable', 'VM service could not be reached'],
-  ['vm_discovery_timeout', 'VM discovery timed out'],
-  ['vm_discovery_failed', 'VM discovery failed'],
-  ['vm_inventory_too_large', 'VM inventory exceeded the capture limit'],
-  ['vm_no_domains', 'No VM domains were configured'],
-  ['vm_client_unavailable', 'VM discovery client unavailable'],
-  ['vm_access_denied', 'Access to the VM service was denied'],
+  ['mountinfo_open_failed', msg('Kernel mount table could not be opened')],
+  ['mountinfo_access_denied', msg('Access to the kernel mount table was denied')],
+  ['mountinfo_read_failed', msg('Kernel mount table could not be read')],
+  ['mountinfo_too_large', msg('Kernel mount table exceeded the capture size limit')],
+  ['mountinfo_empty', msg('Kernel mount table was empty')],
+  ['mountinfo_line_too_long', msg('A kernel mount table entry exceeded the capture size limit')],
+  ['mountinfo_parse_failed', msg('ImpactGuard could not interpret the kernel mount records')],
+  ['mountinfo_partial', msg('Some kernel mount table entries could not be used')],
+  ['storage_inventory_unavailable', msg('Storage inventory unavailable for path verification')],
+  ['storage_path_limit', msg('Storage path count exceeded the capture limit')],
+  ['storage_backing_unresolved', msg('Some physical backing could not be verified')],
+  ['vm_manager_disabled', msg('VM Manager disabled')],
+  ['vm_service_unreachable', msg('VM service could not be reached')],
+  ['vm_discovery_timeout', msg('VM discovery timed out')],
+  ['vm_discovery_failed', msg('VM discovery failed')],
+  ['vm_inventory_too_large', msg('VM inventory exceeded the capture limit')],
+  ['vm_no_domains', msg('No VM domains were configured')],
+  ['vm_client_unavailable', msg('VM discovery client unavailable')],
+  ['vm_access_denied', msg('Access to the VM service was denied')],
 ]);
 const coverageStateLabels = new Map([
-  ['complete', 'Complete coverage'], ['partial', 'Partial coverage'], ['unknown', 'Coverage unknown'],
+  ['complete', msg('Complete coverage')], ['partial', msg('Partial coverage')], ['unknown', msg('Coverage unknown')],
 ]);
 const captureStateLabels = new Map([
-  ['demo', 'Synthetic capture'], ['fresh', 'Fresh capture'], ['stale', 'Stale capture'], ['unknown', 'Capture freshness unknown'],
+  ['demo', msg('Synthetic capture')], ['fresh', msg('Fresh capture')], ['stale', msg('Stale capture')], ['unknown', msg('Capture freshness unknown')],
 ]);
 const findingSeverities = new Set(['info', 'warning', 'blocker']);
 const recoveryStates = new Set(['unknown', 'backup_present_unverified', 'verified_restore']);
@@ -119,19 +168,46 @@ export function safeCoverageReason(value) {
 }
 
 export function coverageReasonLabel(value) {
-  return value === 'multiple' ? 'Multiple recorded reasons' : reasonLabels.get(value);
+  if (value === 'multiple') return t('Multiple recorded reasons');
+  return reasonLabels.has(value) ? t(reasonLabels.get(value)) : undefined;
 }
 
 export function coverageSourceLabel(value) {
-  return coverageSourceLabels.get(value) ?? value;
+  return coverageSourceLabels.has(value) ? t(coverageSourceLabels.get(value)) : value;
 }
 
 export function coverageStateLabel(value) {
-  return coverageStateLabels.get(value) ?? coverageStateLabels.get('unknown');
+  return t(coverageStateLabels.get(value) ?? coverageStateLabels.get('unknown'));
 }
 
 export function captureStateLabel(value) {
-  return captureStateLabels.get(value) ?? captureStateLabels.get('unknown');
+  return t(captureStateLabels.get(value) ?? captureStateLabels.get('unknown'));
+}
+
+export function displayLabel(value) {
+  if (typeof value !== 'string') return value;
+  return displayLabels.has(value) ? t(displayLabels.get(value)) : value.replaceAll('_', ' ');
+}
+
+export function evidenceSourceLabel(value) {
+  return evidenceSourceLabels.has(value) ? t(evidenceSourceLabels.get(value)) : coverageSourceLabel(value);
+}
+
+export function readinessLabel(value) {
+  return t(readinessLabels.get(value) ?? readinessLabels.get('unknown'));
+}
+
+export function dateText(value, timeStyle = 'short') {
+  return date(value, {dateStyle: 'medium', timeStyle});
+}
+
+export function evidenceText(item) {
+  const when = item.age ? ageLabel(item.age) : dateText(item.observed_at);
+  return [evidenceSourceLabel(item.source), backendText(item.detail), when].filter(Boolean).join(' · ');
+}
+
+function ageLabel(value) {
+  return ageLabels.has(value) ? t(ageLabels.get(value)) : value;
 }
 
 export function coverageRows(value) {
@@ -218,7 +294,7 @@ export function buildReportExport(report, includeDetails = false) {
 }
 
 function markdownValue(value) {
-  const text = String(value ?? 'Unavailable').replace(/[\r\n\u2028\u2029]+/g, ' ');
+  const text = String(value ?? t('Unavailable')).replace(/[\r\n\u2028\u2029]+/g, ' ');
   const markers = text.match(/`+/g) ?? [];
   const delimiter = '`'.repeat(1 + markers.reduce((longest, marker) => Math.max(longest, marker.length), 0));
   return `${delimiter} ${text} ${delimiter}`;
@@ -226,55 +302,70 @@ function markdownValue(value) {
 
 export function reportMarkdown(report) {
   const row = (label, value) => `- ${label} · ${markdownValue(value)}`;
+  const resourceName = value => {
+    const match = report.redacted && /^Resource (\d+)$/.exec(value);
+    return match ? t('Resource {id}', {id: number(Number(match[1]))}) : value;
+  };
+  const sourceName = value => {
+    const match = report.redacted && /^Source (\d+)$/.exec(value);
+    return match ? t('Source {id}', {id: number(Number(match[1]))}) : coverageSourceLabel(value);
+  };
+  const formattedCount = value => Number.isFinite(value) ? number(value) : t('Unavailable');
   const scopeState = scopeCoverageState(report);
   const sections = [
-    '# ImpactGuard change impact',
+    `# ${t('ImpactGuard change impact')}`,
     '',
-    report.redacted ? 'Anonymized export' : 'Detailed export containing local topology',
+    report.redacted ? t('Anonymized export') : t('Detailed export containing local topology'),
     '',
-    ...(report.redacted ? [row('Capture age', report.capture_age)] : [row('Snapshot ID', report.snapshot_id), row('Collected', report.collected_at)]),
-    row('Capture freshness', report.capture_freshness ?? report.freshness),
-    row('Component', report.selected?.name),
-    row('Scenario', report.scenario),
-    row('Mechanism', report.assessment?.mechanism),
-    row('Risk assessment', report.risk),
-    row('Observed / inferred', `${report.observed_count} / ${report.inferred_count}`),
-    ...(scopeState ? [row('Scenario coverage', coverageStateLabel(scopeState))] : []),
+    ...(report.redacted ? [row(t('Capture age'), ageLabel(report.capture_age))] : [
+      row(t('Snapshot ID'), report.snapshot_id), row(t('Collected'), dateText(report.collected_at, 'medium') || report.collected_at),
+    ]),
+    row(t('Capture freshness'), displayLabel(report.capture_freshness ?? report.freshness)),
+    row(t('Component'), resourceName(report.selected?.name)),
+    row(t('Scenario'), displayLabel(report.scenario)),
+    row(t('Mechanism'), displayLabel(report.assessment?.mechanism)),
+    row(t('Risk assessment'), displayLabel(report.risk)),
+    row(t('Observed / inferred'), `${formattedCount(report.observed_count)} / ${formattedCount(report.inferred_count)}`),
+    ...(scopeState ? [row(t('Scenario coverage'), coverageStateLabel(scopeState))] : []),
     '',
-    '## Source coverage',
-    ...coverageRows(report.coverage).map(source => row(source.stale ? 'Stale source' : 'Source',
-      [source.source, source.status, source.age ?? source.observed_at, coverageReasonLabel(source.reason)].filter(Boolean).join(' · '))),
+    `## ${t('Source coverage')}`,
+    ...coverageRows(report.coverage).map(source => row(source.stale ? t('Stale source') : t('Source'),
+      [sourceName(source.source), displayLabel(source.status), source.age ? ageLabel(source.age) : dateText(source.observed_at),
+        coverageReasonLabel(source.reason)].filter(Boolean).join(' · '))),
     '',
-    '## Potential impact',
+    `## ${t('Potential impact')}`,
   ];
   for (const item of report.impacts ?? []) {
-    sections.push(row('Component', [item.name, item.classification, item.mechanism].filter(Boolean).join(' · ')));
-    const path = [...(item.path ?? [])];
+    sections.push(row(t('Component'), [resourceName(item.name), displayLabel(item.classification), displayLabel(item.mechanism)].filter(Boolean).join(' · ')));
+    const path = (item.path ?? []).map(resourceName);
     if (item.path_truncated) path.splice(-1, 0, '…');
-    if (path.length) sections.push(`  ${row('Path', path.join(' → '))}`);
+    if (path.length) sections.push(`  ${row(t('Path'), path.join(' → '))}`);
     for (const evidence of item.evidence ?? []) {
-      const detail = [evidence.source, evidence.detail, evidence.age ?? evidence.observed_at].filter(Boolean).join(' · ');
-      if (detail) sections.push(`  ${row('Evidence', detail)}`);
+      const detail = evidenceText(evidence);
+      if (detail) sections.push(`  ${row(t('Evidence'), detail)}`);
     }
   }
-  if (report.details_limited) sections.push('', 'Some impact detail is abbreviated. Counts include all discovered impacts.');
-  if (report.assessment?.manual_checks?.length || report.findings?.length) sections.push('', '## Preflight');
-  for (const check of report.assessment?.manual_checks ?? []) sections.push(row('Manual check', check));
+  if (report.details_limited) sections.push('', t('Some impact detail is abbreviated. Counts include all discovered impacts.'));
+  if (report.assessment?.manual_checks?.length || report.findings?.length) sections.push('', `## ${t('Preflight')}`);
+  for (const check of report.assessment?.manual_checks ?? []) sections.push(row(t('Manual check'), backendText(check)));
   for (const finding of report.findings ?? []) {
-    sections.push(row('Finding', [finding.rule_id, finding.severity, finding.check_status, finding.manual_action].filter(Boolean).join(' · ')));
+    sections.push(row(t('Finding'), [finding.rule_id, displayLabel(finding.severity), displayLabel(finding.check_status),
+      backendText(finding.manual_action)].filter(Boolean).join(' · ')));
     for (const item of finding.evidence ?? []) {
-      const detail = [item.source, item.detail, item.age ?? item.observed_at].filter(Boolean).join(' · ');
-      if (detail) sections.push(`  ${row('Evidence', detail)}`);
+      const detail = evidenceText(item);
+      if (detail) sections.push(`  ${row(t('Evidence'), detail)}`);
     }
   }
   if (report.recovery) {
-    sections.push('', '## Recovery checklist', row('Readiness', report.recovery.readiness));
-    if (report.recovery.basis) sections.push(row('Basis', report.recovery.basis));
-    for (const check of report.recovery.checks ?? []) sections.push(row('Manual check', check));
-    for (const [field, label] of [['restore_order', 'Prerequisite order'], ['unresolved_order', 'Order requires review'], ['external_prerequisites', 'External prerequisites']]) {
-      if (report.recovery[field]?.length) sections.push(row(label, report.recovery[field].join(' → ')));
+    sections.push('', `## ${t('Recovery checklist')}`, row(t('Readiness'), readinessLabel(report.recovery.readiness)));
+    if (report.recovery.basis) sections.push(row(t('Basis'), backendText(report.recovery.basis)));
+    for (const check of report.recovery.checks ?? []) sections.push(row(t('Manual check'), backendText(check)));
+    for (const [field, label] of [
+      ['restore_order', t('Prerequisite order')], ['unresolved_order', t('Order requires review')], ['external_prerequisites', t('External prerequisites')],
+    ]) {
+      if (report.recovery[field]?.length) sections.push(row(label, report.recovery[field].map(resourceName).join(' → ')));
     }
   }
-  for (const warning of report.warnings ?? []) sections.push(row('Warning', warning));
+  for (const warning of report.warnings ?? []) sections.push(row(t('Warning'), backendText(warning)));
   return `${sections.join('\n')}\n`;
 }

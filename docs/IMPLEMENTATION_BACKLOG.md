@@ -18,6 +18,7 @@
 
 ### IG-003 — UI architecture and accessibility
 - [x] Frontend modules, search and type filters, freshness alerts and expandable evidence.
+- [x] Follow the Unraid WebGUI language and bundle complete interface catalogs, full sentence templates, and locale-specific plural forms.
 - [x] Keyboard graph and directional list alternative. Chromium tests cover 320/768/1440 px.
 - [x] Chromium workflows and JavaScript-disabled fallback, using the browser protocol without an application dependency.
 - [x] Focus the map on one component, inspect evidence, highlight scenario paths, and browse categories from the same workspace.

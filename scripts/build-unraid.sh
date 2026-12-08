@@ -55,7 +55,8 @@ output=$(realpath -m -- "$output")
 source_dir=integrations/unraid7/web
 static_dir=internal/server/static
 template=integrations/unraid7/impactguard.plg.in
-for source in LICENSE "$template" "$static_dir/index.html" "$static_dir/impactguard.svg" "$static_dir/navigation.css" "$source_dir/ImpactGuard.page" "$source_dir/ImpactGuardNavigation.page" "$source_dir/api.php" "$source_dir/bridge.php"; do
+native_sources=("$source_dir/ImpactGuard.page" "$source_dir/ImpactGuardNavigation.page" "$source_dir/api.php" "$source_dir/bridge.php" "$source_dir/i18n.php")
+for source in LICENSE "$template" "$static_dir/index.html" "$static_dir/impactguard.svg" "$static_dir/navigation.css" "$static_dir/locales/manifest.json" "${native_sources[@]}"; do
     if [[ ! -f $source || -L $source ]]; then
         printf 'Missing or invalid package source: %s\n' "$source" >&2
         exit 1
@@ -73,9 +74,9 @@ trap cleanup EXIT
 files=$stage/files
 web=$files/usr/local/emhttp/plugins/impactguard
 libexec=$files/usr/local/libexec/impactguard
-mkdir -p -- "$web/assets/$version" "$libexec" "$files/install"
+mkdir -p -- "$web/assets/$version/locales" "$libexec" "$files/install"
 
-for source in "$source_dir/ImpactGuard.page" "$source_dir/ImpactGuardNavigation.page" "$source_dir/api.php" "$source_dir/bridge.php"; do
+for source in "${native_sources[@]}"; do
     # The WebGUI requires a literal LF around the .page header separator.
     sed 's/\r$//' "$source" > "$web/${source##*/}"
 done
@@ -91,6 +92,17 @@ for source in "${assets[@]}"; do
         exit 1
     fi
     install -m 0644 -- "$source" "$web/assets/$version/${source##*/}"
+done
+if [[ -L $static_dir/locales ]]; then
+    printf 'Invalid locale catalog directory.\n' >&2
+    exit 1
+fi
+for source in "$static_dir/locales/"*.json; do
+    if [[ ! -f $source || -L $source ]]; then
+        printf 'Missing or invalid locale catalog: %s\n' "$source" >&2
+        exit 1
+    fi
+    install -m 0644 -- "$source" "$web/assets/$version/locales/${source##*/}"
 done
 install -m 0644 -- "$static_dir/impactguard.svg" "$web/assets/$version/"
 install -m 0644 -- "$static_dir/index.html" "$libexec/index.html"

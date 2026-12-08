@@ -2,6 +2,7 @@ import {element} from './presentation.js';
 import {
   captureStateLabel, coverageReasonLabel, coverageSourceLabel, coverageStateLabel, safeCoverageReason, safeFindingRule,
 } from './explorer.js';
+import {msg, number, p, t} from './i18n.js';
 
 const maxOperations = 32;
 const environmentModes = ['demo', 'standalone', 'unraid'];
@@ -31,16 +32,16 @@ const inventoryFields = {
 };
 const qualityFields = ['isolated_nodes', 'duplicate_name_groups', 'edges_with_mixed_confidence', 'unknown_relations', 'missing_evidence_times'];
 const storageReasonLabels = new Map([
-  ['invalid_path', 'Invalid path'],
-  ['outside_managed_storage', 'Outside managed storage'],
-  ['volume_unverified', 'Disk or pool unverified'],
-  ['mount_table_unavailable', 'Mount table unavailable'],
-  ['mount_not_found', 'Mount not found'],
-  ['mount_scope_uncertain', 'Mount scope uncertain'],
-  ['mount_backing_mismatch', 'Mount backing mismatch'],
-  ['symlink', 'Symbolic link'],
-  ['path_metadata_unavailable', 'Path metadata unavailable'],
-  ['unknown', 'Unknown reason'],
+  ['invalid_path', msg('Invalid path')],
+  ['outside_managed_storage', msg('Outside managed storage')],
+  ['volume_unverified', msg('Disk or pool unverified')],
+  ['mount_table_unavailable', msg('Mount table unavailable')],
+  ['mount_not_found', msg('Mount not found')],
+  ['mount_scope_uncertain', msg('Mount scope uncertain')],
+  ['mount_backing_mismatch', msg('Mount backing mismatch')],
+  ['symlink', msg('Symbolic link')],
+  ['path_metadata_unavailable', msg('Path metadata unavailable')],
+  ['unknown', msg('Unknown reason')],
 ]);
 
 const versionPatterns = {
@@ -207,13 +208,24 @@ function browserEnvironment(root) {
   };
 }
 
-const modeLabels = new Map([['demo', 'Synthetic demo'], ['standalone', 'Standalone'], ['unraid', 'Unraid WebGUI']]);
+const modeLabels = new Map([['demo', msg('Synthetic demo')], ['standalone', msg('Standalone')], ['unraid', msg('Unraid WebGUI')]]);
 const operationLabels = new Map([
-  ['graph', 'Dependency snapshot'], ['status', 'Snapshot status'], ['impact', 'Impact analysis'],
-  ['refresh', 'Inventory refresh'], ['diagnostics', 'Server diagnostics'],
-  ['history', 'Saved snapshots'], ['compare', 'Snapshot comparison'],
+  ['graph', msg('Dependency snapshot')], ['status', msg('Snapshot status')], ['impact', msg('Impact analysis')],
+  ['refresh', msg('Inventory refresh')], ['diagnostics', msg('Server diagnostics')],
+  ['history', msg('Saved snapshots')], ['compare', msg('Snapshot comparison')],
 ]);
-const readable = value => String(value ?? 'unknown').replaceAll('_', ' ');
+const statusLabels = new Map([
+  ['available', msg('available')], ['absent', msg('absent')], ['rejected', msg('rejected')], ['invalid', msg('invalid')],
+  ['busy', msg('busy')], ['complete', msg('complete')], ['partial', msg('partial')], ['unavailable', msg('unavailable')], ['demo', msg('demo')],
+  ['succeeded', msg('succeeded')], ['failed', msg('failed')], ['in_progress', msg('in progress')],
+  ['ok', msg('ok')], ['warning', msg('warning')], ['http_error', msg('HTTP error')], ['network_error', msg('network error')],
+  ['invalid_response', msg('invalid response')], ['aborted', msg('aborted')], ['timed_out', msg('timed out')], ['snapshot_changed', msg('snapshot changed')],
+  ['under_1m', msg('under 1 minute')], ['1m_to_15m', msg('1 minute to 15 minutes')], ['15m_to_1h', msg('15 minutes to 1 hour')],
+  ['1h_to_1d', msg('1 hour to 1 day')], ['1d_to_7d', msg('1 day to 7 days')], ['over_7d', msg('over 7 days')], ['future', msg('future')],
+  ['under_100ms', msg('under 100 milliseconds')], ['100ms_to_1s', msg('100 milliseconds to 1 second')], ['1s_to_5s', msg('1 second to 5 seconds')],
+  ['5s_to_15s', msg('5 seconds to 15 seconds')], ['15s_to_30s', msg('15 seconds to 30 seconds')], ['over_30s', msg('over 30 seconds')],
+]);
+const readable = value => t(statusLabels.get(value) ?? msg('unknown'));
 
 function downloadBundle(root, content) {
   const url = URL.createObjectURL(new Blob([content], {type: 'application/json'}));
@@ -244,10 +256,11 @@ export function bindWorkspaceTabs(root, opened) {
     tab.disabled = false;
     tab.addEventListener('click', () => activate(tab));
     tab.addEventListener('keydown', event => {
+      const horizontalStep = getComputedStyle(root).direction === 'rtl' ? -1 : 1;
       const targets = {
-        ArrowRight: (index + 1) % tabs.length,
+        ArrowRight: (index + horizontalStep + tabs.length) % tabs.length,
         ArrowDown: (index + 1) % tabs.length,
-        ArrowLeft: (index + tabs.length - 1) % tabs.length,
+        ArrowLeft: (index - horizontalStep + tabs.length) % tabs.length,
         ArrowUp: (index + tabs.length - 1) % tabs.length,
         Home: 0,
         End: tabs.length - 1,
@@ -301,11 +314,11 @@ export function createDiagnostics(root, loadSupport) {
   function renderOperations() {
     requestList.replaceChildren();
     for (const event of recentOperations.slice(-5).reverse()) {
-      const details = [operationLabels.get(event.operation), readable(event.outcome), readable(event.duration)];
-      if (event.http_status) details.push(`HTTP ${event.http_status}`);
+      const details = [t(operationLabels.get(event.operation)), readable(event.outcome), readable(event.duration)];
+      if (event.http_status) details.push(t('HTTP {status}', {status: number(event.http_status, {useGrouping: false})}));
       requestList.append(element('li', details.join(' · ')));
     }
-    if (!requestList.children.length) requestList.append(element('li', 'No requests recorded yet.'));
+    if (!requestList.children.length) requestList.append(element('li', t('No requests recorded yet.')));
   }
 
   function render() {
@@ -315,47 +328,62 @@ export function createDiagnostics(root, loadSupport) {
     if (server) {
       const {environment, snapshot, inventory, history, discovery} = server;
       const {verified = 0, virtual_share: shareLevel = 0, missing = 0, unresolved = 0} = inventory.storage_resolution;
-      const possibleBacking = inventory.storage_possible_backing ? ` (${inventory.storage_possible_backing} with possible backing)` : '';
-      const storageCoverage = verified || shareLevel || missing || unresolved
-        ? `${verified} physically verified · ${shareLevel} share-level${possibleBacking} · ${missing} missing · ${unresolved} unresolved`
-        : '';
       const storageReasons = Object.entries(inventory.storage_unresolved_reasons ?? {}).map(([reason, total]) =>
-        `${storageReasonLabels.get(reason)} (${total})`);
+        t('{reason} ({count})', {reason: t(storageReasonLabels.get(reason)), count: number(total)}));
       const facts = [
-        ['Environment', modeLabels.get(environment.mode) ?? 'Unknown'],
-        ['ImpactGuard version', environment.plugin_version],
-        ['Unraid version', environment.unraid_version],
-        ['Snapshot', [captureStateLabel(snapshot.capture_freshness ?? snapshot.freshness), coverageStateLabel(snapshot.coverage_state),
+        [t('Environment'), t(modeLabels.get(environment.mode))],
+        [t('ImpactGuard version'), environment.plugin_version === 'unknown' ? t('unknown') : environment.plugin_version],
+        [t('Unraid version'), environment.unraid_version === 'unknown' ? t('unknown') : environment.unraid_version],
+        [t('Snapshot'), [captureStateLabel(snapshot.capture_freshness ?? snapshot.freshness), coverageStateLabel(snapshot.coverage_state),
           snapshot.state === 'available' ? '' : readable(snapshot.state)].filter(Boolean).join(' · ')],
-        ['Inventory', `${inventory.node_count} components · ${inventory.edge_count} dependencies`],
-        ...(storageCoverage ? [['Storage path coverage', storageCoverage]] : []),
-        ...(storageReasons.length ? [['Unresolved storage paths', storageReasons.join(' · ')]] : []),
-        ['History', history.state === 'available' ? `${history.snapshots} snapshots` : readable(history.state)],
-        ['Refresh history', discovery.attempts.length ? `${discovery.attempts.length} recorded attempts` : readable(discovery.journal_state)],
+        [t('Inventory'), [
+          p('{count} component', '{count} components', inventory.node_count),
+          p('{count} dependency', '{count} dependencies', inventory.edge_count),
+        ].join(' · ')],
       ];
+      if (verified || shareLevel || missing || unresolved) {
+        const shareCount = number(shareLevel);
+        facts.push([t('Storage path coverage'), [
+          t('{count} physically verified', {count: number(verified)}),
+          inventory.storage_possible_backing
+            ? t('{count} share-level ({possible} with possible backing)', {count: shareCount, possible: number(inventory.storage_possible_backing)})
+            : t('{count} share-level', {count: shareCount}),
+          t('{count} missing', {count: number(missing)}),
+          t('{count} unresolved', {count: number(unresolved)}),
+        ].join(' · ')]);
+      }
+      if (storageReasons.length) facts.push([t('Unresolved storage paths'), storageReasons.join(' · ')]);
+      facts.push(
+        [t('History'), history.state === 'available' ? p('{count} snapshot', '{count} snapshots', history.snapshots) : readable(history.state)],
+        [t('Refresh history'), discovery.attempts.length
+          ? p('{count} recorded attempt', '{count} recorded attempts', discovery.attempts.length)
+          : readable(discovery.journal_state)],
+      );
       for (const [label, value] of facts) {
         const fact = element('div');
         fact.append(element('dt', label), element('dd', value));
         summary.append(fact);
       }
       for (const row of server.coverage.slice(0, 16)) {
-        coverage.append(element('li', [coverageSourceLabel(row.source), row.status, row.stale ? 'retained stale data' : '',
+        coverage.append(element('li', [coverageSourceLabel(row.source), readable(row.status), row.stale ? t('retained stale data') : '',
           coverageReasonLabel(row.reason)].filter(Boolean).join(' · ')));
       }
-      if (server.coverage.length > 16) coverage.append(element('li', 'Additional coverage is available in the support file.'));
+      if (server.coverage.length > 16) coverage.append(element('li', t('Additional coverage is available in the support file.')));
       for (const attempt of discovery.attempts.slice(0, 5)) {
         const item = element('li', [attempt.outcome, attempt.age, attempt.duration].map(readable).join(' · '));
         const reasons = attempt.sources.filter(row => row.reason);
         if (reasons.length) {
           const list = element('ul');
-          for (const row of reasons) list.append(element('li', `${coverageSourceLabel(row.source)} · ${coverageReasonLabel(row.reason)}`));
+          for (const row of reasons) {
+            list.append(element('li', [coverageSourceLabel(row.source), coverageReasonLabel(row.reason)].join(' · ')));
+          }
           item.append(list);
         }
         captures.append(item);
       }
     }
-    if (!coverage.children.length) coverage.append(element('li', 'Collector coverage is unavailable.'));
-    if (!captures.children.length) captures.append(element('li', 'No refresh attempts are available.'));
+    if (!coverage.children.length) coverage.append(element('li', t('Collector coverage is unavailable.')));
+    if (!captures.children.length) captures.append(element('li', t('No refresh attempts are available.')));
     renderOperations();
     updatePreview();
   }
@@ -376,7 +404,7 @@ export function createDiagnostics(root, loadSupport) {
     needsReload = false;
     reload.disabled = true;
     download.disabled = true;
-    status.textContent = 'Loading diagnostics…';
+    status.textContent = t('Loading diagnostics…');
     const started = performance.now();
     try {
       server = projectDiagnosticSummary(await loadSupport(AbortSignal.timeout(10_000)));
@@ -389,8 +417,8 @@ export function createDiagnostics(root, loadSupport) {
       reload.disabled = false;
       download.disabled = false;
       status.textContent = server
-        ? 'The support file is ready to preview or download.'
-        : 'Server diagnostics are unavailable. You can still download the browser diagnostics.';
+        ? t('The support file is ready to preview or download.')
+        : t('Server diagnostics are unavailable. You can still download the browser diagnostics.');
       render();
       if (needsReload && !panel.hidden) void load();
     }

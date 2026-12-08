@@ -139,7 +139,7 @@ html:not(:where(.Theme--white, .Theme--black, .Theme--azure, .Theme--gray)) #imp
 }
 #impactguard-app :is(h1, h2, p, li, small, strong, span) { overflow-wrap: anywhere; }
 
-#impactguard-app .sidebar { background: var(--ig-inset); border-right: 1px solid var(--ig-border); padding: 27px 16px; }
+#impactguard-app .sidebar { background: var(--ig-inset); border-inline-end: 1px solid var(--ig-border); padding: 27px 16px; }
 #impactguard-app .brand { display: flex; align-items: center; gap: 8px; padding: 4px 3px 18px; border-bottom: 1px solid var(--ig-border); }
 #impactguard-app .brand strong { font-size: 16px; white-space: nowrap; }
 #impactguard-app .mark {
@@ -472,7 +472,7 @@ html:not(:where(.Theme--white, .Theme--black, .Theme--azure, .Theme--gray)) #imp
   display: inline-block;
   border: 1px solid var(--ig-control-border);
   border-radius: 5px;
-  margin-left: 4px;
+  margin-inline-start: 4px;
   padding: 2px 6px;
   color: var(--ig-muted);
   font-size: 12px;
@@ -547,7 +547,7 @@ html:not(:where(.Theme--white, .Theme--black, .Theme--azure, .Theme--gray)) #imp
 }
 @media (max-width: 700px) {
   #impactguard-app { display: block; }
-  #impactguard-app .sidebar { padding: 10px 12px; border-right: 0; }
+  #impactguard-app .sidebar { padding: 10px 12px; border-inline-end: 0; }
   #impactguard-app .brand { padding: 0; border-bottom: 0; }
   #impactguard-app .sidebar .workspace { display: none; }
   #impactguard-app .workspace-tabs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }

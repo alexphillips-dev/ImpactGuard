@@ -99,6 +99,8 @@ async function launchBrowser(t) {
     if (result.exceptionDetails) throw new Error(result.exceptionDetails.exception?.description ?? result.exceptionDetails.text);
     return result.result.value;
   }
+  const userAgent = await evaluate('navigator.userAgent');
+  await cdp('Emulation.setUserAgentOverride', {userAgent, acceptLanguage: 'en-US'});
   return {cdp, evaluate, runtimeErrors};
 }
 
@@ -155,13 +157,18 @@ function json(response, data, status = 200, headers = {}) {
 
 const browserAssets = new Set([
   '/app.js', '/explorer.js', '/presentation.js', '/diagnostics.js', '/map.js', '/map-model.js', '/map-viewport.js',
-  '/comparison.js', '/styles.css',
+  '/comparison.js', '/backend-text.js', '/i18n.js', '/styles.css',
 ]);
+const localeManifest = JSON.parse(await readFile(new URL('locales/manifest.json', assets), 'utf8'));
+const localeAssets = new Set(['/locales/manifest.json',
+  ...Object.values(localeManifest).map(({tag}) => `/locales/${tag}.json`)]);
 
 async function serveBrowserAsset(pathname, response) {
-  if (!browserAssets.has(pathname)) return false;
+  const isLocale = localeAssets.has(pathname);
+  if (!isLocale && !browserAssets.has(pathname)) return false;
   const body = await readFile(new URL(pathname.slice(1), assets));
-  response.writeHead(200, {'Content-Type': pathname.endsWith('.css') ? 'text/css' : 'text/javascript'});
+  const contentType = isLocale ? 'application/json' : pathname.endsWith('.css') ? 'text/css' : 'text/javascript';
+  response.writeHead(200, {'Content-Type': `${contentType}; charset=utf-8`});
   response.end(body);
   return true;
 }
@@ -554,7 +561,7 @@ test('impact explorer works with Chromium and the native gateway contract', {tim
           const publish = () => {
             refreshCount += 1;
             snapshotID = (10 + refreshCount).toString(16).repeat(64);
-            return json(response, refreshCount === 1 ? {status: 'ok'} : {status: 'ok', warning: 'History could not be saved.'});
+            return json(response, refreshCount === 1 ? {status: 'ok'} : {status: 'ok', warning: 'Inventory refreshed. The history copy could not be saved.'});
           };
           if (refreshRequests === 1) {
             releaseStartupRefresh = publish;
@@ -690,7 +697,7 @@ test('impact explorer works with Chromium and the native gateway contract', {tim
   assert.doesNotMatch(summaryText, new RegExp(diagnosticsSecret));
   assert.match(await state("document.querySelector('#diagnostic-coverage').textContent"), /Docker.*partial.*stale/);
   assert.match(await state("document.querySelector('#diagnostic-coverage').textContent"), /VM Manager disabled/);
-  assert.match(await state("document.querySelector('#diagnostic-captures').textContent"), /partial.*100ms to 1s/);
+  assert.match(await state("document.querySelector('#diagnostic-captures').textContent"), /partial.*100 milliseconds to 1 second/);
   assert.match(await state("document.querySelector('#diagnostic-captures').textContent"), /VM discovery timed out.*No VM domains were configured/);
   await cdp('Emulation.setDeviceMetricsOverride', {width: 320, height: 900, deviceScaleFactor: 1, mobile: false});
   assert.equal(await state("document.querySelector('#diagnostics-tab').getBoundingClientRect().width > 0"), true);
@@ -831,7 +838,7 @@ test('impact explorer works with Chromium and the native gateway contract', {tim
   await until(() => refreshCount === 2, 'Manual refresh did not submit a second CSRF-protected capture');
   await waitFor("document.querySelector('#selected-badge').textContent.includes('Literal service')", 'Refresh did not reload and analyze the snapshot');
   assert.match(await state("document.querySelector('#coverage-status').textContent"), /incomplete/i);
-  assert.match(await state("document.querySelector('#coverage-status').textContent"), /History could not be saved/);
+  assert.match(await state("document.querySelector('#coverage-status').textContent"), /history copy could not be saved/);
   assert.match(await state("document.querySelector('#snapshot-freshness').textContent"), /^Fresh capture · Partial coverage/);
   const readsAfterRefresh = diagnosticReads;
   await evaluate("document.querySelector('#diagnostics-tab').click()");
@@ -944,6 +951,171 @@ test('impact explorer works with Chromium and the native gateway contract', {tim
     const {outerHTML} = await cdp('DOM.getOuterHTML', {nodeId: root.nodeId});
     return outerHTML.includes('<noscript><p class="state-notice">Enable JavaScript');
   }, 'No-script fallback is absent');
+  assert.deepEqual(runtimeErrors, []);
+});
+
+test('browser and Unraid locales drive the live workspace while diagnostics JSON stays stable', {timeout: 45_000}, async t => {
+  const html = await readFile(new URL('index.html', assets), 'utf8');
+  const name = `${hostileName} {kind}`;
+  const workload = {...second, name};
+  const dependent = {id: 'service:example', kind: 'service', name: 'Example service'};
+  const prerequisite = {...edge, from: dependent.id, to: workload.id, relation: 'requires'};
+  const graph = {...initialGraph, nodes: [first, workload, dependent], edges: [edge, prerequisite]};
+  const snapshotID = 'f'.repeat(64);
+  const timing = {
+    ...diagnosticSummary.discovery.attempts[0],
+    duration: '15s_to_30s',
+  };
+  const summary = {...diagnosticSummary, discovery: {...diagnosticSummary.discovery, attempts: [timing]}};
+  const historyWarning = 'Inventory refreshed. The history copy could not be saved.';
+  let refreshWarning = historyWarning;
+  const server = createServer(async (request, response) => {
+    try {
+      const url = new URL(request.url, 'http://localhost');
+      if (await serveBrowserAsset(url.pathname, response)) return;
+      if (url.pathname === '/localized' || url.pathname === '/localized-native') {
+        const requested = url.searchParams.get('locale') ?? '';
+        const page = url.pathname === '/localized-native'
+          ? nativePage(html).replace('data-locale=""', `data-locale="${/^[A-Za-z_-]{0,12}$/.test(requested) ? requested : ''}"`)
+          : html;
+        response.writeHead(200, {'Content-Type': 'text/html; charset=utf-8', 'Content-Security-Policy': "default-src 'self'; object-src 'none'"});
+        return response.end(page);
+      }
+      const route = url.pathname === '/gateway' ? url.searchParams.get('route') : url.pathname.slice('/api/v1/'.length);
+      switch (route) {
+        case 'refresh':
+          return json(response, {status: 'ok', warning: refreshWarning});
+        case 'graph':
+          return json(response, graph, 200, {'X-ImpactGuard-Snapshot-ID': snapshotID});
+        case 'status':
+          return json(response, {snapshot_id: snapshotID, freshness: 'fresh', capture_freshness: 'fresh', collected_at: capture, coverage});
+        case 'impact': {
+          const selected = graph.nodes.find(node => node.id === url.searchParams.get('node'));
+          const traces = selected === first ? [[workload, [edge]], [dependent, [prerequisite, edge]]] : [[dependent, [prerequisite]]];
+          const impacts = traces.map(([node, hops]) => ({
+            ...node,
+            classification: 'observed',
+            depth: hops.length,
+            path: [node.id, ...hops.map(hop => hop.to)],
+            hops,
+            evidence: edge.evidence,
+          }));
+          return json(response, {
+            selected, impacts, observed_count: impacts.length, inferred_count: 0,
+            scenario: url.searchParams.get('scenario'), collected_at: capture, snapshot_id: snapshotID,
+            freshness: 'fresh', capture_freshness: 'fresh', coverage, risk: 'low', risk_score: 0,
+          });
+        }
+        case 'diagnostics':
+          return json(response, summary);
+        default:
+          return response.writeHead(404).end();
+      }
+    } catch {
+      response.destroy();
+    }
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => {
+    server.close();
+    server.closeAllConnections();
+  });
+
+  const {cdp, evaluate, runtimeErrors} = await launchBrowser(t);
+  const address = `http://127.0.0.1:${server.address().port}`;
+  const userAgent = await evaluate('navigator.userAgent');
+  const cases = [
+    {requested: '', browser: 'fr-FR', locale: 'en-US', dir: 'ltr'},
+    {requested: 'fr_FR', browser: 'ar', locale: 'fr-FR', dir: 'ltr'},
+    {requested: 'ar', browser: 'fr-FR', locale: 'ar', dir: 'rtl'},
+    {browser: 'pl', locale: 'pl-PL', dir: 'ltr'},
+    {browser: 'id', locale: 'id-ID', dir: 'ltr'},
+  ];
+  const byId = id => `document.getElementById(${JSON.stringify(id)})`;
+  const read = id => evaluate(`${byId(id)}.textContent.trim()`);
+  const click = id => evaluate(`${byId(id)}.click()`);
+  const clean = value => value.replace(/[\u2066-\u2069]/gu, '');
+  let baseline;
+  for (const {requested, browser, locale, dir} of cases) {
+    const native = requested !== undefined;
+    const catalog = JSON.parse(await readFile(new URL(`locales/${locale}.json`, assets), 'utf8'));
+    const msg = source => catalog.messages[source];
+    const analysis = async count => {
+      const key = 'Analysis complete. {count} potentially affected components.';
+      const form = new Intl.PluralRules(locale).select(count);
+      const expected = catalog.plurals[key][form].replace('{count}', new Intl.NumberFormat(locale).format(count));
+      await until(async () => clean(await read('results-status')) === expected, `${locale} did not render the analysis plural form for ${count}`);
+    };
+    await cdp('Emulation.setUserAgentOverride', {userAgent, acceptLanguage: browser});
+    const path = native ? `/localized-native?locale=${encodeURIComponent(requested)}` : '/localized';
+    await cdp('Page.navigate', {url: address + path});
+    await until(async () => await read('selected-badge') === first.name, `${locale} did not finish the initial analysis`);
+    assert.equal(await evaluate('navigator.languages[0]'), browser);
+    assert.deepEqual(await evaluate(`(() => {
+      const root = ${byId('impactguard-app')};
+      return [root.lang, root.dir, getComputedStyle(root).direction, document.documentElement.lang, document.documentElement.dir];
+    })()`), [locale, dir, dir, native ? 'en' : locale, native ? '' : dir]);
+    assert.equal(await read('explorer-tab'), msg('Dependency Map'));
+    assert.equal(await read('mode'), msg('Read-only snapshot'));
+    const sidebarLabel = await evaluate("document.querySelector('.sidebar').getAttribute('aria-label')");
+    assert.equal(sidebarLabel, msg('About ImpactGuard'));
+    if (locale !== 'en-US') {
+      assert.notEqual(await read('explorer-tab'), 'Dependency Map');
+      assert.notEqual(sidebarLabel, 'About ImpactGuard');
+    }
+    await analysis(2);
+
+    if (locale === 'fr-FR') {
+      assert.ok((await read('coverage-status')).includes(msg(historyWarning)));
+      refreshWarning = diagnosticsSecret;
+      await click('refresh');
+      await until(async () => (await read('coverage-status')).includes(msg('Inventory refreshed with a warning.')), 'French refresh did not render the safe fallback');
+      assert.doesNotMatch(await read('coverage-status'), new RegExp(diagnosticsSecret));
+      refreshWarning = historyWarning;
+    }
+
+    assert.equal(await evaluate(`Array.from(${byId('component')}.options).find(option => option.value === ${JSON.stringify(workload.id)}).textContent.includes(${JSON.stringify(name)})`), true);
+    assert.equal(await evaluate("Boolean(document.querySelector('#impactguard-app img[src=\"x\"], #impactguard-app b'))"), false);
+    await evaluate(`(() => {
+      const choose = ${byId('component')};
+      choose.value = ${JSON.stringify(workload.id)};
+      choose.dispatchEvent(new Event('change'));
+    })()`);
+    assert.equal(await read('results-status'), msg('Run an impact analysis for the selected component.'));
+    await click('run');
+    await until(async () => await read('selected-badge') === name, `${locale} changed the literal component name`);
+    await analysis(1);
+
+    if (dir === 'rtl') {
+      await evaluate(`(() => {
+        const tab = ${byId('explorer-tab')};
+        tab.focus();
+        tab.dispatchEvent(new KeyboardEvent('keydown', {key: 'ArrowLeft', bubbles: true, cancelable: true}));
+      })()`);
+      assert.equal(await evaluate('document.activeElement.id'), 'diagnostics-tab');
+    } else {
+      await click('diagnostics-tab');
+    }
+    await until(async () => await read('diagnostic-status') === msg('The support file is ready to preview or download.'),
+      `${locale} did not finish loading diagnostics`);
+    const captures = await read('diagnostic-captures');
+    assert.ok(captures.includes(msg('15 seconds to 30 seconds')));
+    if (locale === 'fr-FR') {
+      assert.match(captures, /secondes/iu);
+      assert.doesNotMatch(captures, /\bans\b/iu);
+    }
+    assert.equal(await read('diagnostic-reload'), msg('Reload diagnostics'));
+    const preview = await read('diagnostic-preview');
+    const bundle = JSON.parse(preview);
+    assert.equal(bundle.sanitized, true);
+    assert.equal(bundle.server.discovery.attempts[0].duration, timing.duration);
+    assert.ok(bundle.browser.operations.some(event => event.operation === 'impact' && event.outcome === 'ok'));
+    assert.doesNotMatch(preview, /PRIVATE_DIAGNOSTIC_SENTINEL|<img|\{kind\}|\/private\/snapshots|container:db/);
+    if (!baseline) baseline = bundle;
+    assert.deepEqual(bundle.server, baseline.server);
+    assert.deepEqual(bundle.browser.scenario, baseline.browser.scenario);
+  }
   assert.deepEqual(runtimeErrors, []);
 });
 

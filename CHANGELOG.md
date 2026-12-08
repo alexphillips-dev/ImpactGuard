@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026.12.08.12 — Unraid WebGUI language support
+
+ImpactGuard follows Unraid’s language setting across the dependency map, reports, comparisons, and diagnostics. See the [release notes](docs/releases/2026.12.08.12.md).
+
 ## 2026.12.08.11 — Single-line labels on dependency diagram cards
 
 Diagram cards extend to the right to fit the full storage path or component name on one line. See the [release notes](docs/releases/2026.12.08.11.md).

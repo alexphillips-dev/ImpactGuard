@@ -1,7 +1,10 @@
+import {backendText} from './backend-text.js';
+import {displayLabel} from './explorer.js';
+import {t, p} from './i18n.js';
 import {dateText, element, kindLabel} from './presentation.js';
 
 const snapshotID = /^[0-9a-f]{64}$/;
-const changeLabels = {added: 'Added', removed: 'Removed', modified: 'Changed'};
+const changeLabels = {added: t('Added'), removed: t('Removed'), modified: t('Changed')};
 
 export function createSnapshotComparison(root, {request, selectComponent}) {
   const toggle = root.querySelector('#comparison-toggle');
@@ -35,9 +38,9 @@ export function createSnapshotComparison(root, {request, selectComponent}) {
     } catch (error) {
       if (activeRequest === current) {
         results.replaceChildren();
-        status.textContent = error.status === 401 || error.status === 403 ? 'Sign in to Unraid again to access snapshot history.'
-          : error.status === 404 ? 'Snapshot history or one of the selected captures is unavailable. Reload the history.'
-          : 'Could not load saved snapshot data. Reload the history to try again.';
+        status.textContent = error.status === 401 || error.status === 403 ? t('Sign in to Unraid again to access snapshot history.')
+          : error.status === 404 ? t('Snapshot history or one of the selected captures is unavailable. Reload the history.')
+          : t('Could not load saved snapshot data. Reload the history to try again.');
       }
     } finally {
       clearTimeout(timer);
@@ -51,7 +54,7 @@ export function createSnapshotComparison(root, {request, selectComponent}) {
 
   async function loadHistory() {
     if (panel.hidden || !native) return;
-    await perform('Loading saved snapshots…', async (signal, isCurrent) => {
+    await perform(t('Loading saved snapshots…'), async (signal, isCurrent) => {
       const listing = await request('history', {}, signal);
       if (!isCurrent()) return;
       if (!Array.isArray(listing?.snapshots)) throw new Error('Invalid snapshot listing');
@@ -62,7 +65,10 @@ export function createSnapshotComparison(root, {request, selectComponent}) {
         .map(entry => [entry.id, entry]));
       for (const select of [base, target]) {
         select.replaceChildren(...[...entries.values()].map(entry => new Option(
-          [dateText(entry.collected_at, 'medium') || 'Capture time unavailable', entry.incomplete ? 'Partial coverage' : 'Complete coverage'].join(' · '), entry.id,
+          t('{date} · {coverage}', {
+            date: dateText(entry.collected_at, 'medium') || t('Capture time unavailable'),
+            coverage: entry.incomplete ? t('Partial coverage') : t('Complete coverage'),
+          }), entry.id,
         )));
       }
       target.value = entries.has(after) ? after : target.options[0]?.value ?? '';
@@ -70,9 +76,11 @@ export function createSnapshotComparison(root, {request, selectComponent}) {
         : [...base.options].find(option => option.value !== target.value)?.value ?? '';
       if (before !== base.value || after !== target.value) results.replaceChildren();
       const count = entries.size;
-      const message = count >= 2 ? `${count} captures available for comparison.` : 'Compare two captures after this server has saved enough snapshot history.';
-      const unavailable = Number.isInteger(listing.unavailable) && listing.unavailable > 0 ? ` ${listing.unavailable} stored captures could not be read.` : '';
-      status.textContent = message + unavailable;
+      const message = count >= 2 ? p('{count} capture available for comparison.', '{count} captures available for comparison.', count)
+        : t('Compare two captures after this server has saved enough snapshot history.');
+      const unavailable = Number.isInteger(listing.unavailable) && listing.unavailable > 0
+        ? p('{count} stored capture could not be read.', '{count} stored captures could not be read.', listing.unavailable) : '';
+      status.textContent = unavailable ? t('{message} {warning}', {message, warning: unavailable}) : message;
     });
   }
 
@@ -80,7 +88,7 @@ export function createSnapshotComparison(root, {request, selectComponent}) {
     panel.hidden = !open;
     toggle.setAttribute('aria-expanded', String(open));
     if (open && native) void loadHistory();
-    if (open && !native) status.textContent = 'Saved snapshot comparison is available in Unraid.';
+    if (open && !native) status.textContent = t('Saved snapshot comparison is available in Unraid.');
     if (!open) {
       activeRequest?.abort();
       activeRequest = undefined;
@@ -92,21 +100,24 @@ export function createSnapshotComparison(root, {request, selectComponent}) {
   function resourceName(report, id) {
     const resources = report.resource_names;
     const entry = resources && Object.hasOwn(resources, id) ? resources[id] : null;
-    return typeof entry?.name === 'string' && entry.name ? entry.name : 'Component details unavailable';
+    return typeof entry?.name === 'string' && entry.name ? entry.name : t('Component details unavailable');
   }
 
   function renderChanges(report) {
-    const sections = [element('p', `${report.resource_change_count ?? report.resources.length} component changes · ${report.dependency_change_count ?? report.dependencies.length} relationship changes`)];
+    const components = p('{count} component change', '{count} component changes', report.resource_change_count ?? report.resources.length);
+    const relationships = p('{count} relationship change', '{count} relationship changes', report.dependency_change_count ?? report.dependencies.length);
+    const sections = [element('p', t('{components} · {relationships}', {components, relationships}))];
     for (const warning of Array.isArray(report.warnings) ? report.warnings : []) {
-      if (typeof warning === 'string') sections.push(element('p', warning, 'state-notice'));
+      if (typeof warning === 'string') sections.push(element('p', backendText(warning), 'state-notice'));
     }
     const suppressed = (report.suppressed_removed_resources ?? 0) + (report.suppressed_removed_dependencies ?? 0);
     if (Number.isInteger(suppressed) && suppressed > 0) {
-      sections.push(element('p', `${suppressed} previously captured items could not be confirmed as removed.`));
+      sections.push(element('p', p('{count} previously captured item could not be confirmed as removed.',
+        '{count} previously captured items could not be confirmed as removed.', suppressed)));
     }
-    if (report.details_limited === true) sections.push(element('p', 'The comparison shows a limited number of changes. The totals include all detected changes.'));
+    if (report.details_limited === true) sections.push(element('p', t('The comparison shows a limited number of changes. The totals include all detected changes.')));
 
-    for (const [label, changes] of [['Components', report.resources], ['Relationships', report.dependencies]]) {
+    for (const [label, changes] of [[t('Components'), report.resources], [t('Relationships'), report.dependencies]]) {
       if (!changes.length) continue;
       const section = element('section', undefined, 'comparison-change-group');
       const list = element('ul');
@@ -114,19 +125,21 @@ export function createSnapshotComparison(root, {request, selectComponent}) {
         if (!change || !Object.hasOwn(changeLabels, change.change)) continue;
         const item = element('li');
         const relationship = typeof change.relation === 'string';
-        const name = relationship ? `${resourceName(report, change.from)} → ${resourceName(report, change.to)} · ${kindLabel(change.relation)}`
-          : resourceName(report, change.id);
-        item.append(element('strong', changeLabels[change.change]), document.createTextNode(` ${name}`));
-        if (relationship && ['observed', 'inferred'].includes(change.confidence)) {
-          item.append(document.createTextNode(` · ${change.confidence}`));
-        }
+        let name;
+        if (relationship) {
+          const values = {from: resourceName(report, change.from), to: resourceName(report, change.to), relation: kindLabel(change.relation)};
+          name = ['observed', 'inferred'].includes(change.confidence)
+            ? t('{from} → {to} · {relation} · {confidence}', {...values, confidence: displayLabel(change.confidence)})
+            : t('{from} → {to} · {relation}', values);
+        } else name = resourceName(report, change.id);
+        item.textContent = t('{change} {name}', {change: changeLabels[change.change], name});
         const id = relationship ? change.from : change.id;
         if (selectComponent.available(id)) {
-          const button = element('button', 'Show on map', 'secondary');
+          const button = element('button', t('Show on map'), 'secondary');
           button.type = 'button';
           button.addEventListener('click', () => {
             if (!selectComponent.available(id)) {
-              status.textContent = 'This component is unavailable in the current dependency map.';
+              status.textContent = t('This component is unavailable in the current dependency map.');
               return;
             }
             setOpen(false);
@@ -139,7 +152,7 @@ export function createSnapshotComparison(root, {request, selectComponent}) {
       section.append(element('h3', label), list);
       sections.push(section);
     }
-    if (!report.resources.length && !report.dependencies.length) sections.push(element('p', 'No configuration changes were detected between these captures.'));
+    if (!report.resources.length && !report.dependencies.length) sections.push(element('p', t('No configuration changes were detected between these captures.')));
     results.replaceChildren(...sections);
   }
 
@@ -148,7 +161,7 @@ export function createSnapshotComparison(root, {request, selectComponent}) {
   for (const select of [base, target]) {
     select.addEventListener('change', () => {
       results.replaceChildren();
-      status.textContent = base.value === target.value ? 'Choose two different snapshots.' : 'Ready to compare.';
+      status.textContent = base.value === target.value ? t('Choose two different snapshots.') : t('Ready to compare.');
       updateControls();
     });
   }
@@ -156,13 +169,13 @@ export function createSnapshotComparison(root, {request, selectComponent}) {
     const pair = {base: base.value, target: target.value};
     if (!snapshotID.test(pair.base) || !snapshotID.test(pair.target) || pair.base === pair.target) return;
     results.replaceChildren();
-    void perform('Comparing snapshots…', async (signal, isCurrent) => {
+    void perform(t('Comparing snapshots…'), async (signal, isCurrent) => {
       const report = await request('compare', pair, signal);
       if (!isCurrent()) return;
       if (report?.base_snapshot_id !== pair.base || report.snapshot_id !== pair.target ||
           !Array.isArray(report.resources) || !Array.isArray(report.dependencies)) throw new Error('Invalid comparison report');
       renderChanges(report);
-      status.textContent = 'Snapshot comparison ready.';
+      status.textContent = t('Snapshot comparison ready.');
     });
   });
   updateControls();

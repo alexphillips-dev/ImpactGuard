@@ -9,32 +9,37 @@ Markdown="false"
 require_once '/usr/local/emhttp/plugins/impactguard/bridge.php';
 
 if (!ig_has_webgui_session()) {
-    echo '<p>Sign in to Unraid to access ImpactGuard.</p>';
+    echo '<p>' . ig_escape(ig_t('Sign in to Unraid to access ImpactGuard.')) . '</p>';
     return;
 }
 // The WebGUI resolves old bookmarks by basename even after the menu moves.
 if (($task ?? '') === 'Settings') {
-    echo '<p>ImpactGuard has moved. <a href="/ImpactGuard">Open the ImpactGuard tab</a>.</p>';
+    $igOpenLink = '<a href="/ImpactGuard">' . ig_escape(ig_t('Open the ImpactGuard tab')) . '</a>';
+    echo '<p>' . str_replace('{openLink}', $igOpenLink, ig_escape(ig_t('ImpactGuard has moved. {openLink}.'))) . '</p>';
     return;
 }
 $igIndex = @file_get_contents(IG_INDEX, false, null, 0, 1048576);
-$igVersion = trim((string) @file_get_contents('/usr/local/libexec/impactguard/version', false, null, 0, 32));
+$igVersion = ig_installed_version();
 if (!is_string($igIndex) || preg_match('/<body\b[^>]*>([\s\S]*?)<\/body>/i', $igIndex, $igBody) !== 1 ||
-    preg_match('/^[0-9]{4}\.[0-9]{2}\.[0-9]{2}\.[0-9]{2}$/D', $igVersion) !== 1) {
-    echo '<p>ImpactGuard could not load its installed interface.</p>';
+    $igVersion === '') {
+    echo '<p>' . ig_escape(ig_t('ImpactGuard could not load its installed interface.')) . '</p>';
     return;
 }
 $igToken = $var['csrf_token'] ?? '';
 $igApi = IG_WEB_ROOT . '/api.php';
-$igEscapedToken = htmlspecialchars(is_string($igToken) ? $igToken : '', ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+$igEscapedToken = ig_escape(is_string($igToken) ? $igToken : '');
 // Dynamix provides the active theme to native pages through its layout.
 $igTheme = $theme ?? '';
 $igTheme = in_array($igTheme, ['black', 'white', 'azure', 'gray'], true) ? $igTheme : '';
-$igMarkup = strtr($igBody[1], [
+$igLocale = ig_locale();
+$igTag = ig_escape($igLocale['tag']);
+$igMarkup = strtr(ig_localize_markup($igBody[1]), [
     'data-api-gateway=""' => 'data-api-gateway="' . $igApi . '"',
     'data-refresh-action=""' => $igEscapedToken !== '' ? 'data-refresh-action="' . $igApi . '?route=refresh"' : 'data-refresh-action=""',
     'data-csrf-token=""' => 'data-csrf-token="' . $igEscapedToken . '"',
     'data-unraid-theme=""' => 'data-unraid-theme="' . $igTheme . '"',
+    'data-locale=""' => 'data-locale="' . $igTag . '" lang="' . $igTag . '" dir="' . $igLocale['direction'] . '"',
+    'data-i18n-rendered=""' => 'data-i18n-rendered="true"',
 ]);
 $igAssets = IG_WEB_ROOT . '/assets/' . $igVersion;
 ?>

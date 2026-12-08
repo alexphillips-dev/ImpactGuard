@@ -1,3 +1,5 @@
+import {locale} from './i18n.js';
+
 const laneGap = 56;
 const rowHeight = 68;
 export const minCardWidth = 174;
@@ -7,10 +9,10 @@ export function edgeKey(edge) {
   return JSON.stringify([edge.from, edge.to, edge.relation, edge.confidence]);
 }
 
-const names = new Intl.Collator(undefined, {numeric: true, sensitivity: 'base'});
+const names = new Intl.Collator(locale, {numeric: true, sensitivity: 'base'});
 
 export function compareNodes(a, b) {
-  return names.compare(a.name, b.name) || names.compare(a.kind, b.kind) || a.id.localeCompare(b.id);
+  return names.compare(a.name, b.name) || names.compare(a.kind, b.kind) || a.id.localeCompare(b.id, 'en');
 }
 
 function matchingEdge(edge, filter) {

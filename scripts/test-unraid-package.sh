@@ -10,6 +10,7 @@ output=${1:-$root}
 
 python3 - "$output" "$root" <<'PY'
 import hashlib
+import json
 import re
 import struct
 import subprocess
@@ -77,12 +78,30 @@ expected = {
     f"{web}/ImpactGuardNavigation.page",
     f"{web}/api.php",
     f"{web}/bridge.php",
+    f"{web}/i18n.php",
 }
 assets_dir = f"{web}/assets/{version}"
 static_assets = {asset for asset in static.iterdir() if asset.suffix in {".js", ".css"}}
 static_assets.update({static / "impactguard.svg", static / "navigation.css"})
-expected.update(f"{assets_dir}/{asset.name}" for asset in static_assets)
-expected_directories = {web, f"{web}/assets", assets_dir, libexec}
+locale_dir = static / "locales"
+locale_manifest = locale_dir / "manifest.json"
+locales = json.loads(locale_manifest.read_text(encoding="utf-8"))
+english = locales.get("en_US") if isinstance(locales, dict) else None
+if not isinstance(english, dict) or english.get("tag") != "en-US" or english.get("direction") != "ltr":
+    raise SystemExit("Invalid default locale in the catalog manifest")
+locale_assets = {locale_manifest}
+for entry in locales.values():
+    tag = entry.get("tag") if isinstance(entry, dict) else None
+    if not isinstance(tag, str) or re.fullmatch(r"[a-z]{2,3}(?:-[A-Za-z0-9]{2,8}){0,3}", tag) is None or entry.get("direction") not in {"ltr", "rtl"}:
+        raise SystemExit("Unexpected locale in the catalog manifest")
+    locale_assets.add(locale_dir / f"{tag}.json")
+if locale_assets != set(locale_dir.glob("*.json")) or any(not path.is_file() or path.is_symlink() for path in locale_assets):
+    raise SystemExit("Packaged locale catalogs differ from the catalog manifest")
+if locale_manifest.stat().st_size > 32768 or any(path.stat().st_size > 1048576 for path in locale_assets):
+    raise SystemExit("A locale asset exceeds the native WebGUI reader limit")
+static_assets.update(locale_assets)
+expected.update(f"{assets_dir}/{asset.relative_to(static).as_posix()}" for asset in static_assets)
+expected_directories = {web, f"{web}/assets", assets_dir, f"{assets_dir}/locales", libexec}
 with tarfile.open(archive, "r:xz") as package:
     seen_files, seen_dirs = set(), set()
     for member in package:
@@ -103,7 +122,7 @@ with tarfile.open(archive, "r:xz") as package:
     if seen_files != expected or seen_dirs != expected_directories:
         raise SystemExit("Package is missing expected files or directories")
 
-    for name in ("ImpactGuard.page", "ImpactGuardNavigation.page", "api.php", "bridge.php"):
+    for name in ("ImpactGuard.page", "ImpactGuardNavigation.page", "api.php", "bridge.php", "i18n.php"):
         source = (root / "integrations/unraid7/web" / name).read_bytes().replace(b"\r\n", b"\n")
         if package.extractfile(f"{web}/{name}").read() != source:
             raise SystemExit(f"Packaged {name} differs from the reviewed source")
@@ -126,8 +145,9 @@ with tarfile.open(archive, "r:xz") as package:
     if metadata["page"].get("Menu") != '"Buttons"' or metadata["page"].get("Link") != '"impactguard-navigation-assets"':
         raise SystemExit("Navigation stylesheet hook is missing from the global WebGUI layout")
     for asset in sorted(static_assets):
-        if package.extractfile(f"{assets_dir}/{asset.name}").read() != asset.read_bytes():
-            raise SystemExit(f"Packaged asset {asset.name} differs from the reviewed source")
+        relative = asset.relative_to(static).as_posix()
+        if package.extractfile(f"{assets_dir}/{relative}").read() != asset.read_bytes():
+            raise SystemExit(f"Packaged asset {relative} differs from the reviewed source")
     if package.extractfile(f"{libexec}/index.html").read() != (static / "index.html").read_bytes():
         raise SystemExit("Packaged browser document differs from the reviewed source")
     packaged_license = package.extractfile(f"{libexec}/LICENSE").read()

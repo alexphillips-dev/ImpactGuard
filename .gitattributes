@@ -9,6 +9,7 @@
 *.css text eol=lf
 *.svg text eol=lf
 *.html text eol=lf
+internal/server/static/locales/*.json text eol=lf
 *.sha256 text eol=lf
 LICENSE text eol=lf
 *.txz binary
