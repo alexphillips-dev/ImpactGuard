@@ -37,11 +37,11 @@ type storageRead func(context.Context, string) ([]byte, error)
 type storageProbe func(string) (fs.FileInfo, error)
 type storageReadPathMetadata func(string) (string, error)
 
-// CollectStorage reads emhttp state and this process's mount table. It only
-// checks filesystem metadata on paths a caller already obtained from a
-// collector, and only after establishing a supported local mount root.
+// CollectStorage reads emhttp state and this process's mount table. It checks
+// metadata for collected paths and bounded share descendants after establishing
+// a supported local mount root.
 func CollectStorage(ctx context.Context, paths []model.Node) (model.Graph, error) {
-	return collectStorage(ctx, paths, readStorageState, storageLstat, storageReadlink, readShareLocations)
+	return collectStorageWithVerification(ctx, paths, readStorageState, storageLstat, storageReadlink, readShareLocations, storageVerificationReaders)
 }
 
 func readStorageState(ctx context.Context, name string) ([]byte, error) {
@@ -89,6 +89,12 @@ type storagePathResult struct {
 }
 
 func collectStorage(ctx context.Context, paths []model.Node, read storageRead, probe storageProbe, readLink, readLocations storageReadPathMetadata) (model.Graph, error) {
+	return collectStorageWithVerification(ctx, paths, read, probe, readLink, readLocations, storageFileReaders{})
+}
+
+func collectStorageWithVerification(ctx context.Context, paths []model.Node, read storageRead, probe storageProbe,
+	readLink, readLocations storageReadPathMetadata, verification storageFileReaders,
+) (model.Graph, error) {
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	g := model.Graph{SchemaVersion: "1.0", CollectedAt: now, Origin: "unraid-storage"}
 	nodes := map[string]model.Node{}
@@ -153,6 +159,7 @@ func collectStorage(ctx context.Context, paths []model.Node, read storageRead, p
 		coverage.Detail = mountCoverageDetail(mountReason)
 	}
 	var virtual, unresolved int
+	var verificationPaths []string
 	remainingBackingChecks := maxBackingChecks
 	for i, p := range paths {
 		if err := ctx.Err(); err != nil {
@@ -200,6 +207,12 @@ func collectStorage(ctx context.Context, paths []model.Node, read storageRead, p
 					coverage.Detail = "The storage path inspection limit was reached."
 				}
 				links = append(links, backing...)
+				for _, candidate := range backing {
+					if candidate.target.Kind == "pool" {
+						verificationPaths = append(verificationPaths, p.ID)
+						break
+					}
+				}
 			}
 		}
 		switch result.resolution {
@@ -242,6 +255,7 @@ func collectStorage(ctx context.Context, paths []model.Node, read storageRead, p
 	if virtual > 0 {
 		g.Warnings = append(g.Warnings, model.VirtualShareBackingWarning)
 	}
+	verifyStorageFiles(ctx, &g, verificationPaths, nodes, volumes, mounts, mountReason, read, verification)
 	g.Coverage = append(g.Coverage, coverage)
 	for _, n := range nodes {
 		g.Nodes = append(g.Nodes, n)
@@ -446,6 +460,7 @@ func storagePathAttributes(previous map[string]string, resolution, reason string
 	}
 	delete(attrs, "storage_backing_reported")
 	delete(attrs, "storage_backing_candidates")
+	delete(attrs, model.StorageFileVerificationAttribute)
 	attrs["storage_resolution"] = resolution
 	delete(attrs, model.StorageUnresolvedReasonAttribute)
 	delete(attrs, model.StorageShareBackingReasonAttribute)

@@ -187,6 +187,73 @@ func TestPlannerUsesPinnedSnapshot(t *testing.T) {
 	}
 }
 
+func TestPlannerPoolFileEvidenceRespectsCaptureFreshness(t *testing.T) {
+	now := time.Now().UTC()
+	for _, tc := range []struct {
+		name           string
+		captureAge     time.Duration
+		observationAge time.Duration
+		retained       bool
+		wantCapture    string
+		wantProof      bool
+	}{
+		{name: "fresh", wantCapture: "fresh", wantProof: true},
+		{name: "old capture", captureAge: staleAfter + time.Minute, observationAge: staleAfter + time.Minute, wantCapture: "stale"},
+		{name: "future capture", captureAge: -time.Minute, observationAge: -time.Minute, wantCapture: "unknown"},
+		{name: "future observation", observationAge: -time.Minute, wantCapture: "fresh"},
+		{name: "retained storage", observationAge: time.Hour, retained: true, wantCapture: "fresh"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			g := testGraph()
+			g.CollectedAt = now.Add(-tc.captureAge).Format(time.RFC3339Nano)
+			observedAt := now.Add(-tc.observationAge).Format(time.RFC3339Nano)
+			proof := model.StorageFileVerification{
+				ObservedAt: observedAt, Verified: 3, MultipleLocations: 1, Unverified: 1,
+				Pools: []model.StoragePoolFileCount{{PoolID: "a", Files: 2}},
+			}
+			g.Nodes = append(g.Nodes, model.Node{ID: "share-path", Kind: "storage_path", Name: "/mnt/user/fixture/media",
+				Attributes: map[string]string{"storage_resolution": "virtual_share", model.StorageFileVerificationAttribute: proof.Encode()}})
+			g.Edges = append(g.Edges, model.Edge{From: "share-path", To: "a", Relation: "hosted_on", Confidence: "inferred",
+				Evidence: []model.Evidence{{Source: "fixture", Detail: "User share location", ObservedAt: observedAt}}})
+			g.Coverage = append(g.Coverage,
+				model.Coverage{Source: "storage-path-resolution", Status: "partial", Stale: tc.retained, ObservedAt: observedAt})
+
+			h := Server{Graph: g}.Handler()
+			graph := request(t, h, http.MethodGet, "/api/v1/graph", http.StatusOK)
+			capture := graph.Header().Get(snapshotHeader)
+			reply := request(t, h, http.MethodGet, "/api/v1/planner?node=a&action=offline_pool&snapshot="+capture, http.StatusOK)
+			var body struct {
+				snapshotMetadata
+				analysis.Simulation
+			}
+			decodeResponse(t, reply, &body)
+			if body.SnapshotID != capture || body.CaptureFreshness != tc.wantCapture {
+				t.Fatalf("unexpected Planner capture status: %+v", body.snapshotMetadata)
+			}
+			wantShareState := "uncertain"
+			if tc.wantProof {
+				wantShareState = "partial"
+				want := analysis.PoolPathVerification{PathID: "share-path", ObservedAt: observedAt, FilesOnPool: 2,
+					FilesElsewhere: 1, MultipleLocations: 1, Unverified: 1}
+				if len(body.StorageVerification) != 1 || body.StorageVerification[0] != want {
+					t.Fatalf("unexpected pool file verification: %+v", body.StorageVerification)
+				}
+			} else if len(body.StorageVerification) != 0 || strings.Contains(reply.Body.String(), `"storage_verification"`) {
+				t.Fatalf("stale proof was serialized: %+v", body.StorageVerification)
+			}
+			if len(body.Relationships) != 2 || body.Relationships[0].From != "b" || body.Relationships[0].State != "broken" ||
+				body.Relationships[1].From != "share-path" || body.Relationships[1].Confidence != "inferred" ||
+				body.Relationships[1].State != wantShareState {
+				t.Fatalf("unexpected relationship states: %+v", body.Relationships)
+			}
+			if len(body.Components) != 2 || body.Components[0].ID != "b" || body.Components[0].State != "affected" ||
+				body.Components[1].ID != "share-path" || body.Components[1].State != wantShareState {
+				t.Fatalf("unexpected component states: %+v", body.Components)
+			}
+		})
+	}
+}
+
 func TestPlannerRejectsStaleAndInvalidRequests(t *testing.T) {
 	h := Server{Graph: testGraph()}.Handler()
 	capture := request(t, h, http.MethodGet, "/api/v1/graph", http.StatusOK).Header().Get(snapshotHeader)

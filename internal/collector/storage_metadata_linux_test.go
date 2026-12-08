@@ -36,3 +36,42 @@ func TestStorageMetadataDoesNotFollowSymlinkAncestors(t *testing.T) {
 		t.Fatalf("unable to inspect an ordinary file: %v, %v", info, err)
 	}
 }
+
+func TestStorageVerificationDirectoryUsesExpectedMountAndNoSymlinks(t *testing.T) {
+	root := t.TempDir()
+	file := filepath.Join(root, "file")
+	if err := os.WriteFile(file, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	metadata, err := openStorageMetadata(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mount, err := storageDescriptorMountID(metadata)
+	metadata.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	directory, err := openStorageVerificationDirectory(root, mount)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer directory.Close()
+	if names, err := directory.Readdirnames(1); err != nil || len(names) != 1 || names[0] != "file" {
+		t.Fatalf("unable to read verified directory: %v %v", names, err)
+	}
+	if _, err := openStorageVerificationDirectory(root, mount+"0"); err == nil {
+		t.Fatal("directory accepted a mismatching mount ID")
+	}
+	if _, err := storageVerificationStat(file, mount+"0"); err == nil {
+		t.Fatal("stat accepted a mismatching mount ID")
+	}
+	alias := filepath.Join(root, "alias")
+	actual := t.TempDir()
+	if err := os.Symlink(actual, alias); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := openStorageVerificationDirectory(alias, mount); err == nil {
+		t.Fatal("directory enumeration followed a symlink")
+	}
+}

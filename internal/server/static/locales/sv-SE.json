@@ -155,6 +155,7 @@
     "Drag a card to move it, drag the background to pan, or scroll to zoom. Arrow keys pan the viewport or move a focused card. Use Enter or Space to inspect a component or relationship.": "Dra ett kort för att flytta det, dra bakgrunden för att panorera eller rulla för att zooma. Piltangenterna panorerar visningsporten eller flytta ett fokuserat kort. Använd Enter eller Mellanslag för att inspektera en komponent eller relation.",
     "Enable JavaScript to search the snapshot and run an impact analysis. The explorer performs read-only analysis.": "Aktivera JavaScript för att söka i ögonblicksbilden och köra en konsekvensanalys. Utforskaren utför skrivskyddad analys.",
     "Enabled": "Aktiverad",
+    "Entries with unverified backing": "Poster vars lagringsplats inte kunde verifieras",
     "Environment": "Miljö",
     "Evidence": "Samlade bevis",
     "Example workspace": "Exempel på arbetsyta",
@@ -163,6 +164,10 @@
     "Expected mount point": "Förväntad monteringspunkt",
     "External mount": "Externt fäste",
     "External prerequisites": "Externa förutsättningar",
+    "File location metadata verified entries under this configured share path.": "Filplatsmetadataverifierade poster under denna konfigurerade delningssökväg.",
+    "Files found only on this pool": "Filer vars enda rapporterade lagringsplats verifierades på den här lagringspoolen",
+    "Files verified on other storage": "Filer verifierade på annan lagring",
+    "Files with multiple reported locations": "Filer med flera rapporterade platser",
     "Filesystem": "Filsystem",
     "Filesystems": "Filsystem",
     "Find component": "Hitta komponent",
@@ -431,6 +436,7 @@
     "Some detail is abbreviated. The totals include all discovered impacts.": "Vissa detaljer är förkortade. Summorna inkluderar alla upptäckta effekter.",
     "Some evidence is abbreviated.": "Vissa bevis är förkortade.",
     "Some explicit Docker network namespace references could not be resolved from the captured inventory.": "Vissa explicita Docker nätverksnamnrymdsreferenser kunde inte lösas från det fångade inventeringen.",
+    "Some files or folders could not be checked.": "Vissa filer eller mappar kunde inte kontrolleras.",
     "Some impact detail is abbreviated. Counts include all discovered impacts.": "Vissa detaljer om påverkan är förkortade. Räknar inkluderar alla upptäckta effekter.",
     "Some impact details are abbreviated to keep this report usable. Counts include every discovered impact.": "Vissa inverkansdetaljer är förkortade för att hålla denna rapport användbar. Räkningen inkluderar varje upptäckt påverkan.",
     "Some kernel mount records could not be used. Direct storage paths can still be verified where the evidence is complete.": "Vissa kärnmonteringsposter kunde inte användas. Direkta lagringsvägar kan fortfarande verifieras där bevisningen är komplett.",
@@ -454,6 +460,7 @@
     "Stale evidence": "Inaktuella bevis",
     "Stale source": "Inaktuell källa",
     "Standalone": "Fristående",
+    "Storage file verification": "Verifiering av lagringsfil",
     "Storage inventory": "Lagerinventering",
     "Storage inventory unavailable for path verification": "Lagringsutrymmet är inte tillgängligt för sökvägsverifiering",
     "Storage or VM migration": "Lagring eller VM-migrering",
@@ -576,6 +583,7 @@
     "VM discovery timed out": "VM-upptäckten tog timeout",
     "VM inventory exceeded the capture limit": "VM-inventeringen överskred fångstgränsen",
     "VM service could not be reached": "VM-tjänsten kunde inte nås",
+    "Verified file impact": "Verifierad filpåverkan",
     "Verify a replacement, recovery prerequisites, and a rollback option.": "Verifiera en ersättning, återställningsförutsättningar och ett återställningsalternativ.",
     "Verify additional external prerequisites in the full inventory.": "Verifiera ytterligare externa förutsättningar i hela lagret.",
     "Verify each path, its backing storage, and any mover or share settings before changing it.": "Verifiera varje sökväg, dess stödlagring och eventuella inställningar för flyttare eller delningar innan du ändrar den.",
@@ -747,6 +755,10 @@
     "{count} hops": {
       "one": "{count} hopp",
       "other": "{count} humle"
+    },
+    "{count} paths with verified file impact": {
+      "one": "{count} sökväg med verifierad filpåverkan",
+      "other": "{count} sökvägar med verifierad fileffekt"
     },
     "{count} potentially affected components": {
       "one": "{count} potentiellt påverkad komponent",

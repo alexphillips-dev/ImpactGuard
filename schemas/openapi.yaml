@@ -346,7 +346,7 @@ components:
                 required: [id, state]
                 properties:
                   id: {type: string}
-                  state: {type: string, enum: [affected, uncertain]}
+                  state: {type: string, enum: [affected, uncertain, partial]}
             relationships:
               type: array
               items:
@@ -357,5 +357,21 @@ components:
                   to: {type: string}
                   relation: {type: string}
                   confidence: {type: string, enum: [observed, inferred]}
-                  state: {type: string, enum: [broken, affected, uncertain]}
+                  state: {type: string, enum: [broken, affected, uncertain, partial]}
             storage_outcome_unknown: {type: boolean}
+            storage_verification:
+              type: array
+              description: File-placement observations available for the selected pool outage.
+              items: {$ref: '#/components/schemas/PoolPathVerification'}
+    PoolPathVerification:
+      type: object
+      additionalProperties: false
+      required: [path_id, observed_at, files_on_pool, files_elsewhere, multiple_locations, unverified, complete]
+      properties:
+        path_id: {type: string, minLength: 1, maxLength: 256}
+        observed_at: {type: string, format: date-time}
+        files_on_pool: {type: integer, minimum: 0}
+        files_elsewhere: {type: integer, minimum: 0}
+        multiple_locations: {type: integer, minimum: 0}
+        unverified: {type: integer, minimum: 0}
+        complete: {type: boolean}

@@ -60,6 +60,7 @@
 - [x] Recognize Unraid 7.4.1's `/mnt` self-bind after verifying the original root and the parent of each direct storage mount. Ignore unusable records with a known mount point outside the storage hierarchy.
 - [x] Record fixed share-level reason codes for the first failed backing check. Preserve the distinction between multiple locations, unavailable metadata, and an unverified direct path.
 - [x] Verify each reported exact-entry backing candidate within a capture budget and show share placement and Mover policy separately. Recognize covering SMB, NFS and supported local mounts, managed symlink targets and the existing parent of a missing path.
+- [x] Verify regular file locations under configured user-share paths within a separate capture budget. Preserve bounded aggregate evidence across the snapshot and show positively verified file impact for a simulated pool outage.
 - **Accept:** test cache_apps and cache_data, multi-pool share, share with mover, symbolic link; no false pool attribution.
 
 ### IG-006 — Libvirt VM collector

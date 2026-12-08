@@ -41,6 +41,7 @@ const sourceStates = new Set(['complete', 'partial', 'unavailable', 'demo']);
 const simulationStates = {
   broken: {symbol: '×', label: t('Simulated break')},
   affected: {symbol: '!', label: t('Potentially affected')},
+  partial: {symbol: '◐', label: t('Verified file impact')},
   uncertain: {symbol: '?', label: t('Uncertain impact')},
   removed: {symbol: '⊘', label: t('Simulated removal')},
   unavailable: {symbol: '⊘', label: t('Simulated unavailability')},
@@ -62,6 +63,21 @@ function evidenceSection(key, title, ...children) {
   const section = element('section', undefined, 'map-evidence-section');
   section.dataset.evidenceSection = key;
   section.append(element('h5', title), ...children);
+  return section;
+}
+
+function fileVerificationSection(verification) {
+  const fields = [
+    [t('Files found only on this pool'), number(verification.files_on_pool)],
+    [t('Files verified on other storage'), number(verification.files_elsewhere)],
+    [t('Files with multiple reported locations'), number(verification.multiple_locations)],
+    [t('Entries with unverified backing'), number(verification.unverified)],
+    [t('Observed'), dateText(verification.observed_at)],
+  ];
+  const section = evidenceSection('file-verification', t('Storage file verification'), evidenceFacts(fields));
+  if (!verification.complete) {
+    section.append(element('p', t('Some files or folders could not be checked.'), 'map-evidence-note'));
+  }
   return section;
 }
 
@@ -247,6 +263,7 @@ export function createDependencyMap(root, {
   let simulation = null;
   let simulatedNodes = new Map();
   let simulatedEdges = new Map();
+  const verifiedPaths = new Map();
   let trace = null;
   let highlights = new Set();
   let highlightedNodes = new Set();
@@ -341,7 +358,7 @@ export function createDependencyMap(root, {
     const hit = svgElement('path', {class: 'edge-hit', 'aria-hidden': true});
     const line = svgElement('path', {class: 'edge-line', 'marker-start': `url(#${idPrefix}ig-${confidence}-arrow)`, 'aria-hidden': true});
     const tail = state === 'broken' ? svgElement('path', {class: 'edge-line edge-break-tail', 'aria-hidden': true}) : null;
-    const marker = state === 'broken' || state === 'uncertain' ? simulationGlyph(state) : null;
+    const marker = ['broken', 'uncertain', 'partial'].includes(state) ? simulationGlyph(state) : null;
     const badge = isStale && !marker ? svgElement('circle', {r: 4, class: 'map-stale-edge', 'aria-hidden': true}) : null;
     group.append(hit, line);
     if (state) group.dataset.simulationState = state;
@@ -691,11 +708,14 @@ export function createDependencyMap(root, {
     const state = simulatedEdges.get(edgeKey(edge));
     if (state) badges.push(simulationBadge(state));
     content.append(evidenceIdentity(kindLabel(edge.relation), null, badges));
-    if (state) {
+    if (state && state !== 'partial') {
       const description = state === 'broken' ? t('The selected action interrupts this connection in the preview.')
         : state === 'uncertain' ? t('The captured evidence leaves the outcome of this connection uncertain.')
           : t('This connection carries a dependency on the simulated change.');
       content.append(evidenceSection('simulation', simulation.label, element('p', description, 'map-evidence-note')));
+    }
+    if (edge.to === selection && edge.relation === 'hosted_on' && verifiedPaths.has(edge.from)) {
+      content.append(fileVerificationSection(verifiedPaths.get(edge.from)));
     }
     const endpoints = element('dl', undefined, 'map-evidence-endpoints map-inspector-actions');
     for (const [label, id] of [[t('From'), edge.from], [t('To'), edge.to]]) {
@@ -753,6 +773,7 @@ export function createDependencyMap(root, {
     const state = simulatedNodes.get(node.id);
     if (state) tags.push(simulationBadge(state));
     content.append(evidenceIdentity(componentName(node), node.kind, tags));
+    if (verifiedPaths.has(node.id)) content.append(fileVerificationSection(verifiedPaths.get(node.id)));
     const actions = element('div', undefined, 'map-inspector-actions');
     if (node.kind === 'container' || node.kind === 'docker_template') {
       const relatedKind = node.kind === 'container' ? 'docker_template' : 'container';
@@ -802,6 +823,7 @@ export function createDependencyMap(root, {
     const state = simulatedNodes.get(impact.id);
     if (state) badges.push(simulationBadge(state));
     content.append(evidenceIdentity(name, affected?.kind, badges));
+    if (verifiedPaths.has(impact.id)) content.append(fileVerificationSection(verifiedPaths.get(impact.id)));
     if (impact.mechanism || impact.assumption) {
       const details = evidenceSection('assessment', t('Potential impact'));
       if (impact.mechanism) details.append(element('p', kindLabel(impact.mechanism)));
@@ -1125,6 +1147,7 @@ export function createDependencyMap(root, {
     simulation = null;
     simulatedNodes.clear();
     simulatedEdges.clear();
+    verifiedPaths.clear();
   }
 
   function setSimulation(value) {
@@ -1136,12 +1159,17 @@ export function createDependencyMap(root, {
     clearSimulation();
     if (value?.report.selected.id === selection) {
       simulation = value;
+      if (value.action === 'offline_pool' && Array.isArray(value.storage_verification)) {
+        for (const result of value.storage_verification) {
+          if (index.nodes.get(result?.path_id)?.kind === 'storage_path') verifiedPaths.set(result.path_id, result);
+        }
+      }
       for (const node of value.components) {
-        if (index.nodes.has(node.id) && ['affected', 'uncertain'].includes(node.state)) simulatedNodes.set(node.id, node.state);
+        if (index.nodes.has(node.id) && ['affected', 'uncertain', 'partial'].includes(node.state)) simulatedNodes.set(node.id, node.state);
       }
       for (const edge of value.relationships) {
         const key = edgeKey(edge);
-        if (edges.has(key) && ['broken', 'affected', 'uncertain'].includes(edge.state)) simulatedEdges.set(key, edge.state);
+        if (edges.has(key) && ['broken', 'affected', 'uncertain', 'partial'].includes(edge.state)) simulatedEdges.set(key, edge.state);
       }
       const selectedState = {remove_container: 'removed', remove_disk: 'removed', fail_disk: 'uncertain'};
       simulatedNodes.set(selection, selectedState[value.action] ?? 'unavailable');

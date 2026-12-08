@@ -155,6 +155,7 @@
     "Drag a card to move it, drag the background to pan, or scroll to zoom. Arrow keys pan the viewport or move a focused card. Use Enter or Space to inspect a component or relationship.": "Sleep een kaart om deze te verplaatsen, sleep de achtergrond om te pannen of scroll om in te zoomen. De pijltoetsen verschuiven het zichtvenster of verplaatsen een kaart met focus. Gebruik Enter of Space om een ​​onderdeel of relatie te inspecteren.",
     "Enable JavaScript to search the snapshot and run an impact analysis. The explorer performs read-only analysis.": "Schakel JavaScript in om de momentopname te doorzoeken en een impactanalyse uit te voeren. De verkenner voert een alleen-lezen-analyse uit.",
     "Enabled": "Ingeschakeld",
+    "Entries with unverified backing": "Inzendingen waarvan de opslaglocatie niet kon worden geverifieerd",
     "Environment": "Omgeving",
     "Evidence": "Verzameld bewijsmateriaal",
     "Example workspace": "Voorbeeld werkruimte",
@@ -163,6 +164,10 @@
     "Expected mount point": "Verwacht montagepunt",
     "External mount": "Externe montage",
     "External prerequisites": "Externe vereisten",
+    "File location metadata verified entries under this configured share path.": "Metagegevens van de bestandslocatie hebben ingangen geverifieerd onder dit geconfigureerde gedeelde pad.",
+    "Files found only on this pool": "Bestanden waarvan de enige gerapporteerde opslaglocatie in deze opslagpool is geverifieerd",
+    "Files verified on other storage": "Bestanden geverifieerd op andere opslag",
+    "Files with multiple reported locations": "Bestanden met meerdere gerapporteerde locaties",
     "Filesystem": "Bestandssysteem",
     "Filesystems": "Bestandssystemen",
     "Find component": "Component zoeken",
@@ -431,6 +436,7 @@
     "Some detail is abbreviated. The totals include all discovered impacts.": "Sommige details zijn afgekort. De totalen omvatten alle ontdekte effecten.",
     "Some evidence is abbreviated.": "Sommige bewijzen zijn afgekort.",
     "Some explicit Docker network namespace references could not be resolved from the captured inventory.": "Sommige expliciete Docker netwerknaamruimtereferenties konden niet worden opgelost op basis van de vastgelegde inventaris.",
+    "Some files or folders could not be checked.": "Sommige bestanden of mappen konden niet worden gecontroleerd.",
     "Some impact detail is abbreviated. Counts include all discovered impacts.": "Sommige impactdetails zijn afgekort. Tellingen omvatten alle ontdekte effecten.",
     "Some impact details are abbreviated to keep this report usable. Counts include every discovered impact.": "Sommige impactdetails zijn afgekort om dit rapport bruikbaar te houden. Tellingen omvatten elke ontdekte impact.",
     "Some kernel mount records could not be used. Direct storage paths can still be verified where the evidence is complete.": "Sommige kernelmountrecords konden niet worden gebruikt. Directe opslagpaden kunnen nog steeds worden geverifieerd als het bewijsmateriaal compleet is.",
@@ -454,6 +460,7 @@
     "Stale evidence": "Oud bewijsmateriaal",
     "Stale source": "Oude bron",
     "Standalone": "Op zichzelf staand",
+    "Storage file verification": "Verificatie van opslagbestanden",
     "Storage inventory": "Opslag inventaris",
     "Storage inventory unavailable for path verification": "Opslaginventaris niet beschikbaar voor padverificatie",
     "Storage or VM migration": "Opslag- of VM-migratie",
@@ -576,6 +583,7 @@
     "VM discovery timed out": "Time-out voor VM-detectie",
     "VM inventory exceeded the capture limit": "De VM-inventaris heeft de opnamelimiet overschreden",
     "VM service could not be reached": "De VM-service kan niet worden bereikt",
+    "Verified file impact": "Geverifieerde bestandsimpact",
     "Verify a replacement, recovery prerequisites, and a rollback option.": "Controleer een vervanging, herstelvereisten en een terugdraaioptie.",
     "Verify additional external prerequisites in the full inventory.": "Controleer aanvullende externe vereisten in de volledige inventaris.",
     "Verify each path, its backing storage, and any mover or share settings before changing it.": "Controleer elk pad, de back-upopslag en eventuele verplaats- of share-instellingen voordat u deze wijzigt.",
@@ -747,6 +755,10 @@
     "{count} hops": {
       "one": "{count} hop",
       "other": "{count} hop"
+    },
+    "{count} paths with verified file impact": {
+      "one": "{count} pad met geverifieerde bestandsimpact",
+      "other": "{count} paden met geverifieerde bestandsimpact"
     },
     "{count} potentially affected components": {
       "one": "{count} potentieel getroffen onderdeel",

@@ -118,18 +118,24 @@ export function createPlanner(root, {request, reloadSnapshot, containerIconURL})
     summary.hidden = !preview;
     if (!preview) return;
     const affected = preview.components.filter(node => node.state === 'affected').length;
-    const uncertain = preview.components.length - affected;
+    const uncertain = preview.components.filter(node => node.state === 'uncertain').length;
+    const verified = preview.components.filter(node => node.state === 'partial').length;
     const counts = element('div', undefined, 'planner-counts');
     counts.append(
       element('span', p('{count} potentially affected component', '{count} potentially affected components', affected)),
       element('span', p('{count} component with uncertain impact', '{count} components with uncertain impact', uncertain)),
     );
+    if (preview.storage_verification?.length) {
+      counts.append(element('span', p('{count} path with verified file impact', '{count} paths with verified file impact', verified)));
+    }
     counts.append(element('span', coverageStateLabel(preview.report.coverage_state), 'freshness'));
     summary.append(counts);
     const legend = element('div', undefined, 'planner-legend');
-    for (const [symbol, key, label] of [
+    const categories = [
       ['×', 'broken', t('Simulated break')], ['!', 'affected', t('Potentially affected')], ['?', 'uncertain', t('Uncertain impact')],
-    ]) {
+    ];
+    if (verified) categories.push(['◐', 'partial', t('Verified file impact')]);
+    for (const [symbol, key, label] of categories) {
       const entry = element('span', undefined, 'planner-legend-item');
       entry.dataset.simulationState = key;
       const glyph = element('strong', symbol);

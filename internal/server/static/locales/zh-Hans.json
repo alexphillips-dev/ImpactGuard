@@ -155,6 +155,7 @@
     "Drag a card to move it, drag the background to pan, or scroll to zoom. Arrow keys pan the viewport or move a focused card. Use Enter or Space to inspect a component or relationship.": "拖动卡片进行移动，拖动背景进行平移，或滚动进行缩放。箭头键平移视口或移动聚焦的卡。使用 Enter 或 Space 检查组件或关系。",
     "Enable JavaScript to search the snapshot and run an impact analysis. The explorer performs read-only analysis.": "启用 JavaScript 来搜索快照并运行影响分析。资源管理器执行只读分析。",
     "Enabled": "启用",
+    "Entries with unverified backing": "无法验证存储位置的条目",
     "Environment": "环境",
     "Evidence": "收集的证据",
     "Example workspace": "工作区示例",
@@ -163,6 +164,10 @@
     "Expected mount point": "预期挂载点",
     "External mount": "外部安装",
     "External prerequisites": "外部先决条件",
+    "File location metadata verified entries under this configured share path.": "文件位置元数据验证了此配置的共享路径下的条目。",
+    "Files found only on this pool": "在此存储池上验证了唯一报告的存储位置的文件",
+    "Files verified on other storage": "在其他存储上验证的文件",
+    "Files with multiple reported locations": "具有多个报告位置的文件",
     "Filesystem": "文件系统",
     "Filesystems": "文件系统",
     "Find component": "查找组件",
@@ -431,6 +436,7 @@
     "Some detail is abbreviated. The totals include all discovered impacts.": "一些细节被省略了。总数包括所有已发现的影响。",
     "Some evidence is abbreviated.": "一些证据被缩写。",
     "Some explicit Docker network namespace references could not be resolved from the captured inventory.": "无法从捕获的清单中解析某些显式 Docker 网络命名空间引用。",
+    "Some files or folders could not be checked.": "无法检查某些文件或文件夹。",
     "Some impact detail is abbreviated. Counts include all discovered impacts.": "一些影响细节被缩写。计数包括所有已发现的影响。",
     "Some impact details are abbreviated to keep this report usable. Counts include every discovered impact.": "为了使该报告可用，一些影响详细信息进行了缩写。计数包括每个发现的影响。",
     "Some kernel mount records could not be used. Direct storage paths can still be verified where the evidence is complete.": "某些内核挂载记录无法使用。在证据完整的情况下，仍然可以验证直接存储路径。",
@@ -454,6 +460,7 @@
     "Stale evidence": "陈旧的证据",
     "Stale source": "过时的来源",
     "Standalone": "独立式",
+    "Storage file verification": "存储文件验证",
     "Storage inventory": "仓储库存",
     "Storage inventory unavailable for path verification": "存储库存无法用于路径验证",
     "Storage or VM migration": "存储或虚拟机迁移",
@@ -576,6 +583,7 @@
     "VM discovery timed out": "VM 发现超时",
     "VM inventory exceeded the capture limit": "VM 库存超出捕获限制",
     "VM service could not be reached": "无法访问虚拟机服务",
+    "Verified file impact": "已验证文件影响",
     "Verify a replacement, recovery prerequisites, and a rollback option.": "验证替换、恢复先决条件和回滚选项。",
     "Verify additional external prerequisites in the full inventory.": "验证完整清单中的其他外部先决条件。",
     "Verify each path, its backing storage, and any mover or share settings before changing it.": "在更改之前验证每个路径、其后备存储以及任何移动器或共享设置。",
@@ -736,6 +744,9 @@
     },
     "{count} hops": {
       "other": "{count} 跳"
+    },
+    "{count} paths with verified file impact": {
+      "other": "{count} 个具有已验证文件影响的路径"
     },
     "{count} potentially affected components": {
       "other": "{count} 个可能受影响的组件"

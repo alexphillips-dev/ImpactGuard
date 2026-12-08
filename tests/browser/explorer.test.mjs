@@ -1553,13 +1553,18 @@ test('Planner previews one action on a pinned capture and keeps the evidence and
   const container = {id: 'container:app', name: 'Test app', kind: 'container'};
   const peer = {id: 'service:client', name: 'Test client', kind: 'service'};
   const path = {id: 'path:config', name: '/mnt/disk1/test/appdata/containers/long-planner-fixture/configuration', kind: 'storage_path'};
+  const sharePath = {id: 'path:files', name: '/mnt/user/example/files', kind: 'storage_path',
+    attributes: {storage_resolution: 'virtual_share'}};
   const disk = {id: 'disk:1', name: 'Test disk', kind: 'disk'};
   const pool = {id: 'pool:cache', name: 'Test pool', kind: 'pool'};
   const relationship = (from, to, relation) => ({...edge, from: from.id, to: to.id, relation});
   const mount = relationship(container, path, 'mounts');
+  const shareMount = relationship(container, sharePath, 'mounts');
   const client = relationship(peer, container, 'requires');
   const backing = relationship(path, disk, 'hosted_on');
-  const graph = {...initialGraph, nodes: [container, peer, path, disk, pool], edges: [mount, client, backing]};
+  const poolBacking = {...relationship(sharePath, pool, 'hosted_on'), confidence: 'inferred'};
+  const graph = {...initialGraph, nodes: [container, peer, path, sharePath, disk, pool],
+    edges: [mount, shareMount, client, backing, poolBacking]};
   const originalSnapshot = 'a'.repeat(64);
   const updatedSnapshot = 'b'.repeat(64);
   let captureID = originalSnapshot;
@@ -1597,10 +1602,24 @@ test('Planner previews one action on a pinned capture and keeps the evidence and
         const state = action === 'fail_disk' ? 'uncertain' : 'affected';
         const connection = (edge, state) => ({...edge, state});
         const report = {selected: node, scenario: removal ? 'remove' : 'failure', impacts: [], coverage_state: 'partial'};
+        if (node === pool) {
+          const verified = snapshot === originalSnapshot;
+          const pathState = verified ? 'partial' : 'uncertain';
+          const hops = [poolBacking].map(({from, to, relation, confidence}) => ({from, to, relation, confidence}));
+          report.impacts.push({...sharePath, classification: 'inferred', depth: 1,
+            path: [sharePath.id, pool.id], hops, evidence: poolBacking.evidence});
+          const body = {action, snapshot_id: snapshot, report, storage_outcome_unknown: false,
+            components: [{id: sharePath.id, state: pathState},
+              ...[container, peer].map(({id}) => ({id, state: 'uncertain'}))],
+            relationships: [connection(poolBacking, pathState), connection(shareMount, 'uncertain'), connection(client, 'uncertain')]};
+          if (verified) body.storage_verification = [{path_id: sharePath.id, observed_at: capture,
+            files_on_pool: 3, files_elsewhere: 4, multiple_locations: 2, unverified: 1, complete: false}];
+          return json(response, {data: body}, 200, headers);
+        }
         const components = isDisk ? [path, container, peer] : [peer];
         const relationships = isDisk
           ? [connection(backing, state === 'uncertain' ? state : 'broken'), connection(mount, state), connection(client, state)]
-          : [connection(client, 'broken'), ...(removal ? [connection(mount, 'broken')] : [])];
+          : [connection(client, 'broken'), ...(removal ? [connection(mount, 'broken'), connection(shareMount, 'broken')] : [])];
         const body = {action, snapshot_id: snapshot, report, storage_outcome_unknown: isDisk,
           components: components.map(({id}) => ({id, state})), relationships};
         if (action === heldAction) {
@@ -1635,10 +1654,13 @@ test('Planner previews one action on a pinned capture and keeps the evidence and
   const selectValue = selector => evaluate(`${query(selector)}.value`);
   const optionValues = selector => evaluate(`Array.from(${query(selector)}.options, option => option.value)`);
   const bounds = selector => evaluate(`${query(selector)}.getBoundingClientRect().toJSON()`);
+  const fileVerification = '#planner-map-evidence [data-evidence-section="file-verification"]';
+  const fileCounts = () => evaluate(`Array.from(${query(fileVerification)}.querySelectorAll('dl > div'),
+    row => [row.querySelector('dt').textContent, row.querySelector('dd').textContent]).slice(0, 4)`);
 
   await cdp('Emulation.setDeviceMetricsOverride', {width: 1440, height: 1000, deviceScaleFactor: 1, mobile: false});
   await cdp('Page.navigate', {url: `http://127.0.0.1:${server.address().port}/`});
-  await until(async () => (await read('#node-count')) === '5', 'Planner fixture did not load');
+  await until(async () => (await read('#node-count')) === '6', 'Planner fixture did not load');
   await click('#planner-tab');
   assert.deepEqual(await optionValues('#planner-kind'), ['', 'container', 'disk', 'pool']);
   assert.deepEqual(await optionValues('#planner-target'), [container.id, disk.id, pool.id]);
@@ -1646,6 +1668,31 @@ test('Planner previews one action on a pinned capture and keeps the evidence and
   assert.deepEqual(await optionValues('#planner-target'), [pool.id]);
   assert.equal(await available(card(pool.id)), true);
   assert.equal(await evaluate(`${query(action('offline_pool'))}.hidden`), false);
+  await click(action('offline_pool'));
+  await waitForPreview();
+  assert.equal(await attribute(card(sharePath.id), 'data-simulation-state'), 'partial');
+  assert.equal(await attribute(arrow(poolBacking), 'data-simulation-state'), 'partial');
+  assert.equal(await attribute(arrow(poolBacking), 'data-confidence'), 'inferred');
+  assert.equal(await read(`${arrow(poolBacking)} .map-simulation-glyph text`), '◐');
+  assert.equal(await available(`${arrow(poolBacking)} .edge-break-tail`), false);
+  assert.equal(await attribute(card(container.id), 'data-simulation-state'), 'uncertain');
+  assert.match(await read('#planner-summary'), /2 components with uncertain impact.*1 path with verified file impact/s);
+  await click(arrow(poolBacking));
+  const expectedCounts = [
+    ['Files found only on this pool', '3'],
+    ['Files verified on other storage', '4'],
+    ['Files with multiple reported locations', '2'],
+    ['Entries with unverified backing', '1'],
+  ];
+  assert.deepEqual(await fileCounts(), expectedCounts);
+  assert.match(await read(fileVerification), /Some files or folders could not be checked/);
+  await click(card(sharePath.id));
+  assert.deepEqual(await fileCounts(), expectedCounts);
+  await click(`#planner-map-impacts [data-impact-id="${sharePath.id}"]`);
+  assert.deepEqual(await fileCounts(), expectedCounts);
+  await click('#planner-undo');
+  assert.equal(await available(fileVerification), false);
+  assert.equal(await attribute(card(sharePath.id), 'data-simulation-state'), null);
   await click('#planner-undo');
   assert.equal(await selectValue('#planner-kind'), '');
   assert.equal(await selectValue('#planner-target'), container.id);
@@ -1759,6 +1806,14 @@ test('Planner previews one action on a pinned capture and keeps the evidence and
   assert.match(await read(listedBacking), /Simulated break/);
   await click(listedBacking);
   assert.match(await read('#planner-map-evidence'), /Simulated break/);
+  await choose('#planner-kind', 'pool');
+  await click(action('offline_pool'));
+  await waitForPreview();
+  assert.doesNotMatch(await read('#planner-summary'), /verified file impact/i);
+  const listedPoolBacking = `#planner-graph-relations [data-edge-from="${poolBacking.from}"][data-edge-to="${poolBacking.to}"]`;
+  assert.equal(await attribute(listedPoolBacking, 'data-simulation-state'), 'uncertain');
+  await click(listedPoolBacking);
+  assert.equal(await available(fileVerification), false, 'A new capture without verification must not display earlier proof');
   assert.equal(await evaluate('document.documentElement.scrollWidth'), await evaluate('document.documentElement.clientWidth'));
   assert.deepEqual(runtimeErrors, []);
 });

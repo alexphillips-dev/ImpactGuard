@@ -77,7 +77,7 @@ func TestDiffReportsObservedChangesDeterministically(t *testing.T) {
 	}
 }
 
-func TestDiffIgnoresAddedStorageDiagnosticReason(t *testing.T) {
+func TestDiffIgnoresAddedStorageDiagnosticObservations(t *testing.T) {
 	before := capture("2026-12-07T10:00:00Z")
 	after := capture("2026-12-07T11:00:00Z")
 	for _, g := range []*model.Graph{&before, &after} {
@@ -86,6 +86,9 @@ func TestDiffIgnoresAddedStorageDiagnosticReason(t *testing.T) {
 		if g == &after {
 			path.Attributes[model.StorageUnresolvedReasonAttribute] = model.StorageMountNotFound
 			path.Attributes[model.StorageShareBackingReasonAttribute] = model.StorageMultipleLocations
+			path.Attributes[model.StorageFileVerificationAttribute] = model.StorageFileVerification{
+				ObservedAt: after.CollectedAt, Verified: 2,
+			}.Encode()
 			share.Attributes["exclusive"] = "yes"
 		}
 		g.Nodes = append(g.Nodes, path, share)

@@ -155,6 +155,7 @@
     "Drag a card to move it, drag the background to pan, or scroll to zoom. Arrow keys pan the viewport or move a focused card. Use Enter or Space to inspect a component or relationship.": "카드를 드래그하여 이동하고, 배경을 드래그하여 이동하거나, 스크롤하여 확대/축소하세요. 화살표 키를 사용하여 뷰포트를 이동하거나 초점이 맞춰진 카드를 이동합니다. 구성 요소나 관계를 검사하려면 Enter 또는 Space를 사용하세요.",
     "Enable JavaScript to search the snapshot and run an impact analysis. The explorer performs read-only analysis.": "스냅샷을 검색하고 영향 분석을 실행하려면 JavaScript를 활성화하세요. Explorer는 읽기 전용 분석을 수행합니다.",
     "Enabled": "활성화됨",
+    "Entries with unverified backing": "저장 위치를 ​​확인할 수 없는 항목",
     "Environment": "환경",
     "Evidence": "수집된 증거",
     "Example workspace": "예시 작업공간",
@@ -163,6 +164,10 @@
     "Expected mount point": "예상 마운트 지점",
     "External mount": "외부 마운트",
     "External prerequisites": "외부 전제조건",
+    "File location metadata verified entries under this configured share path.": "파일 위치 메타데이터는 이 구성된 공유 경로 아래의 항목을 확인했습니다.",
+    "Files found only on this pool": "이 스토리지 풀에서 보고된 스토리지 위치만 확인된 파일",
+    "Files verified on other storage": "다른 저장소에서 확인된 파일",
+    "Files with multiple reported locations": "보고된 위치가 여러 개인 파일",
     "Filesystem": "파일 시스템",
     "Filesystems": "파일 시스템",
     "Find component": "구성 요소 찾기",
@@ -431,6 +436,7 @@
     "Some detail is abbreviated. The totals include all discovered impacts.": "일부 세부 사항은 간략하게 설명되어 있습니다. 총계에는 발견된 모든 영향이 포함됩니다.",
     "Some evidence is abbreviated.": "일부 증거는 축약되어 있습니다.",
     "Some explicit Docker network namespace references could not be resolved from the captured inventory.": "캡처된 인벤토리에서 일부 명시적인 Docker 네트워크 네임스페이스 참조를 확인할 수 없습니다.",
+    "Some files or folders could not be checked.": "일부 파일이나 폴더를 확인할 수 없습니다.",
     "Some impact detail is abbreviated. Counts include all discovered impacts.": "일부 충격 세부 사항은 축약됩니다. 개수에는 발견된 모든 영향이 포함됩니다.",
     "Some impact details are abbreviated to keep this report usable. Counts include every discovered impact.": "이 보고서를 계속 사용할 수 있도록 일부 영향 세부정보가 축약되었습니다. 개수에는 발견된 모든 영향이 포함됩니다.",
     "Some kernel mount records could not be used. Direct storage paths can still be verified where the evidence is complete.": "일부 커널 마운트 레코드를 사용할 수 없습니다. 증거가 완전한 경우 직접 저장 경로를 계속 확인할 수 있습니다.",
@@ -454,6 +460,7 @@
     "Stale evidence": "진부한 증거",
     "Stale source": "오래된 소스",
     "Standalone": "독립형",
+    "Storage file verification": "저장파일 검증",
     "Storage inventory": "스토리지 인벤토리",
     "Storage inventory unavailable for path verification": "경로 확인에 스토리지 인벤토리를 사용할 수 없습니다.",
     "Storage or VM migration": "스토리지 또는 VM 마이그레이션",
@@ -576,6 +583,7 @@
     "VM discovery timed out": "VM 검색 시간이 초과되었습니다.",
     "VM inventory exceeded the capture limit": "VM 인벤토리가 캡처 제한을 초과했습니다.",
     "VM service could not be reached": "VM 서비스에 연결할 수 없습니다.",
+    "Verified file impact": "검증된 파일 영향",
     "Verify a replacement, recovery prerequisites, and a rollback option.": "교체, 복구 필수 구성 요소 및 롤백 옵션을 확인합니다.",
     "Verify additional external prerequisites in the full inventory.": "전체 인벤토리에서 추가 외부 전제 조건을 확인합니다.",
     "Verify each path, its backing storage, and any mover or share settings before changing it.": "변경하기 전에 각 경로, 백업 스토리지, 무버 또는 공유 설정을 확인하세요.",
@@ -736,6 +744,9 @@
     },
     "{count} hops": {
       "other": "홉 {count}개"
+    },
+    "{count} paths with verified file impact": {
+      "other": "파일 영향이 확인된 경로 {count}개"
     },
     "{count} potentially affected components": {
       "other": "잠재적으로 영향을 받는 구성 요소 {count}개"

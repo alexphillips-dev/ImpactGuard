@@ -155,6 +155,7 @@
     "Drag a card to move it, drag the background to pan, or scroll to zoom. Arrow keys pan the viewport or move a focused card. Use Enter or Space to inspect a component or relationship.": "Ziehen Sie eine Karte, um sie zu verschieben, ziehen Sie den Hintergrund, um sie zu schwenken, oder scrollen Sie, um zu zoomen. Mit den Pfeiltasten können Sie das Ansichtsfenster schwenken oder eine fokussierte Karte verschieben. Verwenden Sie die Eingabetaste oder die Leertaste, um eine Komponente oder Beziehung zu überprüfen.",
     "Enable JavaScript to search the snapshot and run an impact analysis. The explorer performs read-only analysis.": "Aktivieren Sie JavaScript, um den Snapshot zu durchsuchen und eine Auswirkungsanalyse durchzuführen. Der Explorer führt eine schreibgeschützte Analyse durch.",
     "Enabled": "Ermöglicht",
+    "Entries with unverified backing": "Einträge, deren Speicherort nicht überprüft werden konnte",
     "Environment": "Umfeld",
     "Evidence": "Gesammelte Beweise",
     "Example workspace": "Beispielarbeitsbereich",
@@ -163,6 +164,10 @@
     "Expected mount point": "Erwarteter Mountpunkt",
     "External mount": "Externe Montage",
     "External prerequisites": "Externe Voraussetzungen",
+    "File location metadata verified entries under this configured share path.": "Überprüfte Einträge mit Dateispeicherort-Metadaten unter diesem konfigurierten Freigabepfad.",
+    "Files found only on this pool": "Dateien, deren einziger gemeldeter Speicherort in diesem Speicherpool überprüft wurde",
+    "Files verified on other storage": "Dateien auf anderem Speicher überprüft",
+    "Files with multiple reported locations": "Dateien mit mehreren gemeldeten Speicherorten",
     "Filesystem": "Dateisystem",
     "Filesystems": "Dateisysteme",
     "Find component": "Komponente finden",
@@ -431,6 +436,7 @@
     "Some detail is abbreviated. The totals include all discovered impacts.": "Einige Details sind gekürzt. Die Summen umfassen alle entdeckten Auswirkungen.",
     "Some evidence is abbreviated.": "Einige Beweise sind gekürzt.",
     "Some explicit Docker network namespace references could not be resolved from the captured inventory.": "Einige explizite Docker Netzwerk-Namespace-Referenzen konnten aus dem erfassten Inventar nicht aufgelöst werden.",
+    "Some files or folders could not be checked.": "Einige Dateien oder Ordner konnten nicht überprüft werden.",
     "Some impact detail is abbreviated. Counts include all discovered impacts.": "Einige Auswirkungsdetails sind gekürzt. Die Zählungen umfassen alle entdeckten Auswirkungen.",
     "Some impact details are abbreviated to keep this report usable. Counts include every discovered impact.": "Um die Verwendbarkeit dieses Berichts zu gewährleisten, sind einige Auswirkungsdetails gekürzt. Die Zählungen umfassen alle entdeckten Auswirkungen.",
     "Some kernel mount records could not be used. Direct storage paths can still be verified where the evidence is complete.": "Einige Kernel-Mount-Datensätze konnten nicht verwendet werden. Direkte Speicherwege können bei vollständiger Beweisführung weiterhin überprüft werden.",
@@ -454,6 +460,7 @@
     "Stale evidence": "Veraltete Beweise",
     "Stale source": "Veraltete Quelle",
     "Standalone": "Standalone",
+    "Storage file verification": "Überprüfung der Speicherdatei",
     "Storage inventory": "Lagerbestand",
     "Storage inventory unavailable for path verification": "Der Speicherbestand ist für die Pfadüberprüfung nicht verfügbar",
     "Storage or VM migration": "Speicher- oder VM-Migration",
@@ -576,6 +583,7 @@
     "VM discovery timed out": "Zeitüberschreitung bei der VM-Erkennung",
     "VM inventory exceeded the capture limit": "Der VM-Bestand hat das Erfassungslimit überschritten",
     "VM service could not be reached": "Der VM-Dienst konnte nicht erreicht werden",
+    "Verified file impact": "Bestätigte Auswirkungen auf Dateien",
     "Verify a replacement, recovery prerequisites, and a rollback option.": "Überprüfen Sie einen Ersatz, Wiederherstellungsvoraussetzungen und eine Rollback-Option.",
     "Verify additional external prerequisites in the full inventory.": "Überprüfen Sie zusätzliche externe Voraussetzungen im vollständigen Inventar.",
     "Verify each path, its backing storage, and any mover or share settings before changing it.": "Überprüfen Sie jeden Pfad, seinen Sicherungsspeicher und alle Mover- oder Freigabeeinstellungen, bevor Sie ihn ändern.",
@@ -747,6 +755,10 @@
     "{count} hops": {
       "one": "{count} Hop",
       "other": "{count} Hopfen"
+    },
+    "{count} paths with verified file impact": {
+      "one": "{count} Pfad mit verifizierter Dateiauswirkung",
+      "other": "{count} Pfade mit verifizierter Dateiauswirkung"
     },
     "{count} potentially affected components": {
       "one": "{count} potenziell betroffene Komponente",

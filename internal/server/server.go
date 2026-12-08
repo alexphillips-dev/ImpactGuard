@@ -239,7 +239,10 @@ func (s *snapshot) planner(w http.ResponseWriter, query url.Values, id string) {
 		writeAPIError(w, http.StatusConflict, id, "snapshot_changed", "The inventory snapshot changed. Load the latest snapshot to continue planning.")
 		return
 	}
-	result, err := analysis.Simulate(s.graph, query.Get("node"), query.Get("action"))
+	metadata := s.metadata(time.Now())
+	includeStorageVerification := metadata.Freshness != "unknown" &&
+		(metadata.CaptureFreshness == "fresh" || metadata.CaptureFreshness == "demo")
+	result, err := analysis.SimulateWithStorageVerification(s.graph, query.Get("node"), query.Get("action"), includeStorageVerification)
 	if err != nil {
 		writeAPIError(w, http.StatusBadRequest, id, "invalid_selection", "Choose a component and supported action for this snapshot.")
 		return
@@ -247,7 +250,7 @@ func (s *snapshot) planner(w http.ResponseWriter, query url.Values, id string) {
 	response := struct {
 		analysis.Simulation
 		snapshotMetadata
-	}{result, s.metadata(time.Now())}
+	}{result, metadata}
 	payload, err := json.Marshal(response)
 	if err != nil || len(payload) > maxPlannerResponseBytes {
 		writeAPIError(w, http.StatusServiceUnavailable, id, "preview_unavailable", "The simulation result could not be displayed.")

@@ -155,6 +155,7 @@
     "Drag a card to move it, drag the background to pan, or scroll to zoom. Arrow keys pan the viewport or move a focused card. Use Enter or Space to inspect a component or relationship.": "拖曳卡片進行移動，拖曳背景進行平移，或滾動進行縮放。箭頭鍵平移視口或移動聚焦的卡片。使用 Enter 或 Space 檢查元件或關係。",
     "Enable JavaScript to search the snapshot and run an impact analysis. The explorer performs read-only analysis.": "啟用 JavaScript 來搜尋快照並執行影響分析。資源管理器執行唯讀分析。",
     "Enabled": "啟用",
+    "Entries with unverified backing": "無法驗證儲存位置的條目",
     "Environment": "環境",
     "Evidence": "收集的證據",
     "Example workspace": "工作區範例",
@@ -163,6 +164,10 @@
     "Expected mount point": "預期掛載點",
     "External mount": "外部安裝",
     "External prerequisites": "外部先決條件",
+    "File location metadata verified entries under this configured share path.": "檔案位置元資料驗證了此配置的共用路徑下的條目。",
+    "Files found only on this pool": "在此儲存池上驗證了唯一報告的儲存位置的文件",
+    "Files verified on other storage": "在其他儲存空間上驗證的文件",
+    "Files with multiple reported locations": "具有多個報告位置的文件",
     "Filesystem": "檔案系統",
     "Filesystems": "檔案系統",
     "Find component": "尋找組件",
@@ -431,6 +436,7 @@
     "Some detail is abbreviated. The totals include all discovered impacts.": "一些細節被省略了。總數包括所有已發現的影響。",
     "Some evidence is abbreviated.": "一些證據被縮寫。",
     "Some explicit Docker network namespace references could not be resolved from the captured inventory.": "無法從捕獲的清單中解析某些明確 Docker 網路命名空間引用。",
+    "Some files or folders could not be checked.": "無法檢查某些文件或資料夾。",
     "Some impact detail is abbreviated. Counts include all discovered impacts.": "一些影響細節被縮寫。計數包括所有已發現的影響。",
     "Some impact details are abbreviated to keep this report usable. Counts include every discovered impact.": "為了使該報告可用，一些影響詳細資訊進行了縮寫。計數包括每個發現的影響。",
     "Some kernel mount records could not be used. Direct storage paths can still be verified where the evidence is complete.": "某些內核掛載記錄無法使用。在證據完整的情況下，仍然可以驗證直接儲存路徑。",
@@ -454,6 +460,7 @@
     "Stale evidence": "陳舊的證據",
     "Stale source": "過時的來源",
     "Standalone": "獨立式",
+    "Storage file verification": "儲存文件驗證",
     "Storage inventory": "倉儲庫存",
     "Storage inventory unavailable for path verification": "儲存庫存無法用於路徑驗證",
     "Storage or VM migration": "儲存或虛擬機器遷移",
@@ -576,6 +583,7 @@
     "VM discovery timed out": "VM 發現逾時",
     "VM inventory exceeded the capture limit": "VM 庫存超出捕獲限制",
     "VM service could not be reached": "無法存取虛擬機器服務",
+    "Verified file impact": "已驗證文件影響",
     "Verify a replacement, recovery prerequisites, and a rollback option.": "驗證替換、恢復先決條件和回滾選項。",
     "Verify additional external prerequisites in the full inventory.": "驗證完整清單中的其他外部先決條件。",
     "Verify each path, its backing storage, and any mover or share settings before changing it.": "在變更之前驗證每個路徑、其後備儲存空間以及任何移動器或共用設定。",
@@ -736,6 +744,9 @@
     },
     "{count} hops": {
       "other": "{count} 跳"
+    },
+    "{count} paths with verified file impact": {
+      "other": "{count} 個具有已驗證檔案影響的路徑"
     },
     "{count} potentially affected components": {
       "other": "{count} 個可能受影響的組件"

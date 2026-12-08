@@ -65,6 +65,7 @@ const backendMessages = new Set([
   msg('Some kernel mount records could not be used. Direct storage paths can still be verified where the evidence is complete.'),
   msg('ImpactGuard could not verify physical storage from the kernel mount records.'),
   msg('Unraid lists this volume for the configured share entry, and the direct path was verified at capture time. Its descendants and currently attached mounts require separate verification.'),
+  msg('File location metadata verified entries under this configured share path.'),
   msg('Unraid reports exclusive access. The live share symlink and kernel mount records verify the backing pool for this configured path.'),
   msg('The collector could not find the configured local path beneath its verified mounted storage.'),
   msg('The current physical ownership or existence of the configured path has not been verified.'),

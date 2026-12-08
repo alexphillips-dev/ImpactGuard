@@ -155,6 +155,7 @@
     "Drag a card to move it, drag the background to pan, or scroll to zoom. Arrow keys pan the viewport or move a focused card. Use Enter or Space to inspect a component or relationship.": "একটি কার্ড সরাতে টেনে আনুন, প্যান করতে ব্যাকগ্রাউন্ড টেনে আনুন বা জুম করতে স্ক্রোল করুন। তীর কীগুলি ভিউপোর্ট প্যান করে বা একটি ফোকাস কার্ড সরান৷ একটি উপাদান বা সম্পর্ক পরিদর্শন করতে এন্টার বা স্পেস ব্যবহার করুন।",
     "Enable JavaScript to search the snapshot and run an impact analysis. The explorer performs read-only analysis.": "স্ন্যাপশট অনুসন্ধান করতে এবং একটি প্রভাব বিশ্লেষণ চালাতে JavaScript সক্ষম করুন৷ এক্সপ্লোরার শুধুমাত্র পঠন বিশ্লেষণ করে।",
     "Enabled": "সক্রিয়",
+    "Entries with unverified backing": "এন্ট্রি যার স্টোরেজ অবস্থান যাচাই করা যায়নি",
     "Environment": "পরিবেশ",
     "Evidence": "আলামত সংগ্রহ করেছে",
     "Example workspace": "উদাহরণ কর্মক্ষেত্র",
@@ -163,6 +164,10 @@
     "Expected mount point": "প্রত্যাশিত মাউন্ট পয়েন্ট",
     "External mount": "বাহ্যিক মাউন্ট",
     "External prerequisites": "বাহ্যিক পূর্বশর্ত",
+    "File location metadata verified entries under this configured share path.": "এই কনফিগার করা শেয়ার পাথের অধীনে ফাইল অবস্থান মেটাডেটা যাচাইকৃত এন্ট্রি।",
+    "Files found only on this pool": "যে ফাইলগুলির শুধুমাত্র রিপোর্ট করা স্টোরেজ অবস্থান এই স্টোরেজ পুলে যাচাই করা হয়েছে",
+    "Files verified on other storage": "অন্যান্য সঞ্চয়স্থানে ফাইল যাচাই করা হয়েছে",
+    "Files with multiple reported locations": "একাধিক রিপোর্ট করা অবস্থান সহ ফাইল",
     "Filesystem": "ফাইল সিস্টেম",
     "Filesystems": "ফাইল সিস্টেম",
     "Find component": "উপাদান খুঁজুন",
@@ -431,6 +436,7 @@
     "Some detail is abbreviated. The totals include all discovered impacts.": "কিছু বিস্তারিত সংক্ষিপ্ত করা হয়. মোট সমস্ত আবিষ্কৃত প্রভাব অন্তর্ভুক্ত.",
     "Some evidence is abbreviated.": "কিছু প্রমাণ সংক্ষিপ্ত করা হয়.",
     "Some explicit Docker network namespace references could not be resolved from the captured inventory.": "কিছু স্পষ্ট Docker নেটওয়ার্ক নেমস্পেস রেফারেন্স ক্যাপচার করা ইনভেন্টরি থেকে সমাধান করা যায়নি৷",
+    "Some files or folders could not be checked.": "কিছু ফাইল বা ফোল্ডার চেক করা যায়নি।",
     "Some impact detail is abbreviated. Counts include all discovered impacts.": "কিছু প্রভাব বিস্তারিত সংক্ষিপ্ত করা হয়. গণনা সব আবিষ্কৃত প্রভাব অন্তর্ভুক্ত.",
     "Some impact details are abbreviated to keep this report usable. Counts include every discovered impact.": "এই প্রতিবেদনটি ব্যবহারযোগ্য রাখার জন্য কিছু প্রভাবের বিবরণ সংক্ষিপ্ত করা হয়েছে। গণনা প্রতিটি আবিষ্কৃত প্রভাব অন্তর্ভুক্ত.",
     "Some kernel mount records could not be used. Direct storage paths can still be verified where the evidence is complete.": "কিছু কার্নেল মাউন্ট রেকর্ড ব্যবহার করা যাবে না। প্রত্যক্ষ স্টোরেজ পাথ এখনও যাচাই করা যেতে পারে যেখানে প্রমাণ সম্পূর্ণ।",
@@ -454,6 +460,7 @@
     "Stale evidence": "বাসি প্রমাণ",
     "Stale source": "বাসি উৎস",
     "Standalone": "স্বতন্ত্র",
+    "Storage file verification": "স্টোরেজ ফাইল যাচাইকরণ",
     "Storage inventory": "স্টোরেজ ইনভেন্টরি",
     "Storage inventory unavailable for path verification": "পাথ যাচাইয়ের জন্য স্টোরেজ ইনভেন্টরি অনুপলব্ধ৷",
     "Storage or VM migration": "স্টোরেজ বা ভিএম মাইগ্রেশন",
@@ -576,6 +583,7 @@
     "VM discovery timed out": "VM আবিষ্কারের সময় শেষ",
     "VM inventory exceeded the capture limit": "VM ইনভেন্টরি ক্যাপচারের সীমা ছাড়িয়ে গেছে",
     "VM service could not be reached": "VM পরিষেবা পৌঁছানো যায়নি",
+    "Verified file impact": "যাচাইকৃত ফাইল প্রভাব",
     "Verify a replacement, recovery prerequisites, and a rollback option.": "একটি প্রতিস্থাপন, পুনরুদ্ধারের পূর্বশর্ত এবং একটি রোলব্যাক বিকল্প যাচাই করুন৷",
     "Verify additional external prerequisites in the full inventory.": "সম্পূর্ণ ইনভেন্টরিতে অতিরিক্ত বাহ্যিক পূর্বশর্ত যাচাই করুন।",
     "Verify each path, its backing storage, and any mover or share settings before changing it.": "এটি পরিবর্তন করার আগে প্রতিটি পথ, এর ব্যাকিং স্টোরেজ এবং যেকোনো মুভার বা শেয়ার সেটিংস যাচাই করুন।",
@@ -747,6 +755,10 @@
     "{count} hops": {
       "one": "{count} হপ",
       "other": "{count} হপস"
+    },
+    "{count} paths with verified file impact": {
+      "one": "যাচাইকৃত ফাইল প্রভাব সহ {count} পথ",
+      "other": "যাচাইকৃত ফাইলের প্রভাব সহ {count}টি পথ"
     },
     "{count} potentially affected components": {
       "one": "{count}টি সম্ভাব্য প্রভাবিত উপাদান",

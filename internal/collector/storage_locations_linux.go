@@ -2,6 +2,7 @@ package collector
 
 import (
 	"io/fs"
+	"os"
 	"strconv"
 	"syscall"
 	"unsafe"
@@ -13,6 +14,10 @@ func readShareLocations(path string) (string, error) {
 		return "", err
 	}
 	defer file.Close()
+	return shareLocationsFromMetadata(file)
+}
+
+func shareLocationsFromMetadata(file *os.File) (string, error) {
 	info, err := file.Stat()
 	if err != nil {
 		return "", err

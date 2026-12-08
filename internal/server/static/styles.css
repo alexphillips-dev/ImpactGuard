@@ -723,6 +723,7 @@ html:not(:where(.Theme--white, .Theme--black, .Theme--azure, .Theme--gray)) #imp
 }
 #impactguard-app .planner-uncertainty { flex-basis: 100%; color: var(--ig-warning); font-size: 12px; }
 #impactguard-app [data-simulation-state="affected"] { --ig-simulation-color: var(--ig-accent); }
+#impactguard-app [data-simulation-state="partial"] { --ig-simulation-color: var(--ig-danger); }
 #impactguard-app [data-simulation-state="uncertain"] { --ig-simulation-color: var(--ig-warning); }
 #impactguard-app [data-simulation-state="broken"] { --ig-simulation-color: var(--ig-danger); }
 #impactguard-app [data-simulation-state="removed"],

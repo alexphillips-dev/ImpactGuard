@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026.12.08.32 — Verified file impact in Planner
+
+Pool outage previews distinguish files verified on the selected pool from uncertain share backing. See the [release notes](docs/releases/2026.12.08.32.md).
+
 ## 2026.12.08.31 — Planner toolbar spacing
 
 The Planner aligns dropdowns and actions on wide screens and gives the panel the same inset spacing as the Dependency Map controls. See the [release notes](docs/releases/2026.12.08.31.md).

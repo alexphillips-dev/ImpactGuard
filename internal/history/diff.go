@@ -122,6 +122,7 @@ func configurationNodes(nodes []model.Node) map[string]model.Node {
 		case "storage_path":
 			delete(node.Attributes, model.StorageUnresolvedReasonAttribute)
 			delete(node.Attributes, model.StorageShareBackingReasonAttribute)
+			delete(node.Attributes, model.StorageFileVerificationAttribute)
 		case "share":
 			delete(node.Attributes, "exclusive")
 		}

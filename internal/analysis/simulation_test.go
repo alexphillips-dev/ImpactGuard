@@ -52,6 +52,96 @@ func TestSimulatePoolTracesExactRelationshipsWithoutChangingSnapshot(t *testing.
 	}
 }
 
+func TestSimulatePoolVerifiesOnlyPartOfOrdinarySharePaths(t *testing.T) {
+	const observed = "2026-12-08T16:25:30.123Z"
+	someOnPool := model.StorageFileVerification{
+		ObservedAt: observed, Verified: 5, MultipleLocations: 2, Unverified: 1,
+		Pools: []model.StoragePoolFileCount{{PoolID: "pool", Files: 2}, {PoolID: "other", Files: 1}},
+	}
+	noneOnPool := model.StorageFileVerification{ObservedAt: observed, Verified: 3, Complete: true}
+	sharePath := func(id string, proof model.StorageFileVerification) model.Node {
+		return model.Node{ID: id, Kind: "storage_path", Name: "/mnt/user/share/" + id,
+			Attributes: map[string]string{"storage_resolution": "virtual_share", model.StorageFileVerificationAttribute: proof.Encode()}}
+	}
+	graph := model.Graph{
+		Origin: "unraid-host", CollectedAt: "2026-12-08T16:25:00Z",
+		Nodes: []model.Node{
+			{ID: "app", Kind: "container", Name: "app"},
+			{ID: "pool", Kind: "pool", Name: "cache"},
+			{ID: "other", Kind: "pool", Name: "cache2"},
+			{ID: "direct", Kind: "storage_path", Name: "/mnt/cache/share"},
+			sharePath("mixed", someOnPool),
+			sharePath("surviving", noneOnPool),
+			sharePath("unconnected", someOnPool),
+		},
+		Edges: []model.Edge{
+			{From: "app", To: "mixed", Relation: "mounts", Confidence: "observed"},
+			{From: "direct", To: "pool", Relation: "hosted_on", Confidence: "observed"},
+			{From: "mixed", To: "pool", Relation: "hosted_on", Confidence: "inferred"},
+			{From: "surviving", To: "pool", Relation: "hosted_on", Confidence: "inferred"},
+		},
+		Coverage: []model.Coverage{
+			{Source: "storage-path-resolution", Status: "partial", Reason: "storage_backing_unresolved", ObservedAt: observed},
+		},
+	}
+	result, err := Simulate(graph, "pool", "offline_pool")
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantVerification := []PoolPathVerification{
+		{PathID: "mixed", ObservedAt: observed, FilesOnPool: 2, FilesElsewhere: 3, MultipleLocations: 2, Unverified: 1},
+		{PathID: "surviving", ObservedAt: observed, FilesElsewhere: 3, Complete: true},
+	}
+	if !slices.Equal(result.StorageVerification, wantVerification) {
+		t.Fatalf("unexpected path verification: %+v", result.StorageVerification)
+	}
+	wantComponents := []SimulationComponent{
+		{"app", "uncertain"}, {"direct", "affected"}, {"mixed", "partial"}, {"surviving", "uncertain"},
+	}
+	if !slices.Equal(result.Components, wantComponents) || result.Report.ObservedCount != 1 || result.Report.InferredCount != 3 {
+		t.Fatalf("partial file proof changed a whole-path or workload conclusion: %+v", result)
+	}
+	wantRelationships := []SimulationRelationship{
+		{Hop{"app", "mixed", "mounts", "observed"}, "uncertain"},
+		{Hop{"direct", "pool", "hosted_on", "observed"}, "broken"},
+		{Hop{"mixed", "pool", "hosted_on", "inferred"}, "partial"},
+		{Hop{"surviving", "pool", "hosted_on", "inferred"}, "uncertain"},
+	}
+	if !slices.Equal(result.Relationships, wantRelationships) || graph.Edges[2].Confidence != "inferred" {
+		t.Fatalf("partial file proof changed a backing relation: %+v", result.Relationships)
+	}
+
+	withoutVerification, err := SimulateWithStorageVerification(graph, "pool", "offline_pool", false)
+	if err != nil || len(withoutVerification.StorageVerification) != 0 || withoutVerification.Components[2].State != "uncertain" ||
+		withoutVerification.Relationships[2].State != "uncertain" {
+		t.Fatalf("disabled verification still affected the result: %+v, %v", withoutVerification, err)
+	}
+	stop, err := Simulate(graph, "app", "stop_container")
+	if err != nil || len(stop.StorageVerification) != 0 {
+		t.Fatalf("pool-specific verification leaked into another scenario: %+v, %v", stop, err)
+	}
+
+	for _, coverage := range []model.Coverage{
+		{Source: "storage-path-resolution", Status: "partial", ObservedAt: observed, Stale: true},
+		{Source: "storage-path-resolution", Status: "unavailable", ObservedAt: observed},
+		{Source: "storage-path-resolution", Status: "complete", ObservedAt: "2026-12-08T16:26:30Z"},
+		{Source: "storage-path-resolution", Status: "complete"},
+	} {
+		graph.Coverage[0] = coverage
+		result, err := Simulate(graph, "pool", "offline_pool")
+		if err != nil || len(result.StorageVerification) != 0 || result.Components[2].State != "uncertain" ||
+			result.Relationships[2].State != "uncertain" {
+			t.Errorf("retained or mismatched evidence affected Planner for %+v: %+v, %v", coverage, result, err)
+		}
+	}
+	graph.CollectedAt = "2026-12-08T16:26:00Z"
+	graph.Coverage[0] = model.Coverage{Source: "storage-path-resolution", Status: "partial", ObservedAt: observed}
+	retained, err := Simulate(graph, "pool", "offline_pool")
+	if err != nil || len(retained.StorageVerification) != 0 {
+		t.Fatalf("file verification from a previous capture affected Planner: %+v, %v", retained, err)
+	}
+}
+
 func TestSimulateContainerStopAndRemovalPreserveOtherResources(t *testing.T) {
 	g := model.Graph{Nodes: []model.Node{
 		{ID: "app", Kind: "container", Name: "app"},

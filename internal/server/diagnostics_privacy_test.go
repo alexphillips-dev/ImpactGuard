@@ -13,6 +13,14 @@ func TestDiagnosticsEndpointRejectsRawDataSelectors(t *testing.T) {
 	g := testGraph()
 	g.Nodes[0].Name = "ig-web-fixture-only-private-name"
 	g.Nodes[0].Attributes["address"] = "192.0.2.231"
+	proof := model.StorageFileVerification{
+		ObservedAt: g.CollectedAt, Verified: 3, Complete: false,
+		Pools: []model.StoragePoolFileCount{{PoolID: "pool:ig-web-fixture-private-pool", Files: 2}},
+	}
+	g.Nodes = append(g.Nodes, model.Node{
+		ID: "path:ig-web-fixture-private-share", Kind: "storage_path", Name: "/mnt/user/ig-web-fixture-private-share",
+		Attributes: map[string]string{"storage_resolution": "virtual_share", model.StorageFileVerificationAttribute: proof.Encode()},
+	})
 	g.Warnings = []string{"Unable to read /mnt/private-fixture/password.txt"}
 	native := diagnostics.Native{
 		PluginVersion: "ig-web-fixture-only-version",
@@ -31,7 +39,8 @@ func TestDiagnosticsEndpointRejectsRawDataSelectors(t *testing.T) {
 	if response.Header().Get(snapshotHeader) != "" {
 		t.Fatal("diagnostics headers exposed the private snapshot identity")
 	}
-	for _, value := range []string{"ig-web-fixture", "192.0.2.231", "/mnt/private-fixture", "snapshot_id", g.CollectedAt, response.Header().Get(requestHeader)} {
+	for _, value := range []string{"ig-web-fixture", "192.0.2.231", "/mnt/private-fixture", "snapshot_id",
+		model.StorageFileVerificationAttribute, "storage_verification", g.CollectedAt, response.Header().Get(requestHeader)} {
 		if strings.Contains(response.Body.String(), value) {
 			t.Errorf("diagnostics endpoint retained private input %q", value)
 		}
