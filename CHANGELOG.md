@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026.12.08.10 — Show every dependency in the map
+
+Open a component to see its captured direct and indirect dependencies and dependents immediately. See the [release notes](docs/releases/2026.12.08.10.md).
+
 ## 2026.12.08.09 — Closer zoom in the dependency diagram
 
 The mouse wheel and Zoom in button can magnify the diagram up to 300%. See the [release notes](docs/releases/2026.12.08.09.md).

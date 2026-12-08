@@ -20,7 +20,8 @@
 - [x] Frontend modules, search and type filters, freshness alerts and expandable evidence.
 - [x] Keyboard graph and directional list alternative. Chromium tests cover 320/768/1440 px.
 - [x] Chromium workflows and JavaScript-disabled fallback, using the browser protocol without an application dependency.
-- [x] Focus the map on one component, expand relationship groups, inspect evidence, highlight scenario paths, and browse categories from the same workspace.
+- [x] Focus the map on one component, inspect evidence, highlight scenario paths, and browse categories from the same workspace.
+- [x] Display all captured direct and indirect dependents and prerequisites automatically, including diagrams above the old display limits.
 - [x] Use Unraid's active Black, White, Azure, or Gray theme throughout the WebGUI workspace. Cover native theme selection, neutral surfaces, and standalone light/dark mode in Chromium.
 - [x] Render the SVG on the ImpactGuard entry across the native top bar and sidebar using scoped WebGUI navigation styles.
 - [x] Keep diagram zoom inside a fixed viewport, support mouse and touch dragging with live edge geometry, and support keyboard panning and card movement.

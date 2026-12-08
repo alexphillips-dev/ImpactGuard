@@ -1,13 +1,12 @@
 import {coverageReasonLabel, coverageSourceLabel, coverageStateLabel} from './explorer.js';
 import {element, kindLabel} from './presentation.js';
-import {branchKey, branchPageSize, cardHeight, cardWidth, compareNodes, edgeKey, exactEdgeIndex, layoutMap, projectMap} from './map-model.js';
-import {createMapViewport, maxMapScale, minMapScale} from './map-viewport.js';
+import {cardHeight, cardWidth, compareNodes, edgeKey, exactEdgeIndex, layoutMap, projectMap} from './map-model.js';
+import {createMapViewport, maxMapScale} from './map-viewport.js';
 
 const svgNS = 'http://www.w3.org/2000/svg';
 const narrowScreen = '(max-width: 760px)';
 const labelTop = 22;
 const labelBottomPadding = 11;
-const directions = ['dependents', 'prerequisites'];
 const impactPageSize = 8;
 const overviewPageSize = 12;
 const kindGroups = new Map([
@@ -124,6 +123,7 @@ export function createDependencyMap(root, {selectComponent, containerIconURL}) {
   const svg = find('network-svg');
   const plot = find('network-plot');
   const evidence = find('map-evidence');
+  const graphList = find('graph-alternative');
   const peerList = find('graph-components');
   const relationshipList = find('graph-relations');
   const overview = find('map-overview');
@@ -135,7 +135,6 @@ export function createDependencyMap(root, {selectComponent, containerIconURL}) {
   const zoomStatus = find('map-zoom-status');
   const media = window.matchMedia(narrowScreen);
   const modeButtons = [...find('map-mode').querySelectorAll('[data-map-mode]')];
-  const expansions = new Map();
   const slots = new Map();
   const controls = new Map();
   const movedCards = new Map();
@@ -310,7 +309,7 @@ export function createDependencyMap(root, {selectComponent, containerIconURL}) {
   function measureLabels(nodes) {
     const labels = new Map();
     if (!nodes.size) return labels;
-    // Measure the rendered wrapping in one batch, including while Diagram is hidden in List view.
+    // Measure the rendered wrapping in one batch before positioning the cards.
     const probe = element('div', undefined, 'map-label-measure');
     probe.setAttribute('aria-hidden', 'true');
     for (const [id, {node}] of nodes) {
@@ -333,8 +332,6 @@ export function createDependencyMap(root, {selectComponent, containerIconURL}) {
     const labels = measureLabels(projection.nodes);
     const heights = new Map([...labels].map(([id, label]) => [id, Math.max(cardHeight, labelTop + label.height + labelBottomPadding)]));
     layout = layoutMap(projection.nodes, slots, heights);
-    diagramCards.clear();
-    diagramConnections.clear();
     for (const [id, position] of layout.positions) Object.assign(position, movedCards.get(id));
     const pairs = new Map();
     for (const pair of projection.edges) {
@@ -395,42 +392,6 @@ export function createDependencyMap(root, {selectComponent, containerIconURL}) {
     if (!projection.edges.length) relationshipList.append(element('li', 'No matching relationships in this view.', 'impact-note'));
   }
 
-  function branchControls(parent, id) {
-    for (const direction of directions) {
-      const key = branchKey(id, direction);
-      const {remaining, total, blocked} = projection.branch(id, direction);
-      const expanded = expansions.get(key);
-      if (remaining > 0 && !blocked) {
-        const expand = button(`Show ${remaining} more ${direction}`, () => {
-          const previousCount = expanded?.count ?? (id === selection ? branchPageSize : 0);
-          expansions.set(key, {id, direction, count: Math.min(total, previousCount + branchPageSize)});
-          renderTopology();
-          restoreBranchFocus(id, direction);
-        });
-        expand.dataset.expandNode = id;
-        expand.dataset.expandDirection = direction;
-        parent.append(expand);
-      }
-      if (remaining > 0 && blocked && id === selection) parent.append(element('span', `${remaining} additional ${direction} beyond the display limit`));
-      if (expanded) {
-        const collapse = button(`Collapse ${direction}`, () => {
-          expansions.delete(key);
-          renderTopology();
-          restoreBranchFocus(id, direction);
-        });
-        collapse.dataset.collapseDirection = direction;
-        collapse.dataset.expandNode = id;
-        parent.append(collapse);
-      }
-    }
-  }
-
-  function restoreBranchFocus(id, direction) {
-    const matches = [...root.querySelectorAll('[data-expand-node]')].filter(item => item.dataset.expandNode === id);
-    const next = matches.find(item => item.dataset.expandDirection === direction) ?? matches.find(item => item.dataset.collapseDirection === direction);
-    (next ?? find('map-evidence-heading')).focus();
-  }
-
   function sourceDetails(parent, sources) {
     if (stale(sources)) parent.append(element('span', 'Stale evidence', 'map-status map-status-stale'));
     if (!sources.length) return;
@@ -486,7 +447,6 @@ export function createDependencyMap(root, {selectComponent, containerIconURL}) {
       const focus = button('Focus component', () => focusComponent(node.id));
       focus.dataset.focusTarget = node.id;
       actions.append(focus);
-      branchControls(actions, node.id);
     }
     if (actions.children.length) content.append(actions);
     return content;
@@ -607,15 +567,16 @@ export function createDependencyMap(root, {selectComponent, containerIconURL}) {
     overview.hidden = view !== 'overview';
     diagram.hidden = !hasSelection || view !== 'diagram';
     svg.toggleAttribute('hidden', diagram.hidden);
-    find('graph-alternative').hidden = !hasSelection || view !== 'list';
+    graphList.hidden = !hasSelection || view !== 'list';
     find('graph-empty').hidden = hasSelection;
     find('map-zoom').hidden = !hasSelection || view !== 'diagram';
     for (const button of modeButtons) button.setAttribute('aria-pressed', String(button.dataset.mapMode === view));
   }
 
-  function updateZoomControls(scale) {
-    zoomStatus.textContent = `${Math.round(scale * 100)}%`;
-    zoomOut.disabled = !selection || scale <= minMapScale;
+  function updateZoomControls(scale, minimumScale) {
+    const percentage = scale * 100;
+    zoomStatus.textContent = `${percentage >= 1 ? Math.round(percentage) : Number(percentage.toPrecision(2))}%`;
+    zoomOut.disabled = !selection || scale <= minimumScale;
     zoomIn.disabled = !selection || scale >= maxMapScale;
   }
 
@@ -623,18 +584,22 @@ export function createDependencyMap(root, {selectComponent, containerIconURL}) {
     viewport.cancelDrag();
     setVisibility();
     const filter = {confidence: confidence.value, relation: relation.value};
-    projection = projectMap(index, edges, selection, filter, expansions, trace, highlights);
+    projection = projectMap(index, edges, selection, filter, trace, highlights);
     controls.clear();
-    drawDiagram();
-    renderList();
-    const branches = find('map-branches');
-    branches.replaceChildren();
-    if (selection) branchControls(branches, selection);
+    diagramCards.clear();
+    diagramConnections.clear();
+    if (diagram.hidden) {
+      layout = undefined;
+      plot.replaceChildren();
+    } else drawDiagram();
+    if (graphList.hidden) {
+      peerList.replaceChildren();
+      relationshipList.replaceChildren();
+    } else renderList();
     const visibleCount = projection.nodes.size;
-    const constrained = projection.totalEdges > projection.edges.length;
     const scope = selection ? `${visibleCount} ${visibleCount === 1 ? 'component' : 'components'} · ${projection.edges.length} ${projection.edges.length === 1 ? 'relationship' : 'relationships'}`
       : 'Choose a component to explore';
-    find('graph-scope').textContent = constrained ? `${scope} · ${projection.totalEdges - projection.edges.length} relationships hidden by the display limit` : scope;
+    find('graph-scope').textContent = scope;
     find('map-fit').disabled = !visibleCount;
     confidence.disabled = !visibleCount;
     relation.disabled = !visibleCount;
@@ -668,7 +633,6 @@ export function createDependencyMap(root, {selectComponent, containerIconURL}) {
     const types = [...new Set([...edges.values()].map(edge => edge.relation))].sort();
     relation.replaceChildren(new Option('All', ''), ...types.map(type => new Option(kindLabel(type), type)));
     relation.value = types.includes(previous) ? previous : '';
-    expansions.clear();
     slots.clear();
     groupPages.clear();
     for (const id of movedCards.keys()) {
@@ -683,7 +647,6 @@ export function createDependencyMap(root, {selectComponent, containerIconURL}) {
     if (next !== selection) {
       selection = next;
       inspection = next ? {type: 'node', key: next} : null;
-      expansions.clear();
       slots.clear();
       movedCards.clear();
       viewport.reset();

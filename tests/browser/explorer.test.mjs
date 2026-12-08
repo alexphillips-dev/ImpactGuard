@@ -343,17 +343,20 @@ function readTheme() {
     '#map-workspace', '#map-diagram', '#graph-alternative', '#map-inspector', '#snapshot-comparison', '#comparison-base',
     '#impact-results', '.impact-row', '.diagnostic-card', '#diagnostic-preview',
   ].map(selector => [selector, background(document.querySelector(selector))]));
-  const card = document.querySelector('#network-svg .map-node[data-anchor="false"]');
-  const cardSurface = rgb(getComputedStyle(card.querySelector('.map-node-box')).fill);
-  surfaces['SVG node'] = cardSurface.slice(0, 3);
+  const list = !document.querySelector('#graph-alternative').hidden;
   const checks = Object.fromEntries([
     ['.metric strong', '.metric'], ['#node-search', '#node-search'], ['#component', '#component'],
     ['#map-evidence-heading', '#map-inspector'], ['#comparison-heading', '#snapshot-comparison'],
     ['#results-heading', '#impact-results'], ['#diagnostic-summary-heading', '.diagnostic-card'],
   ].map(([foreground, surface]) => [foreground, contrast(rgb(getComputedStyle(document.querySelector(foreground)).color), surfaces[surface])]));
-  const label = card.querySelector('.map-node-name');
-  const labelStyle = getComputedStyle(label);
-  checks['Diagram node name'] = contrast(rgb(label instanceof SVGElement ? labelStyle.fill : labelStyle.color), cardSurface);
+  if (!list) {
+    const card = document.querySelector('#network-svg .map-node[data-anchor="false"]');
+    assertElement(card);
+    const cardSurface = rgb(getComputedStyle(card.querySelector('.map-node-box')).fill);
+    surfaces['SVG node'] = cardSurface.slice(0, 3);
+    const label = card.querySelector('.map-node-name');
+    checks['Diagram node name'] = contrast(rgb(getComputedStyle(label).color), cardSurface);
+  }
   const links = [...document.querySelectorAll('.map-edge .edge-line')].map(line => {
     const style = getComputedStyle(line);
     return {
@@ -366,7 +369,7 @@ function readTheme() {
     scheme: getComputedStyle(app).colorScheme, surfaces, checks, links,
     browser: matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light',
     overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
-    list: !document.querySelector('#graph-alternative').hidden,
+    list,
   };
 }
 
@@ -962,8 +965,13 @@ test('dependency map explores exact scenario paths and compares saved snapshots'
     name: '/mnt/user/example/メディア/' + 'W'.repeat(25) + '/<img src=x>/More folders/final-file.ext'};
   const shortPath = {id: 'path:short', kind: 'storage_path', name: '/mnt/user/short'};
   const longContainer = {id: 'container:long', kind: 'container', name: 'AnotherContainer' + 'W'.repeat(32)};
-  const extra = Array.from({length: 18}, (_, index) => ({id: `container:extra-${index}`, kind: 'container',
-    name: `Fixture container ${String(index).padStart(2, '0')}`}));
+  const wideAnchor = {id: 'service:wide', kind: 'service', name: 'Wide diagram fixture'};
+  const extra = Array.from({length: 68}, (_, index) => ({id: `service:extra-${index}`, kind: 'service',
+    name: `Fixture dependent ${String(index).padStart(2, '0')}`}));
+  const chains = Object.fromEntries(['dependent', 'prerequisite'].map(direction => [direction,
+    Array.from({length: 7}, (_, index) => ({id: `service:${direction}-${index}`, kind: 'service',
+      name: `Fixture ${direction} chain ${index + 1}`}))]));
+  const offBranch = {id: 'service:off-branch', kind: 'service', name: 'Unrelated branch fixture'};
   function relationship(from, to, relation, confidence = 'observed', source = 'docker inspect', detail = 'Fixture evidence') {
     return {from: from.id, to: to.id, relation, confidence, evidence: [{source, detail, observed_at: capture}]};
   }
@@ -973,16 +981,25 @@ test('dependency map explores exact scenario paths and compares saved snapshots'
   const parallel = relationship(backingPath, pool, 'protected_by');
   const mapCoverage = [{source: 'docker', status: 'partial', stale: true},
     {source: 'unraid-shares', status: 'complete'}, {source: 'storage-path-resolution', status: 'complete'}];
+  const wideNodes = [wideAnchor, ...extra, ...chains.dependent, ...chains.prerequisite];
+  const wideEdges = [
+    ...extra.flatMap(node => [relationship(node, wideAnchor, 'mounts'),
+      relationship(node, wideAnchor, 'protected_by'), relationship(node, wideAnchor, 'requires', 'inferred')]),
+    ...chains.dependent.map((node, index) => relationship(node, chains.dependent[index - 1] ?? extra[0], 'mounts')),
+    ...chains.prerequisite.map((node, index) => relationship(chains.prerequisite[index - 1] ?? wideAnchor, node, 'requires',
+      index === 1 ? 'inferred' : 'observed')),
+    relationship(chains.prerequisite[3], chains.prerequisite[1], 'requires'),
+  ];
   const graph = {schema_version: '1.0', origin: 'fixture', collected_at: capture,
     nodes: [pool, disk, workload, peer, brokenIcon, network, backingPath, multiPath, share,
-      labelAnchor, longPath, shortPath, longContainer, ...extra],
+      labelAnchor, longPath, shortPath, longContainer, ...wideNodes, offBranch],
     edges: [bind, possible, parallel, relationship(pool, disk, 'requires'),
       relationship(backingPath, share, 'within_share'), relationship(multiPath, share, 'within_share'),
       relationship(workload, network, 'attached_to'), relationship(peer, network, 'attached_to'),
       relationship(brokenIcon, network, 'attached_to'),
       relationship(labelAnchor, longPath, 'mounts'), relationship(labelAnchor, shortPath, 'mounts'),
       relationship(labelAnchor, longContainer, 'requires'),
-      ...extra.map(node => relationship(node, pool, 'mounts'))], coverage: mapCoverage};
+      ...wideEdges, relationship(chains.dependent[0], offBranch, 'requires')], coverage: mapCoverage};
   const before = 'c'.repeat(64);
   const after = 'd'.repeat(64);
   const previousPath = {id: 'path:old', kind: 'storage_path', name: '/mnt/disk1/example/old'};
@@ -1261,13 +1278,6 @@ test('dependency map explores exact scenario paths and compares saved snapshots'
   await click('#run');
   await waitFor("document.querySelector('#selected-badge')?.textContent === 'Main pool'", 'Scenario did not reload after changing focus');
 
-  const dependents = '#map-branches [data-expand-direction="dependents"]';
-  assert.match(await textAt(dependents), /\d+/);
-  const nodesBeforeExpansion = await state("document.querySelectorAll('#network-plot [data-node-id]').length");
-  await click(dependents);
-  assert.ok(await state("document.querySelectorAll('#network-plot [data-node-id]').length") > nodesBeforeExpansion);
-  assert.equal(await state("document.querySelector('#component').value"), pool.id);
-
   await click('#map-fit');
   const fittedView = await textAt('#map-zoom-status');
   await click('#map-zoom-out');
@@ -1437,6 +1447,71 @@ test('dependency map explores exact scenario paths and compares saved snapshots'
   assert.doesNotMatch(comparisonSupportText, /Example-Web_App\.2|fixture-untrusted-image|Previous path|\/[a-z]+\/example|[cd]{64}|PRIVATE_DIAGNOSTIC_SENTINEL/);
 
   await click('#explorer-tab');
+  await choose(wideAnchor.id);
+  await click('[data-map-mode="diagram"]');
+  const mapItems = (nodes, edges) => state(`{
+    const elements = selector => [...document.querySelectorAll(selector)];
+    return {
+      nodes: elements(${JSON.stringify(nodes)}).map(item => item.dataset.nodeId).sort(),
+      edges: elements(${JSON.stringify(edges)}).map(item => {
+        const {edgeFrom, edgeTo, edgeRelation, confidence} = item.dataset;
+        return JSON.stringify([edgeFrom, edgeTo, edgeRelation, confidence]);
+      }).sort(),
+    };
+  }`);
+  const diagramItems = () => mapItems('#network-plot [data-node-id]', '#network-plot [data-edge-from]');
+  const listItems = () => mapItems('#graph-components [data-node-id]', '#graph-relations [data-edge-from]');
+  const expectedItems = (nodes, edges) => ({
+    nodes: nodes.map(node => node.id).sort(),
+    edges: edges.map(({from, to, relation, confidence}) => JSON.stringify([from, to, relation, confidence])).sort(),
+  });
+  const completeWideMap = expectedItems(wideNodes, wideEdges);
+  const visibleWideMap = await diagramItems();
+  assert.equal(visibleWideMap.nodes.length, wideNodes.length, 'Every directionally reachable component should appear immediately');
+  assert.equal(visibleWideMap.edges.length, wideEdges.length, 'Every directionally reachable relationship should appear immediately');
+  assert.deepEqual(visibleWideMap, completeWideMap);
+  const wideCenter = (await card(wideAnchor.id)).x;
+  assert.ok((await card(chains.dependent.at(-1).id)).x < wideCenter, 'Transitive dependents should be to the left of the selected component');
+  assert.ok((await card(chains.prerequisite.at(-1).id)).x > wideCenter, 'Transitive prerequisites should be to the right of the selected component');
+  assert.equal(await state(`Boolean(document.querySelector(${JSON.stringify(graphNode(offBranch.id))}))`), false,
+    'The diagram must not traverse unrelated prerequisites of a dependent');
+  assert.equal(await state("Boolean(document.querySelector('#map-branches'))"), false);
+  await evaluate(`document.querySelector(${JSON.stringify(graphNode(chains.prerequisite.at(-1).id))})
+    .dispatchEvent(new MouseEvent('click', {bubbles: true}))`);
+  assert.match(await textAt('#map-inspector'), /Fixture prerequisite chain 7/);
+  const hasBranchControls = await state(`[...document.querySelectorAll('#map-workspace button')]
+    .some(button => /(?:show \\d+ more|collapse) (?:dependents|prerequisites)/i.test(button.textContent))`);
+  assert.equal(hasBranchControls, false, 'The map and inspector must not offer branch expansion controls');
+
+  await click('[data-map-mode="list"]');
+  assert.deepEqual(await listItems(), completeWideMap, 'List view must include the same complete topology');
+  await filter('map-confidence', 'observed');
+  const observedNodes = [wideAnchor, ...extra, ...chains.dependent, chains.prerequisite[0]];
+  const observedNodeIDs = new Set(observedNodes.map(node => node.id));
+  const observedEdges = wideEdges.filter(edge => edge.confidence === 'observed'
+    && observedNodeIDs.has(edge.from) && observedNodeIDs.has(edge.to));
+  const observedMap = expectedItems(observedNodes, observedEdges);
+  assert.deepEqual(await listItems(), observedMap, 'Filtering out the inferred bridge must also remove the disconnected prerequisite branch');
+  await click('[data-map-mode="diagram"]');
+  assert.deepEqual(await diagramItems(), observedMap, 'Diagram and List must agree after filtering');
+  await filter('map-confidence', '');
+  await filter('map-relation', 'mounts');
+  const mountedNodes = [wideAnchor, ...extra, ...chains.dependent];
+  assert.deepEqual(await diagramItems(), expectedItems(mountedNodes, wideEdges.filter(edge => edge.relation === 'mounts')));
+  await filter('map-relation', '');
+  assert.deepEqual(await diagramItems(), completeWideMap, 'Clearing the filters must restore all relationships without expanding branches');
+  await cdp('Emulation.setDeviceMetricsOverride', {width: 1440, height: 440, deviceScaleFactor: 1, mobile: false});
+  await click('#map-fit');
+  assert.ok(await state("document.querySelector('#network-plot').getCTM().a < 0.05"), 'Fit should zoom out below 5% for a tall topology');
+  assert.equal(await state(`{
+    const canvas = document.querySelector('#network-svg').getBoundingClientRect();
+    return [...document.querySelectorAll('#network-plot .map-node-box')].filter(card => {
+      const {left, right, top, bottom} = card.getBoundingClientRect();
+      return left < canvas.left || right > canvas.right || top < canvas.top || bottom > canvas.bottom;
+    }).length;
+  }`), 0, 'Fit clipped cards in the expanded topology');
+  await responsive(1440);
+
   await choose(labelAnchor.id);
   await click('[data-map-mode="diagram"]');
   await evaluate("document.querySelector('#map-diagram').scrollIntoView({block: 'center'})");

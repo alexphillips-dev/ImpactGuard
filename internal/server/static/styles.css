@@ -383,7 +383,7 @@ html:not(:where(.Theme--white, .Theme--black, .Theme--azure, .Theme--gray)) #imp
 #impactguard-app .map-links-muted .map-edge:is(:hover, :focus-visible, [aria-pressed="true"]) { opacity: 1; }
 #impactguard-app .map-stale-edge { fill: var(--ig-warning); stroke: var(--ig-border); stroke-width: 1; pointer-events: none; }
 #impactguard-app .graph-empty { padding: 16px; color: var(--ig-muted); text-align: center; }
-#impactguard-app .graph-footer, #impactguard-app .map-branches {
+#impactguard-app .graph-footer {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -393,8 +393,7 @@ html:not(:where(.Theme--white, .Theme--black, .Theme--azure, .Theme--gray)) #imp
   color: var(--ig-muted);
   font-size: 12px;
 }
-#impactguard-app .map-branches:empty { display: none; }
-#impactguard-app .map-branches > *, #impactguard-app .map-overview-items > * { max-width: 100%; }
+#impactguard-app .map-overview-items > * { max-width: 100%; }
 #impactguard-app .graph-alternative { margin: 0 14px; border: 1px solid var(--ig-border); border-radius: 8px; padding: 12px; background: var(--ig-inset); }
 #impactguard-app .graph-alternative h3 { margin: 0 0 6px; font-size: 13px; }
 #impactguard-app .map-list-lanes { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 155px), 1fr)); gap: 12px; }

@@ -1,6 +1,6 @@
-export const minMapScale = 0.05;
 export const maxMapScale = 3;
 
+const minMapScale = 0.05;
 const maxFitScale = 1.13;
 const dragThreshold = 4;
 const panStep = 40;
@@ -8,10 +8,6 @@ const nudgeStep = 8;
 const arrowDirections = new Map([
   ['ArrowLeft', [-1, 0]], ['ArrowRight', [1, 0]], ['ArrowUp', [0, -1]], ['ArrowDown', [0, 1]],
 ]);
-
-function clampedScale(scale) {
-  return Math.min(maxMapScale, Math.max(minMapScale, scale));
-}
 
 export function createMapViewport(diagram, svg, plot, {moveNode, onScale}) {
   // A fixed SVG surface uses viewport pixels. Only the inner scene transforms.
@@ -32,18 +28,19 @@ export function createMapViewport(diagram, svg, plot, {moveNode, onScale}) {
     if (!width || !height) return;
     size = {width, height};
     const padding = Math.min(20, width * 0.05, height * 0.05);
-    const scale = clampedScale(Math.min(
+    const scale = Math.min(
       maxFitScale,
       (width - 2 * padding) / Math.max(1, bounds.right - bounds.left),
       (height - 2 * padding) / Math.max(1, bounds.bottom - bounds.top),
-    ));
+    );
     camera = {
       x: (width - (bounds.left + bounds.right) * scale) / 2,
       y: (height - (bounds.top + bounds.bottom) * scale) / 2,
       scale,
+      minimumScale: Math.min(scale, minMapScale),
     };
     applyCamera();
-    onScale(scale);
+    onScale(scale, camera.minimumScale);
   }
 
   function resize() {
@@ -67,14 +64,14 @@ export function createMapViewport(diagram, svg, plot, {moveNode, onScale}) {
 
   function zoomAt(factor, x, y) {
     if (!camera || !Number.isFinite(factor) || factor <= 0) return;
-    const scale = clampedScale(camera.scale * factor);
+    const scale = Math.min(maxMapScale, Math.max(camera.minimumScale, camera.scale * factor));
     if (scale === camera.scale) return;
     const ratio = scale / camera.scale;
     camera.x = x - (x - camera.x) * ratio;
     camera.y = y - (y - camera.y) * ratio;
     camera.scale = scale;
     applyCamera();
-    onScale(scale);
+    onScale(scale, camera.minimumScale);
   }
 
   function zoomBy(factor) {
