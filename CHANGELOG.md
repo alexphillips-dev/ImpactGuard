@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026.12.08.30 — Planner resource type filter
+
+Choose a resource type to narrow the Planner's Component dropdown. See the [release notes](docs/releases/2026.12.08.30.md).
+
 ## 2026.12.08.29 — Maintenance Planner
 
 Preview how a container stop or removal, pool outage, or disk failure or removal would affect the captured dependency map. See the [release notes](docs/releases/2026.12.08.29.md).

@@ -192,7 +192,16 @@
             <p id="planner-capture" class="freshness">Waiting for snapshot</p>
           </div>
           <div class="planner-inputs">
-            <label for="planner-target">Component<select id="planner-target" disabled></select></label>
+            <div class="map-control">
+              <label for="planner-kind">Resource type</label>
+              <select id="planner-kind" disabled><option value="">All types</option></select>
+            </div>
+            <div class="map-control">
+              <label for="planner-target">Component</label>
+              <select id="planner-target" disabled><option value="">Waiting for snapshot</option></select>
+            </div>
+          </div>
+          <div class="planner-buttons">
             <div class="planner-scenarios" role="group" aria-label="Simulated action" id="planner-actions"></div>
             <div class="planner-history">
               <button id="planner-undo" class="secondary" type="button" disabled>Undo</button>

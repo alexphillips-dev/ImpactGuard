@@ -1353,6 +1353,9 @@ test('browser and Unraid locales drive the live workspace while diagnostics JSON
     }
     assert.equal(await read('planner-tab'), msg('Planner'));
     assert.equal(await read('planner-heading'), msg('Maintenance Planner'));
+    assert.equal(await evaluate("document.querySelector('label[for=planner-kind]').textContent"), msg('Resource type'));
+    assert.equal(await evaluate("document.querySelector('label[for=planner-target]').textContent"), msg('Component'));
+    assert.equal(await evaluate(`${byId('planner-kind')}.options[0].text`), msg('All types'));
     const stop = 'document.querySelector(\'[data-planner-action="stop_container"]\')';
     assert.equal(await evaluate(`${stop}.textContent`), msg('Simulate container stop'));
     await evaluate(`${stop}.click()`);
@@ -1551,11 +1554,12 @@ test('Planner previews one action on a pinned capture and keeps the evidence and
   const peer = {id: 'service:client', name: 'Test client', kind: 'service'};
   const path = {id: 'path:config', name: '/mnt/disk1/test/appdata/containers/long-planner-fixture/configuration', kind: 'storage_path'};
   const disk = {id: 'disk:1', name: 'Test disk', kind: 'disk'};
+  const pool = {id: 'pool:cache', name: 'Test pool', kind: 'pool'};
   const relationship = (from, to, relation) => ({...edge, from: from.id, to: to.id, relation});
   const mount = relationship(container, path, 'mounts');
   const client = relationship(peer, container, 'requires');
   const backing = relationship(path, disk, 'hosted_on');
-  const graph = {...initialGraph, nodes: [container, peer, path, disk], edges: [mount, client, backing]};
+  const graph = {...initialGraph, nodes: [container, peer, path, disk, pool], edges: [mount, client, backing]};
   const originalSnapshot = 'a'.repeat(64);
   const updatedSnapshot = 'b'.repeat(64);
   let captureID = originalSnapshot;
@@ -1623,17 +1627,29 @@ test('Planner previews one action on a pinned capture and keeps the evidence and
   const arrow = edge => `#planner-network-plot [data-edge-from="${edge.from}"][data-edge-to="${edge.to}"]`;
   const pathWidth = () => evaluate(`${query(`${card(path.id)} .map-node-box`)}.width.baseVal.value`);
   const waitForPreview = () => until(async () => (await read('#planner-status')) === 'Simulation updated.', 'The Planner preview did not update');
-  const choose = id => evaluate(`{
-    const target = ${query('#planner-target')};
-    target.value = ${JSON.stringify(id)};
+  const choose = (selector, value) => evaluate(`{
+    const target = ${query(selector)};
+    target.value = ${JSON.stringify(value)};
     target.dispatchEvent(new Event('change', {bubbles: true}));
   }`);
+  const selectValue = selector => evaluate(`${query(selector)}.value`);
+  const optionValues = selector => evaluate(`Array.from(${query(selector)}.options, option => option.value)`);
 
   await cdp('Emulation.setDeviceMetricsOverride', {width: 1440, height: 1000, deviceScaleFactor: 1, mobile: false});
   await cdp('Page.navigate', {url: `http://127.0.0.1:${server.address().port}/`});
-  await until(async () => (await read('#node-count')) === '4', 'Planner fixture did not load');
+  await until(async () => (await read('#node-count')) === '5', 'Planner fixture did not load');
   await click('#planner-tab');
-  await choose(container.id);
+  assert.deepEqual(await optionValues('#planner-kind'), ['', 'container', 'disk', 'pool']);
+  assert.deepEqual(await optionValues('#planner-target'), [container.id, disk.id, pool.id]);
+  await choose('#planner-kind', 'pool');
+  assert.deepEqual(await optionValues('#planner-target'), [pool.id]);
+  assert.equal(await available(card(pool.id)), true);
+  assert.equal(await evaluate(`${query(action('offline_pool'))}.hidden`), false);
+  await click('#planner-undo');
+  assert.equal(await selectValue('#planner-kind'), '');
+  assert.equal(await selectValue('#planner-target'), container.id);
+  await choose('#planner-kind', 'container');
+  assert.deepEqual(await optionValues('#planner-target'), [container.id]);
   await until(() => available(card(container.id)), 'Planner did not render a diagram card for the selected component');
   assert.equal(await evaluate(`{
     const ids = [...document.querySelectorAll('[id]')].map(element => element.id);
@@ -1686,13 +1702,24 @@ test('Planner previews one action on a pinned capture and keeps the evidence and
   await click('#planner-reset');
   assert.equal(await attribute(card(container.id), 'data-simulation-state'), null);
 
-  await choose(disk.id);
+  await click(card(disk.id));
+  await click(`#planner-map-evidence [data-focus-target="${disk.id}"]`);
+  assert.equal(await selectValue('#planner-kind'), 'disk', 'Choosing a diagram component must reveal it in the matching dropdown');
+  assert.deepEqual(await optionValues('#planner-target'), [disk.id]);
   await click(action('fail_disk'));
   await waitForPreview();
   assert.equal(await attribute(card(disk.id), 'data-simulation-state'), 'uncertain');
   assert.equal(await attribute(arrow(backing), 'data-simulation-state'), 'uncertain');
   assert.equal(await read(`${arrow(backing)} .map-simulation-glyph text`), '?');
   assert.match(await read('#planner-summary'), /3 components with uncertain impact.*emulation/s);
+
+  const beforeFilterChange = requests.length;
+  await choose('#planner-kind', '');
+  assert.equal(await selectValue('#planner-target'), disk.id);
+  assert.equal(await attribute(card(disk.id), 'data-simulation-state'), 'uncertain');
+  await click('#planner-undo');
+  assert.equal(await selectValue('#planner-kind'), 'disk');
+  assert.equal(requests.length, beforeFilterChange, 'Changing only the filter must keep the current preview');
 
   captureID = updatedSnapshot;
   await click(action('remove_disk'));
@@ -1702,12 +1729,16 @@ test('Planner previews one action on a pinned capture and keeps the evidence and
   assert.equal(await available('#planner-network-plot .edge-break-tail'), false);
   await click('#planner-latest');
   await waitForPreview();
+  assert.equal(await selectValue('#planner-kind'), 'disk');
+  assert.equal(await selectValue('#planner-target'), disk.id);
   assert.equal(await attribute(arrow(backing), 'data-simulation-state'), 'broken');
   assert.deepEqual(requests.slice(beforeRebase), [{method: 'GET', node: disk.id, snapshot: updatedSnapshot, action: 'remove_disk'}]);
   assert.ok(requests.slice(0, beforeRebase).every(request => request.method === 'GET' && request.snapshot === originalSnapshot));
   assert.equal(refreshes, 1, 'Editing or rebasing a plan must not capture the server again');
 
   await cdp('Emulation.setDeviceMetricsOverride', {width: 320, height: 820, deviceScaleFactor: 1, mobile: false});
+  assert.ok(await evaluate(`${query('#planner-target')}.getBoundingClientRect().top
+    > ${query('#planner-kind')}.getBoundingClientRect().bottom`), 'Planner dropdowns should stack on phones');
   await click('#planner-map-mode [data-map-mode="list"]');
   const listedBacking = `#planner-graph-relations [data-edge-from="${backing.from}"][data-edge-to="${backing.to}"]`;
   assert.match(await read(listedBacking), /Simulated break/);

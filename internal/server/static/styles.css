@@ -306,6 +306,7 @@ html:not(:where(.Theme--white, .Theme--black, .Theme--azure, .Theme--gray)) #imp
   cursor: pointer;
 }
 #impactguard-app .controls label,
+#impactguard-app .planner-inputs label,
 #impactguard-app .map-tools label,
 #impactguard-app .comparison-controls label,
 #impactguard-app .map-overview-toolbar label {
@@ -315,7 +316,7 @@ html:not(:where(.Theme--white, .Theme--black, .Theme--azure, .Theme--gray)) #imp
   font-size: 12px;
   font-weight: 700;
 }
-#impactguard-app :is(.controls, .map-tools, .comparison-controls, .map-overview-toolbar) :is(input:not([type="checkbox"]), select) {
+#impactguard-app :is(.controls, .planner-inputs, .map-tools, .comparison-controls, .map-overview-toolbar) :is(input:not([type="checkbox"]), select) {
   display: block;
   width: 100%;
   min-width: 0;
@@ -329,7 +330,7 @@ html:not(:where(.Theme--white, .Theme--black, .Theme--azure, .Theme--gray)) #imp
   text-overflow: ellipsis;
 }
 #impactguard-app .controls input::placeholder { color: var(--ig-muted); }
-#impactguard-app .controls :is(input, select):disabled { opacity: 0.7; }
+#impactguard-app :is(.controls, .planner-inputs) :is(input, select):disabled { opacity: 0.7; }
 #impactguard-app .primary {
   display: inline-flex;
   justify-content: center;
@@ -695,13 +696,12 @@ html:not(:where(.Theme--white, .Theme--black, .Theme--azure, .Theme--gray)) #imp
 #impactguard-app .planner-controls { margin-block-end: 12px; display: grid; gap: 12px; }
 #impactguard-app .planner-controls .panel-header { flex-wrap: wrap; gap: 4px 12px; }
 #impactguard-app .planner-inputs {
-  display: grid; grid-template-columns: minmax(180px, 1fr) auto auto; align-items: end; gap: 12px;
+  display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); align-items: end; gap: 12px;
 }
-#impactguard-app .planner-inputs label { min-width: 0; }
-#impactguard-app #planner-target { width: 100%; }
-#impactguard-app :is(.planner-scenarios, .planner-history, .planner-feedback, .planner-counts, .planner-legend) {
+#impactguard-app :is(.planner-buttons, .planner-scenarios, .planner-history, .planner-feedback, .planner-counts, .planner-legend) {
   display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
 }
+#impactguard-app .planner-buttons { justify-content: space-between; }
 #impactguard-app .planner-scenarios button[aria-pressed="true"] { border-color: var(--ig-accent); background: var(--ig-selected); font-weight: 700; }
 #impactguard-app .planner-feedback p,
 #impactguard-app .planner-uncertainty { margin: 0; }
@@ -739,10 +739,6 @@ html:not(:where(.Theme--white, .Theme--black, .Theme--azure, .Theme--gray)) #imp
 #impactguard-app .map-simulation-status { color: var(--ig-simulation-color); }
 #impactguard-app .map-impact-buttons .map-simulation-status { margin-inline-start: 6px; }
 
-@media (max-width: 1100px) {
-  #impactguard-app .planner-inputs { grid-template-columns: minmax(0, 1fr) auto; }
-  #impactguard-app .planner-scenarios { grid-column: 1 / -1; grid-row: 2; }
-}
 @media (max-width: 540px) {
   #impactguard-app .planner-inputs { grid-template-columns: minmax(0, 1fr); }
 }

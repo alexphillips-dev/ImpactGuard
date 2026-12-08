@@ -1,5 +1,5 @@
 import {captureStateLabel, componentName, coverageStateLabel, dateText} from './explorer.js';
-import {msg, p, t} from './i18n.js';
+import {locale, msg, p, t} from './i18n.js';
 import {createDependencyMap} from './map.js';
 import {compareNodes} from './map-model.js';
 import {element, kindLabel} from './presentation.js';
@@ -32,6 +32,7 @@ function cloneMap(source) {
 export function createPlanner(root, {request, reloadSnapshot, containerIconURL}) {
   const workspace = cloneMap(root.querySelector('#map-workspace'));
   const find = id => root.querySelector('#planner-' + id);
+  const resourceType = find('kind');
   const target = find('target');
   const actions = find('actions');
   const undo = find('undo');
@@ -45,7 +46,8 @@ export function createPlanner(root, {request, reloadSnapshot, containerIconURL})
   let map;
   let latest;
   let baseline;
-  let plan = {node: '', action: ''};
+  let candidates = [];
+  let plan = {kind: '', node: '', action: ''};
   let previousPlans = [];
   let pending;
   let delay;
@@ -60,10 +62,32 @@ export function createPlanner(root, {request, reloadSnapshot, containerIconURL})
     return conflicted || Boolean(baseline && latest?.id !== baseline.id);
   }
 
+  function targetsFor(kind) {
+    return kind ? candidates.filter(node => node.kind === kind) : candidates;
+  }
+
+  function planForKind(kind, preferred) {
+    const available = targetsFor(kind);
+    const node = available.find(({id}) => id === preferred) ?? available[0];
+    const action = node?.id === plan.node && operations[plan.action]?.kind === node.kind ? plan.action : '';
+    return {kind, node: node?.id ?? '', action};
+  }
+
+  function renderTargets() {
+    const options = targetsFor(plan.kind).map(node => {
+      const option = new Option(t('{name} · {kind}', {name: componentName(node), kind: kindLabel(node.kind)}), node.id);
+      option.dir = 'auto';
+      return option;
+    });
+    target.replaceChildren(...(options.length ? options : [new Option(t('No available components'), '')]));
+  }
+
   function renderControls() {
     const stale = hasNewSnapshot();
     const node = baseline?.index.nodes.get(plan.node);
     const supported = availableActions(node);
+    resourceType.value = plan.kind;
+    resourceType.disabled = !candidates.length || rebasing;
     target.value = plan.node;
     target.disabled = !node || rebasing;
     for (const [key, control] of actionButtons) {
@@ -180,13 +204,17 @@ export function createPlanner(root, {request, reloadSnapshot, containerIconURL})
 
   function setPlan(next, restoreFocus) {
     const nodeChanged = next.node !== plan.node;
+    const previewChanged = nodeChanged || next.action !== plan.action;
+    const kindChanged = next.kind !== plan.kind;
     plan = next;
+    if (kindChanged) renderTargets();
     if (nodeChanged) map.setSelection(plan.node, restoreFocus);
-    startPreview();
+    if (previewChanged) startPreview();
+    else renderControls();
   }
 
   function remember(next, restoreFocus) {
-    if (next.node === plan.node && next.action === plan.action) return;
+    if (next.kind === plan.kind && next.node === plan.node && next.action === plan.action) return;
     previousPlans.push(plan);
     if (previousPlans.length > 32) previousPlans.shift();
     setPlan(next, restoreFocus);
@@ -198,16 +226,13 @@ export function createPlanner(root, {request, reloadSnapshot, containerIconURL})
     baseline = latest;
     conflicted = false;
     previousPlans = [];
-    const nodes = [...baseline.index.nodes.values()].filter(node => supportedKinds.has(node.kind)).sort(compareNodes);
-    const node = nodes.find(({id}) => id === preferred) ?? nodes[0];
-    const action = node?.id === plan.node && operations[plan.action]?.kind === node.kind ? plan.action : '';
-    plan = {node: node?.id ?? '', action};
-    const options = nodes.map(node => {
-      const option = new Option(t('{name} · {kind}', {name: componentName(node), kind: kindLabel(node.kind)}), node.id);
-      option.dir = 'auto';
-      return option;
-    });
-    target.replaceChildren(...options);
+    candidates = [...baseline.index.nodes.values()].filter(node => supportedKinds.has(node.kind)).sort(compareNodes);
+    const kinds = new Set(candidates.map(node => node.kind));
+    const options = [...kinds].map(kind => new Option(kindLabel(kind), kind));
+    options.sort((a, b) => a.text.localeCompare(b.text, locale));
+    resourceType.replaceChildren(new Option(t('All types'), ''), ...options);
+    plan = planForKind(kinds.has(plan.kind) ? plan.kind : '', preferred);
+    renderTargets();
     showCapture();
     map.setSnapshot(baseline.graph, baseline.index, baseline.facts);
     map.setSelection(plan.node);
@@ -215,8 +240,9 @@ export function createPlanner(root, {request, reloadSnapshot, containerIconURL})
   }
 
   function chooseTarget(id, restoreFocus) {
-    if (!baseline || !supportedKinds.has(baseline.index.nodes.get(id)?.kind) || id === plan.node) return;
-    remember({node: id, action: ''}, restoreFocus);
+    const node = baseline?.index.nodes.get(id);
+    if (!supportedKinds.has(node?.kind) || id === plan.node) return;
+    remember({kind: plan.kind ? node.kind : '', node: id, action: ''}, restoreFocus);
   }
 
   function restoreControlFocus(control) {
@@ -232,10 +258,11 @@ export function createPlanner(root, {request, reloadSnapshot, containerIconURL})
     control.type = 'button';
     control.dataset.plannerAction = key;
     control.hidden = true;
-    control.addEventListener('click', () => remember({node: plan.node, action: plan.action === key ? '' : key}));
+    control.addEventListener('click', () => remember({...plan, action: plan.action === key ? '' : key}));
     actions.append(control);
     actionButtons.set(key, control);
   }
+  resourceType.addEventListener('change', () => remember(planForKind(resourceType.value, plan.node)));
   target.addEventListener('change', () => chooseTarget(target.value));
   undo.addEventListener('click', () => {
     if (!previousPlans.length) return;
@@ -244,7 +271,7 @@ export function createPlanner(root, {request, reloadSnapshot, containerIconURL})
   });
   reset.addEventListener('click', () => {
     previousPlans = [];
-    setPlan({node: plan.node, action: ''});
+    setPlan({...plan, action: ''});
     restoreControlFocus(reset);
   });
   retry.addEventListener('click', () => {
