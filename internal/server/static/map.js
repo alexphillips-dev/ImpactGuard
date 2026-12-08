@@ -1,12 +1,12 @@
 import {coverageReasonLabel, coverageSourceLabel, coverageStateLabel} from './explorer.js';
 import {element, kindLabel} from './presentation.js';
-import {cardHeight, cardWidth, compareNodes, edgeKey, exactEdgeIndex, layoutMap, projectMap} from './map-model.js';
+import {cardHeight, compareNodes, edgeKey, exactEdgeIndex, layoutMap, minCardWidth, projectMap} from './map-model.js';
 import {createMapViewport, maxMapScale} from './map-viewport.js';
 
 const svgNS = 'http://www.w3.org/2000/svg';
 const narrowScreen = '(max-width: 760px)';
 const labelTop = 22;
-const labelBottomPadding = 11;
+const labelRightPadding = 10;
 const impactPageSize = 8;
 const overviewPageSize = 12;
 const kindGroups = new Map([
@@ -85,32 +85,38 @@ function svgControl(attributes, title, click) {
 }
 
 function connection(from, to, offset) {
-  if (from.x === to.x && from.y === to.y) {
-    const x = from.x + cardWidth / 2;
+  const fromRight = from.x + from.width;
+  const toRight = to.x + to.width;
+  const fromCenter = from.x + from.width / 2;
+  const toCenter = to.x + to.width / 2;
+  if (fromCenter === toCenter && from.y === to.y) {
     const y = from.y;
     const loop = 45 + Math.abs(offset);
-    return {path: `M ${x} ${y - 8} C ${x + loop} ${y - loop}, ${x + loop} ${y + loop}, ${x + 3} ${y + 8}`, badgeX: x + loop * 0.7, badgeY: y};
+    const bend = Math.max(fromRight, toRight) + loop;
+    return {
+      path: `M ${fromRight} ${y - 8} C ${bend} ${y - loop}, ${bend} ${y + loop}, ${toRight + 3} ${y + 8}`,
+      badgeX: bend - loop * 0.3, badgeY: y,
+    };
   }
-  if (Math.abs(to.x - from.x) < cardWidth && Math.abs(to.y - from.y) > (from.height + to.height) / 2 + 3) {
+  if (from.x < toRight && to.x < fromRight && Math.abs(to.y - from.y) > cardHeight + 3) {
     const direction = Math.sign(to.y - from.y);
-    const start = from.y + direction * from.height / 2;
-    const end = to.y - direction * (to.height / 2 + 3);
+    const start = from.y + direction * cardHeight / 2;
+    const end = to.y - direction * (cardHeight / 2 + 3);
     const middle = (start + end) / 2;
-    const x1 = from.x + offset;
-    const x2 = to.x + offset;
+    const x1 = fromCenter + offset;
+    const x2 = toCenter + offset;
     return {path: `M ${x1} ${start} C ${x1} ${middle}, ${x2} ${middle}, ${x2} ${end}`, badgeX: (x1 + x2) / 2, badgeY: middle};
   }
-  if (from.x === to.x) {
-    const x = from.x + cardWidth / 2;
-    const bend = x + 23 + Math.abs(offset);
+  if (fromCenter === toCenter) {
+    const bend = Math.max(fromRight, toRight) + 23 + Math.abs(offset);
     return {
-      path: `M ${x} ${from.y} C ${bend} ${from.y}, ${bend} ${to.y}, ${x + 3} ${to.y}`,
+      path: `M ${fromRight} ${from.y} C ${bend} ${from.y}, ${bend} ${to.y}, ${toRight + 3} ${to.y}`,
       badgeX: bend, badgeY: (from.y + to.y) / 2,
     };
   }
-  const direction = Math.sign(to.x - from.x);
-  const start = from.x + direction * cardWidth / 2;
-  const end = to.x - direction * (cardWidth / 2 + 3);
+  const towardRight = toCenter > fromCenter;
+  const start = towardRight ? fromRight : from.x;
+  const end = towardRight ? to.x - 3 : toRight + 3;
   const middle = (start + end) / 2;
   const y1 = from.y + offset;
   const y2 = to.y + offset;
@@ -251,7 +257,7 @@ export function createDependencyMap(root, {selectComponent, containerIconURL}) {
       class: 'map-node', 'data-node-id': id, 'data-layer': position.layer, 'data-anchor': id === selection,
       'data-highlighted': highlightedNodes.has(id), 'data-active-path': active, 'data-stale': isStale, 'data-kind': node.kind,
     }, `${node.name} · ${kindLabel(node.kind)}${isStale ? ' · stale evidence' : ''}`, () => inspect('node', id, media.matches));
-    group.append(svgElement('rect', {width: cardWidth, height: position.height, rx: 7, class: 'map-node-box', 'aria-hidden': true}));
+    group.append(svgElement('rect', {width: position.width, height: cardHeight, rx: 7, class: 'map-node-box', 'aria-hidden': true}));
     const kind = `${kindLabel(node.kind)}${isStale ? ' · stale' : ''}`;
     if (node.kind === 'container') {
       const fallback = svgElement('path', {
@@ -271,7 +277,8 @@ export function createDependencyMap(root, {selectComponent, containerIconURL}) {
     }
     group.append(svgElement('text', {x: node.kind === 'container' ? label.x : 21, y: 17, class: 'map-node-kind', 'aria-hidden': true}, kind));
     const name = svgElement('foreignObject', {
-      x: label.x, y: labelTop, width: label.width, height: label.height, overflow: 'visible', 'aria-hidden': true,
+      x: label.x, y: labelTop, width: position.width - label.x - labelRightPadding,
+      height: cardHeight - labelTop, overflow: 'visible', 'aria-hidden': true,
     });
     name.append(label.element);
     group.append(name);
@@ -281,8 +288,8 @@ export function createDependencyMap(root, {selectComponent, containerIconURL}) {
     return group;
   }
 
-  function positionCard(card, {x, y, height}) {
-    card.setAttribute('transform', `translate(${x - cardWidth / 2} ${y - height / 2})`);
+  function positionCard(card, {x, y}) {
+    card.setAttribute('transform', `translate(${x} ${y - cardHeight / 2})`);
   }
 
   function moveNode(id, dx, dy) {
@@ -297,11 +304,11 @@ export function createDependencyMap(root, {selectComponent, containerIconURL}) {
 
   function diagramBounds() {
     const bounds = {left: layout.left, top: 0, right: layout.left + layout.width, bottom: layout.height};
-    for (const {x, y, height} of layout.positions.values()) {
-      bounds.left = Math.min(bounds.left, x - cardWidth / 2);
-      bounds.right = Math.max(bounds.right, x + cardWidth / 2);
-      bounds.top = Math.min(bounds.top, y - height / 2);
-      bounds.bottom = Math.max(bounds.bottom, y + height / 2);
+    for (const {x, y, width} of layout.positions.values()) {
+      bounds.left = Math.min(bounds.left, x);
+      bounds.right = Math.max(bounds.right, x + width);
+      bounds.top = Math.min(bounds.top, y - cardHeight / 2);
+      bounds.bottom = Math.max(bounds.bottom, y + cardHeight / 2);
     }
     return bounds;
   }
@@ -309,20 +316,21 @@ export function createDependencyMap(root, {selectComponent, containerIconURL}) {
   function measureLabels(nodes) {
     const labels = new Map();
     if (!nodes.size) return labels;
-    // Measure the rendered wrapping in one batch before positioning the cards.
+    // Measure each unbroken label in one batch before positioning the cards.
     const probe = element('div', undefined, 'map-label-measure');
     probe.setAttribute('aria-hidden', 'true');
     for (const [id, {node}] of nodes) {
       const x = node.kind === 'container' ? 38 : 11;
-      const width = cardWidth - x - 10;
-      const name = element('div', node.name, 'map-node-name');
+      // A legal filename can contain a line break. Keep its card on one line.
+      const name = element('div', node.name.replaceAll('\n', '␊').replaceAll('\r', '␍'), 'map-node-name');
       name.dir = 'auto';
-      name.style.width = `${width}px`;
-      labels.set(id, {x, width, element: name});
+      labels.set(id, {x, element: name});
       probe.append(name);
     }
     root.append(probe);
-    for (const label of labels.values()) label.height = label.element.offsetHeight;
+    for (const label of labels.values()) {
+      label.cardWidth = Math.max(minCardWidth, label.x + label.element.offsetWidth + labelRightPadding + 1);
+    }
     probe.remove();
     return labels;
   }
@@ -330,8 +338,8 @@ export function createDependencyMap(root, {selectComponent, containerIconURL}) {
   function drawDiagram() {
     const content = document.createDocumentFragment();
     const labels = measureLabels(projection.nodes);
-    const heights = new Map([...labels].map(([id, label]) => [id, Math.max(cardHeight, labelTop + label.height + labelBottomPadding)]));
-    layout = layoutMap(projection.nodes, slots, heights);
+    const widths = new Map([...labels].map(([id, label]) => [id, label.cardWidth]));
+    layout = layoutMap(projection.nodes, slots, widths);
     for (const [id, position] of layout.positions) Object.assign(position, movedCards.get(id));
     const pairs = new Map();
     for (const pair of projection.edges) {

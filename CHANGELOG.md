@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026.12.08.11 — Single-line labels on dependency diagram cards
+
+Diagram cards extend to the right to fit the full storage path or component name on one line. See the [release notes](docs/releases/2026.12.08.11.md).
+
 ## 2026.12.08.10 — Show every dependency in the map
 
 Open a component to see its captured direct and indirect dependencies and dependents immediately. See the [release notes](docs/releases/2026.12.08.10.md).

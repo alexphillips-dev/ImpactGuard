@@ -342,14 +342,14 @@ html:not(:where(.Theme--white, .Theme--black, .Theme--azure, .Theme--gray)) #imp
 #impactguard-app .map-kind-dot { fill: var(--ig-muted); }
 #impactguard-app .map-node-kind { fill: var(--ig-muted); font-size: 10px; font-weight: 650; }
 #impactguard-app .map-node-name {
+  width: max-content;
   margin: 0;
   padding: 0;
   color: var(--ig-text);
   font-size: 12px;
   font-weight: 700;
   line-height: 16px;
-  white-space: break-spaces;
-  overflow-wrap: anywhere;
+  white-space: pre;
 }
 #impactguard-app .map-label-measure {
   position: fixed;

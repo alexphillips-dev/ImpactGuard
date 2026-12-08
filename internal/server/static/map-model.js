@@ -1,6 +1,6 @@
-const laneWidth = 230;
+const laneGap = 56;
 const rowHeight = 68;
-export const cardWidth = 174;
+export const minCardWidth = 174;
 export const cardHeight = 49;
 
 export function edgeKey(edge) {
@@ -97,7 +97,7 @@ export function projectMap(index, edges, selected, filter, trace, highlighted) {
   return {nodes: new Map(orderedNodes), edges: ranked, active};
 }
 
-export function layoutMap(nodes, slots, heights) {
+export function layoutMap(nodes, slots, widths) {
   const used = new Map();
   for (const [id, {layer}] of nodes) {
     const existing = slots.get(id);
@@ -105,8 +105,11 @@ export function layoutMap(nodes, slots, heights) {
     if (existing?.layer === layer) used.get(layer).add(existing.row);
   }
   const positions = new Map();
-  const cardsByLayer = new Map();
+  const laneWidths = new Map();
   const firstFree = new Map();
+  let firstLayer = -1;
+  let lastLayer = 1;
+  let height = 266;
   for (const [id, {layer}] of nodes) {
     const taken = used.get(layer);
     let row = slots.get(id)?.layer === layer ? slots.get(id).row : firstFree.get(layer) ?? 0;
@@ -116,35 +119,38 @@ export function layoutMap(nodes, slots, heights) {
       firstFree.set(layer, row + 1);
     }
     slots.set(id, {layer, row});
-    const position = {x: layer * laneWidth, y: 0, height: heights.get(id), layer};
-    positions.set(id, position);
-    if (!cardsByLayer.has(layer)) cardsByLayer.set(layer, []);
-    cardsByLayer.get(layer).push({row, position});
-  }
-  let firstLayer = -1;
-  let lastLayer = 1;
-  let height = 266;
-  for (const [layer, cards] of cardsByLayer) {
+    const width = widths.get(id);
+    const y = (layer === 0 ? 128 : 82) + row * rowHeight;
+    positions.set(id, {x: 0, y, width, layer});
+    laneWidths.set(layer, Math.max(laneWidths.get(layer) ?? minCardWidth, width));
     firstLayer = Math.min(firstLayer, layer);
     lastLayer = Math.max(lastLayer, layer);
-    cards.sort((a, b) => a.row - b.row);
-    let nextTop = 0;
-    for (const {row, position} of cards) {
-      const baseline = (layer === 0 ? 128 : 82) - cardHeight / 2 + row * rowHeight;
-      const top = Math.max(baseline, nextTop);
-      position.y = top + position.height / 2;
-      nextTop = top + position.height + (rowHeight - cardHeight);
-      height = Math.max(height, top + position.height + 22);
-    }
+    height = Math.max(height, y + cardHeight / 2 + 22);
   }
+
+  // Align each lane by its left edge and leave room for its widest card.
+  let left = -minCardWidth / 2;
+  let right = left + (laneWidths.get(0) ?? minCardWidth);
+  const laneStarts = new Map([[0, left]]);
+  for (let layer = -1; layer >= firstLayer; layer -= 1) {
+    left -= (laneWidths.get(layer) ?? minCardWidth) + laneGap;
+    laneStarts.set(layer, left);
+  }
+  for (let layer = 1; layer <= lastLayer; layer += 1) {
+    const start = right + laneGap;
+    laneStarts.set(layer, start);
+    right = start + (laneWidths.get(layer) ?? minCardWidth);
+  }
+  for (const position of positions.values()) position.x = laneStarts.get(position.layer);
+
   // Reuse the positions of visible nodes and bound retained layout state.
   for (const id of slots.keys()) {
     if (!nodes.has(id)) slots.delete(id);
   }
   return {
     positions,
-    left: firstLayer * laneWidth - laneWidth / 2,
-    width: (lastLayer - firstLayer + 1) * laneWidth,
+    left: left - laneGap / 2,
+    width: right - left + laneGap,
     height,
   };
 }
