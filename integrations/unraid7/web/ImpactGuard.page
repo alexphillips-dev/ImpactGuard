@@ -27,10 +27,14 @@ if (!is_string($igIndex) || preg_match('/<body\b[^>]*>([\s\S]*?)<\/body>/i', $ig
 $igToken = $var['csrf_token'] ?? '';
 $igApi = IG_WEB_ROOT . '/api.php';
 $igEscapedToken = htmlspecialchars(is_string($igToken) ? $igToken : '', ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+// Dynamix provides the active theme to native pages through its layout.
+$igTheme = $theme ?? '';
+$igTheme = in_array($igTheme, ['black', 'white', 'azure', 'gray'], true) ? $igTheme : '';
 $igMarkup = strtr($igBody[1], [
     'data-api-gateway=""' => 'data-api-gateway="' . $igApi . '"',
     'data-refresh-action=""' => $igEscapedToken !== '' ? 'data-refresh-action="' . $igApi . '?route=refresh"' : 'data-refresh-action=""',
     'data-csrf-token=""' => 'data-csrf-token="' . $igEscapedToken . '"',
+    'data-unraid-theme=""' => 'data-unraid-theme="' . $igTheme . '"',
 ]);
 $igAssets = IG_WEB_ROOT . '/assets/' . $igVersion;
 ?>

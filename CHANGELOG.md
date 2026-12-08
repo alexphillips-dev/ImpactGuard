@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026.12.08.04 — Follow the Unraid WebGUI theme
+
+ImpactGuard uses the selected Dynamix Black, White, Azure, or Gray theme, with neutral panels across the workspace. See the [release notes](docs/releases/2026.12.08.04.md).
+
 ## 2026.12.08.03 — Dependency Map workspace
 
 Browse focused dependencies, trace scenario impact on the map, inspect link evidence, and compare saved captures. See the [release notes](docs/releases/2026.12.08.03.md).

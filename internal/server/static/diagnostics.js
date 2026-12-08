@@ -190,13 +190,18 @@ function browserFamily() {
   return 'other';
 }
 
-function browserEnvironment(native) {
+function browserEnvironment(root) {
+  const native = Boolean(root.dataset.apiGateway);
   const matches = query => window.matchMedia(query).matches;
+  const colors = getComputedStyle(root);
+  const scheme = colors.colorScheme;
+  const stockTheme = colors.getPropertyValue('--ig-unraid-theme').trim();
   return {
     mode: native ? 'unraid' : 'standalone',
     browser_family: browserFamily(),
     viewport: matches('(max-width: 480px)') ? 'compact' : matches('(max-width: 1100px)') ? 'medium' : 'wide',
-    theme: matches('(prefers-color-scheme: dark)') ? 'dark' : 'light',
+    theme: scheme === 'dark' || scheme === 'light' ? scheme : matches('(prefers-color-scheme: dark)') ? 'dark' : 'light',
+    ...(native && ['black', 'white', 'azure', 'gray'].includes(stockTheme) ? {unraid_theme: stockTheme} : {}),
     pointer: matches('(pointer: coarse)') ? 'coarse' : matches('(pointer: fine)') ? 'fine' : 'none',
     reduced_motion: matches('(prefers-reduced-motion: reduce)'),
   };
@@ -282,7 +287,7 @@ export function createDiagnostics(root, loadSupport) {
       server_status: server ? 'available' : 'unavailable',
       server,
       browser: {
-        environment: browserEnvironment(Boolean(root.dataset.apiGateway)),
+        environment: browserEnvironment(root),
         operations: recentOperations,
         ...(activeScenario ? {scenario: activeScenario} : {}),
       },

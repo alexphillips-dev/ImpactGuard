@@ -172,6 +172,183 @@ function nativePage(html) {
     .replace('data-csrf-token=""', 'data-csrf-token="fixture-csrf-token"');
 }
 
+const themeCases = {
+  white: {host: 'white', injected: 'black', browser: 'dark', scheme: 'light'},
+  black: {host: 'black', injected: 'white', browser: 'light', scheme: 'dark'},
+  azure: {host: 'azure', injected: 'gray', browser: 'dark', scheme: 'light'},
+  gray: {host: 'gray', injected: 'azure', browser: 'light', scheme: 'dark'},
+  fallback: {injected: 'black', browser: 'light', scheme: 'dark'},
+  unknown: {injected: '', browser: 'dark'},
+  invalid: {injected: 'fixture-private-theme', browser: 'light'},
+  standaloneDark: {browser: 'dark', scheme: 'dark'},
+  standaloneLight: {browser: 'light', scheme: 'light'},
+};
+
+// Neutral tokens exposed by the Unraid 7.4.1 palette and Black theme.
+const hostThemeTokens = `:root {
+  --black: #1d1b1b; --white: #ffffff;
+  --gray-100: #f2f2f2; --gray-150: #e8e8e8; --gray-300: #cccccc;
+  --gray-600: #404040; --gray-700: #303030; --gray-800: #212121; --gray-900: var(--black);
+  --brand-orange: #ff8c2f;
+}
+.Theme--black { --theme-black--mild-gray-700: #262626; }`;
+
+// Use computed colors so the assertions also cover inherited styles, SVG fill,
+// and CSS color functions after the host's theme and browser preference resolve.
+function readTheme() {
+  const app = document.querySelector('#impactguard-app');
+  const context = document.createElement('canvas').getContext('2d', {willReadFrequently: true});
+  const rgb = value => {
+    context.clearRect(0, 0, 1, 1);
+    context.fillStyle = value;
+    context.fillRect(0, 0, 1, 1);
+    return Array.from(context.getImageData(0, 0, 1, 1).data, channel => channel / 255);
+  };
+  function background(element) {
+    assertElement(element);
+    const layers = [];
+    for (let item = element; item; item = item.parentElement) {
+      const value = rgb(getComputedStyle(item).backgroundColor);
+      layers.push(value);
+      if (value[3] === 1) break;
+    }
+    return layers.reverse().reduce((under, top) => under.map((channel, index) => top[index] * top[3] + channel * (1 - top[3])), [1, 1, 1]);
+  }
+  function assertElement(element) {
+    if (!element) throw new Error('A required theme fixture element was missing');
+  }
+  const luminance = channels => channels.slice(0, 3).map(channel =>
+    channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4,
+  ).reduce((total, channel, index) => total + channel * [0.2126, 0.7152, 0.0722][index], 0);
+  function contrast(foreground, surface) {
+    const [bright, dark] = [luminance(foreground), luminance(surface)].sort((a, b) => b - a);
+    return (bright + 0.05) / (dark + 0.05);
+  }
+  const surfaces = Object.fromEntries([
+    '#impactguard-app', '.sidebar', '.main', '.topbar', '.metric', '.controls', '#node-search', '#component',
+    '#map-workspace', '#map-diagram', '#graph-alternative', '#map-inspector', '#snapshot-comparison', '#comparison-base',
+    '#impact-results', '.impact-row', '.diagnostic-card', '#diagnostic-preview',
+  ].map(selector => [selector, background(document.querySelector(selector))]));
+  const card = document.querySelector('#network-svg .map-node[data-anchor="false"]');
+  const cardSurface = rgb(getComputedStyle(card.querySelector('.map-node-box')).fill);
+  surfaces['SVG node'] = cardSurface.slice(0, 3);
+  const checks = Object.fromEntries([
+    ['.metric strong', '.metric'], ['#node-search', '#node-search'], ['#component', '#component'],
+    ['#map-evidence-heading', '#map-inspector'], ['#comparison-heading', '#snapshot-comparison'],
+    ['#results-heading', '#impact-results'], ['#diagnostic-summary-heading', '.diagnostic-card'],
+  ].map(([foreground, surface]) => [foreground, contrast(rgb(getComputedStyle(document.querySelector(foreground)).color), surfaces[surface])]));
+  checks['SVG node name'] = contrast(rgb(getComputedStyle(card.querySelector('.map-node-name')).fill), cardSurface);
+  const links = [...document.querySelectorAll('.map-edge .edge-line')].map(line => {
+    const style = getComputedStyle(line);
+    return {
+      confidence: line.parentElement.dataset.confidence,
+      dash: style.strokeDasharray,
+      contrast: contrast(rgb(style.stroke), surfaces['#map-diagram']),
+    };
+  });
+  return {
+    scheme: getComputedStyle(app).colorScheme, surfaces, checks, links,
+    browser: matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light',
+    overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+    list: !document.querySelector('#graph-alternative').hidden,
+  };
+}
+
+test('the four stock Unraid themes drive the complete workspace palette', {timeout: 45_000}, async t => {
+  const html = await readFile(new URL('index.html', assets), 'utf8');
+  const assetID = 'd'.repeat(64);
+  const possible = {...edge, confidence: 'inferred', relation: 'requires'};
+  const graph = {...initialGraph, edges: [edge, possible]};
+  const server = createServer(async (request, response) => {
+    const url = new URL(request.url, 'http://localhost');
+    const route = url.pathname === '/gateway' ? url.searchParams.get('route') : url.pathname.split('/').at(-1);
+    if (route === 'refresh') return json(response, {status: 'ok'});
+    if (route === 'graph') return json(response, graph, 200, {'X-ImpactGuard-Snapshot-ID': assetID});
+    if (route === 'status') return json(response, {snapshot_id: assetID, freshness: 'fresh', collected_at: capture, coverage});
+    if (route === 'impact') return json(response, {snapshot_id: assetID, selected: first, scenario: 'failure',
+      impacts: [{...second, classification: 'observed', depth: 1, path: [second.id, first.id], evidence: edge.evidence,
+        hops: [{from: edge.from, to: edge.to, relation: edge.relation, confidence: edge.confidence}]}],
+      risk: 'unknown', observed_count: 1, inferred_count: 0});
+    if (route === 'diagnostics') return json(response, diagnosticSummary);
+    if (url.pathname === '/native-theme.css') {
+      response.writeHead(200, {'Content-Type': 'text/css'});
+      return response.end(hostThemeTokens);
+    }
+    if (await serveBrowserAsset(url.pathname, response)) return;
+    const name = url.pathname.slice(1);
+    if (!Object.hasOwn(themeCases, name)) return response.writeHead(404).end();
+    const fixture = themeCases[name];
+    const marker = fixture.host ? `class="Theme--${fixture.host}"` : '';
+    let page = Object.hasOwn(fixture, 'injected') ? nativePage(html)
+      .replace('class="ig-standalone"', '').replace('data-unraid-theme=""', `data-unraid-theme="${fixture.injected}"`) : html;
+    if (fixture.host) page = page.replace('<head>', '<head><link rel="stylesheet" href="/native-theme.css">');
+    response.writeHead(200, {'Content-Type': 'text/html', 'Content-Security-Policy': "default-src 'self'; object-src 'none'"});
+    response.end(page.replace('<html ', `<html ${marker} data-theme-fixture="${name}" `));
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => {
+    server.close();
+    server.closeAllConnections();
+  });
+  const {cdp, evaluate, runtimeErrors} = await launchBrowser(t);
+  const address = `http://127.0.0.1:${server.address().port}`;
+  const measure = () => evaluate(`(${readTheme})()`);
+  const resize = width => cdp('Emulation.setDeviceMetricsOverride', {width, height: 900, deviceScaleFactor: 1, mobile: false});
+  const neutral = (surface, label) => assert.ok(Math.max(...surface) - Math.min(...surface) <= 0.045, `${label} has a tinted base surface (${surface})`);
+  const diagnostics = async expected => {
+    await evaluate("document.querySelector('#diagnostics-tab').click()");
+    const environment = await until(() => evaluate(`(() => {
+      const value = document.querySelector('#diagnostic-preview').textContent;
+      return value ? JSON.parse(value).browser.environment : null;
+    })()`), 'Diagnostics did not expose a browser environment');
+    assert.equal(environment.theme, expected.scheme, 'Diagnostics follows the rendered theme');
+    const theme = expected.host || expected.injected;
+    assert.equal(environment.unraid_theme, ['white', 'black', 'azure', 'gray'].includes(theme) ? theme : undefined,
+      'Diagnostics exports only a known stock theme');
+    await evaluate("document.querySelector('#explorer-tab').click()");
+  };
+  const signatures = new Set();
+  for (const [name, expected] of Object.entries(themeCases)) {
+    await resize(1440);
+    await cdp('Emulation.setEmulatedMedia', {features: [{name: 'prefers-color-scheme', value: expected.browser}]});
+    await cdp('Page.navigate', {url: `${address}/${name}`});
+    await until(() => evaluate(`document.documentElement.dataset.themeFixture === ${JSON.stringify(name)} &&
+      document.querySelector('#selected-badge')?.textContent === 'Cache apps'`), `${name} workspace did not load`);
+    const desktop = await measure();
+    assert.equal(desktop.browser, expected.browser, name);
+    if (expected.scheme) assert.equal(desktop.scheme, expected.scheme, name);
+    else assert.match(desktop.scheme, /^(light|dark)$/, name);
+    assert.equal(desktop.overflow, 0, `${name} overflows desktop`);
+    assert.equal(desktop.list, false, `${name} opens desktop diagram`);
+    for (const [selector, surface] of Object.entries(desktop.surfaces)) neutral(surface, `${name} ${selector}`);
+    for (const [selector, ratio] of Object.entries(desktop.checks)) assert.ok(ratio >= 4.5, `${name} ${selector} text has ${ratio.toFixed(2)}:1 contrast`);
+    const observed = desktop.links.find(link => link.confidence === 'observed');
+    const inferred = desktop.links.find(link => link.confidence === 'inferred');
+    assert.equal(observed?.dash, 'none', `${name} observed links remain solid`);
+    assert.ok(inferred && inferred.dash !== 'none', `${name} inferred links remain dashed`);
+    for (const link of [observed, inferred]) assert.ok(link.contrast >= 3, `${name} ${link.confidence} link has ${link.contrast.toFixed(2)}:1 contrast`);
+    if (expected.host) signatures.add(JSON.stringify(desktop.surfaces));
+    await diagnostics({...expected, scheme: desktop.scheme});
+    if (expected.host) {
+      await resize(390);
+      await until(() => evaluate("!document.querySelector('#graph-alternative').hidden"), `${name} did not switch to List at phone width`);
+      const phone = await measure();
+      assert.equal(phone.scheme, desktop.scheme, name);
+      assert.equal(phone.overflow, 0, `${name} overflows phone`);
+    }
+  }
+  assert.equal(signatures.size, 4, 'The four stock theme palettes render distinctly');
+  await resize(1440);
+  await cdp('Emulation.setEmulatedMedia', {features: [{name: 'prefers-color-scheme', value: 'dark'}]});
+  await cdp('Emulation.setScriptExecutionDisabled', {value: true});
+  await cdp('Page.navigate', {url: `${address}/white`});
+  const initialScheme = await until(() => evaluate(`document.documentElement.dataset.themeFixture === 'white' &&
+    document.readyState === 'complete' && getComputedStyle(document.querySelector('#impactguard-app')).colorScheme`), 'Static white theme did not render');
+  assert.equal(initialScheme, 'light', 'Host theme applies before app startup');
+  assert.deepEqual(runtimeErrors, []);
+});
+
 test('impact explorer works with Chromium and the native gateway contract', {timeout: 35_000}, async t => {
   const html = await readFile(new URL('index.html', assets), 'utf8');
   const gated = nativePage(html);

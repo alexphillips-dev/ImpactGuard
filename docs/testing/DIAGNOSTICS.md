@@ -6,7 +6,7 @@ Open **Diagnostics** in ImpactGuard to review the current capture and build a su
 
 | Area | Support data |
 | --- | --- |
-| Environment | ImpactGuard and Unraid version markers when available, Go version, server operating system and architecture, and coarse browser and display settings |
+| Environment | ImpactGuard and Unraid version markers when available, Go version, server operating system and architecture, coarse browser and display settings, and the stock Unraid theme when recognized |
 | Inventory | Separate capture freshness and collection coverage, per-source outcomes and fixed reason codes when available, resource and relationship counts, storage resolution, possible-backing and unresolved-path reason counts, filesystem categories, Docker and VM states, network membership counts, and evidence quality |
 | Discovery | Up to 24 admitted refresh attempts from this boot, newest first, with outcome and elapsed-time bands, per-collector outcomes and fixed reason codes when available, and whether a history copy was saved |
 | History | Counts of eligible and unreadable snapshot files from their metadata, and storage availability. Per-file graph integrity is evaluated by the history workflow. |
