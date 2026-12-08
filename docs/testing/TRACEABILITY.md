@@ -14,6 +14,7 @@ named version and recorded host evidence.
 | IG-003 | Heading-free dependency diagram with cached Docker artwork beside container names | Chromium tests for artwork, missing or corrupt images, card dragging, and List headings. Unraid 7.4.1 PHP CGI probes for authenticated cache reads and fallback |
 | IG-003 | Full single-line labels on cards that grow to the right | Chromium checks for long paths, unbroken names, space between columns, connection anchors, drag, and Fit |
 | IG-003 | Manual zoom up to 300% inside the fixed diagram viewport | Chromium checks for wheel anchoring, viewport geometry, toolbar limits, and Fit after zooming |
+| IG-003 | Larger responsive diagram canvas and narrower desktop Evidence column | Chromium checks desktop and phone viewport geometry, Fit and canvas resizing, fixed-frame zoom, panning, and touch |
 | IG-003 | Centered dependency arrow joins | Browser checks for solid and dashed arrows, horizontal and vertical routing, click targets, live dragging, and 300% zoom |
 | IG-003 | Unraid locale selection, bundled translations, sentence templates, direction, and plurals | Offline catalog and placeholder validation for each language plus browser and native-session localization checks |
 | IG-003 | Resource title colors in the dependency diagram | Chromium checks for six distinct accents, matching dots, neutral card surfaces, and title contrast in all four Unraid themes |

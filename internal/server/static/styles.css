@@ -329,6 +329,11 @@ html:not(:where(.Theme--white, .Theme--black, .Theme--azure, .Theme--gray)) #imp
 #impactguard-app .map-segments button[aria-pressed="true"] { border-color: var(--ig-accent); background: var(--ig-selected); color: var(--ig-text); }
 #impactguard-app .map-segments button:disabled { opacity: 0.5; cursor: default; }
 #impactguard-app .map-topology { display: grid; grid-template-columns: minmax(0, 1fr) minmax(230px, 25%); }
+@media (min-width: 1101px) {
+  #impactguard-app .map-topology[data-view="diagram"] {
+    grid-template-columns: minmax(0, 1fr) clamp(210px, 19%, 280px);
+  }
+}
 #impactguard-app .map-maincolumn { min-width: 0; }
 #impactguard-app .map-tools {
   display: flex;
@@ -347,7 +352,7 @@ html:not(:where(.Theme--white, .Theme--black, .Theme--azure, .Theme--gray)) #imp
 #impactguard-app .legend .inferred { background: transparent; border-top: 2px dashed var(--ig-warning); }
 #impactguard-app .graph-stage {
   position: relative;
-  block-size: clamp(240px, 51vh, 450px);
+  block-size: clamp(240px, 74vh, 960px);
   overflow: clip;
   touch-action: none;
   user-select: none;
@@ -782,4 +787,5 @@ html:not(:where(.Theme--white, .Theme--black, .Theme--azure, .Theme--gray)) #imp
   #impactguard-app .map-zoom { margin-inline-start: 0; }
   #impactguard-app .map-segments button, #impactguard-app .map-topology button { min-height: 36px; }
   #impactguard-app :is(.graph-stage, .graph-alternative) { margin-inline: 10px; }
+  #impactguard-app .graph-stage { block-size: clamp(240px, 62vh, 680px); }
 }

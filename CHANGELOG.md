@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026.12.08.24 — Larger dependency diagram
+
+The diagram takes up more of the screen, with a narrower Evidence column on desktop and a taller canvas on phones. See the [release notes](docs/releases/2026.12.08.24.md).
+
 ## 2026.12.08.23 — Storage and saved configuration discovery
 
 ImpactGuard checks multiple user-share backing candidates, shows Mover placement, compares saved Docker templates, verifies Docker engine storage, and accepts optional operator dependency declarations and reviewed Caddy routes. See the [release notes](docs/releases/2026.12.08.23.md).

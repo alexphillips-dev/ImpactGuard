@@ -1710,6 +1710,9 @@ test('dependency map explores exact scenario paths and compares saved snapshots'
   await click('#run');
   await waitFor("document.querySelector('#selected-badge')?.textContent === 'Main pool'", 'Scenario did not analyze the selected pool');
   assert.equal(await valueFor('[data-map-mode="diagram"]', 'aria-pressed'), 'true');
+  const desktopDiagram = await viewport();
+  assert.ok(desktopDiagram.frame.height >= 680, 'Desktop should give the diagram most of the viewport height');
+  assert.ok(desktopDiagram.frame.width > desktopDiagram.inspector.width * 3.6, 'Evidence should leave more horizontal room for the diagram');
   const sectionHeadings = ['Dependents', 'Selected component', 'Prerequisites'];
   assert.deepEqual(await state(`[...document.querySelectorAll('#network-plot text')]
     .map(item => item.textContent).filter(text => ${JSON.stringify(sectionHeadings)}.includes(text))`), []);
@@ -2128,7 +2131,7 @@ test('dependency map explores exact scenario paths and compares saved snapshots'
   assert.deepEqual(await diagramItems(), expectedItems(mountedNodes, wideEdges.filter(edge => edge.relation === 'mounts')));
   await filter('map-relation', '');
   assert.deepEqual(await diagramItems(), completeWideMap, 'Clearing the filters must restore all relationships without expanding branches');
-  await cdp('Emulation.setDeviceMetricsOverride', {width: 1440, height: 440, deviceScaleFactor: 1, mobile: false});
+  await cdp('Emulation.setDeviceMetricsOverride', {width: 1440, height: 320, deviceScaleFactor: 1, mobile: false});
   await click('#map-fit');
   assert.ok(await state("document.querySelector('#network-plot').getCTM().a < 0.05"), 'Fit should zoom out below 5% for a tall topology');
   assert.equal(await state(`{
@@ -2260,6 +2263,7 @@ test('dependency map explores exact scenario paths and compares saved snapshots'
   await cdp('Emulation.setTouchEmulationEnabled', {enabled: true, maxTouchPoints: 1});
   await evaluate("document.querySelector('#map-diagram').scrollIntoView({block: 'center'})");
   const mobileCanvas = (await viewport()).frame;
+  assert.ok(mobileCanvas.height >= 550 && mobileCanvas.height < 650, 'The taller phone diagram should leave room to scroll the page');
   const mobileComponent = await state("document.querySelector('#component').value");
   const beforeTouch = await card(mobileComponent);
   const mobileScroll = await state('scrollY');

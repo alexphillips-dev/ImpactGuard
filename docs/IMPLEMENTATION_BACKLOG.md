@@ -31,6 +31,7 @@
 - [x] Browse captured inventory in System overview with type filters, search, and direct relationship counts.
 - [x] Join solid and dashed relationship lines to the center of each arrowhead base.
 - [x] Allow manual diagram zoom up to 300% while capping automatic framing and Fit at 113%.
+- [x] Give the diagram more vertical space on desktop and phones and reserve more desktop width for the canvas.
 - [x] Show Unraid’s cached Docker artwork on container cards and keep column headings in List view.
 - [x] Render full storage paths and component names on one line, with layout, connections, and Fit based on each card’s width.
 - **Accept:** no graph element relies on color alone; no user-supplied string enters `innerHTML`.
