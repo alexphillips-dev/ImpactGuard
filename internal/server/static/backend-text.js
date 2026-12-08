@@ -18,6 +18,30 @@ const backendMessages = new Set([
   msg('Some VM definitions or status fields were unavailable or could not be validated.'),
   msg('Container runtime, mounts, and observed network assignments; Unraid templates are outside this source.'),
   msg('Some explicit Docker network namespace references could not be resolved from the captured inventory.'),
+  msg('Saved Unraid Docker paths, published port settings, and network assignments.'),
+  msg('Saved Docker templates could not be read.'),
+  msg('Some saved Docker templates or settings could not be verified.'),
+  msg('Saved Docker network assignment.'),
+  msg('Saved Docker engine storage location.'),
+  msg('The local Docker data root is backed by this loop image.'),
+  msg('The local Docker data root is backed by this directory bind mount.'),
+  msg('The inspected container uses the local Docker engine.'),
+  msg('Docker engine storage verified against the active local data-root mount.'),
+  msg('Saved Docker engine storage was read. The active backing could not be verified.'),
+  msg('Docker is disabled in Unraid settings.'),
+  msg('Docker engine storage settings were unavailable or invalid.'),
+  msg('The active Docker backing was verified. Saved storage settings were unavailable or invalid.'),
+  msg('The operator dependency catalog was read.'),
+  msg('The operator dependency catalog is invalid.'),
+  msg('The operator dependency catalog could not be read.'),
+  msg('No operator dependencies could be matched because current Docker inventory was unavailable.'),
+  msg('Some operator dependencies could not be matched to uniquely named installed containers.'),
+  msg('The operator declared this application dependency.'),
+  msg('The operator declared this proxy route.'),
+  msg('An explicit Caddy upstream matches a named container on the same Docker network.'),
+  msg('The operator dependency catalog and Caddy route configuration were read.'),
+  msg('The Caddy route configuration could not be read.'),
+  msg('Some Caddy upstreams could not be matched to uniquely named containers on a shared Docker network.'),
   msg('Some missing observations lack current, comparable source coverage. Their removal could not be verified.'),
   msg('Docker network membership'),
   msg('docker inspect'),
@@ -27,6 +51,7 @@ const backendMessages = new Set([
   msg('Unraid exclusive share and kernel mount table'),
   msg('Unraid share entry location and kernel mount table'),
   msg('Direct paths checked against Unraid storage state and kernel mounts.'),
+  msg('The configured symlink resolves to a path on verified Unraid storage.'),
   msg('Unraid disk and pool state was unavailable.'),
   msg('The storage path inspection limit was reached.'),
   msg('Some configured paths have virtual backing or unresolved physical ownership.'),
@@ -136,6 +161,9 @@ const coverageSubject = {
 const collectorNames = {
   docker: msg('Docker'),
   'docker-dependencies': msg('Docker dependencies'),
+  'docker-engine': msg('Docker engine storage'),
+  'docker-templates': msg('Saved Docker templates'),
+  'operator-dependencies': msg('Operator dependencies'),
   libvirt: msg('VM definitions'),
   'libvirt-dependencies': msg('VM dependencies'),
   'unraid-storage': msg('Storage inventory'),
@@ -156,6 +184,10 @@ export function backendText(value) {
   match = /^(bind|volume|tmpfs|image|npipe|cluster) mount (.+?) from (.*) \(writable: (true|false)\)$/s.exec(value);
   if (match) return t('{type} mount {target} from {source} (writable: {writable})', {
     type: match[1], target: match[2], source: match[3], writable: match[4] === 'true' ? t('true') : t('false'),
+  });
+  match = /^Saved bind mount (.+) \(read only: (true|false)\)$/s.exec(value);
+  if (match) return t('Saved bind mount {target} (read only: {readOnly})', {
+    target: match[1], readOnly: match[2] === 'true' ? t('true') : t('false'),
   });
   match = /^Stored Docker network assignment: (.+)$/s.exec(value);
   if (match) return t('Stored Docker network assignment: {name}', {name: match[1]});

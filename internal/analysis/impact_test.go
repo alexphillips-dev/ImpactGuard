@@ -48,6 +48,30 @@ func TestInferredDoesNotHideObserved(t *testing.T) {
 	}
 }
 
+func TestActiveEngineAndDeclaredRoutesExcludeSavedStorageFromLiveImpact(t *testing.T) {
+	g := fixture()
+	g.Nodes = append(g.Nodes,
+		model.Node{ID: "engine", Name: "Docker engine", Kind: "service"},
+		model.Node{ID: "template", Name: "Example", Kind: "docker_template"},
+		model.Node{ID: "saved-only", Name: "/mnt/cache/saved", Kind: "storage_path"},
+	)
+	g.Edges = []model.Edge{
+		{From: "template", To: "pool", Relation: "configured_for", Confidence: "observed"},
+		{From: "engine", To: "saved-only", Relation: "configured_for", Confidence: "observed"},
+		{From: "engine", To: "pool", Relation: "hosted_on", Confidence: "observed"},
+		{From: "db", To: "engine", Relation: "requires", Confidence: "observed"},
+		{From: "web", To: "db", Relation: "routes_to", Confidence: "inferred"},
+	}
+	report, err := Analyze(g, "pool", "failure")
+	if err != nil || report.ObservedCount != 2 || report.InferredCount != 1 || countRule(report, "IG-NETWORK-001") != 0 {
+		t.Fatalf("unexpected live impact or saved configuration finding: %+v, %v", report, err)
+	}
+	saved, err := Analyze(g, "saved-only", "failure")
+	if err != nil || len(saved.Impacts) != 0 || countRule(saved, "IG-NETWORK-001") != 0 {
+		t.Fatalf("saved path reported as an active outage or a network assignment: %+v, %v", saved, err)
+	}
+}
+
 func TestImpactReportsExactHopForParallelRelationships(t *testing.T) {
 	g := fixture()
 	g.Edges = append(g.Edges, model.Edge{From: "db", To: "pool", Relation: "hosted_on", Confidence: "inferred"})

@@ -8,6 +8,7 @@ import (
 	"os"
 	"path"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -22,6 +23,7 @@ const (
 	unraidMountInfo  = "/proc/self/mountinfo"
 	maxStorageState  = 4 << 20
 	maxStoragePaths  = 4096
+	maxBackingChecks = 4096
 )
 
 var (
@@ -39,7 +41,7 @@ type storageReadPathMetadata func(string) (string, error)
 // checks filesystem metadata on paths a caller already obtained from a
 // collector, and only after establishing a supported local mount root.
 func CollectStorage(ctx context.Context, paths []model.Node) (model.Graph, error) {
-	return collectStorage(ctx, paths, readStorageState, os.Lstat, os.Readlink, readShareLocations)
+	return collectStorage(ctx, paths, readStorageState, storageLstat, storageReadlink, readShareLocations)
 }
 
 func readStorageState(ctx context.Context, name string) ([]byte, error) {
@@ -78,6 +80,12 @@ type storagePathResult struct {
 	reason     string
 	evidence   model.Evidence
 	entryMode  fs.FileMode
+	parent     string
+	missing    string
+	symlink    string
+	resolved   string
+	mountKind  string
+	mountPoint string
 }
 
 func collectStorage(ctx context.Context, paths []model.Node, read storageRead, probe storageProbe, readLink, readLocations storageReadPathMetadata) (model.Graph, error) {
@@ -125,6 +133,7 @@ func collectStorage(ctx context.Context, paths []model.Node, read storageRead, p
 		case "yes", "no", "only", "prefer":
 			n.Attributes["useCache"] = fields["useCache"]
 		}
+		attachSharePolicy(n.Attributes, disks)
 		nodes[n.ID] = n
 		shares[name] = n
 	}
@@ -144,6 +153,7 @@ func collectStorage(ctx context.Context, paths []model.Node, read storageRead, p
 		coverage.Detail = mountCoverageDetail(mountReason)
 	}
 	var virtual, unresolved int
+	remainingBackingChecks := maxBackingChecks
 	for i, p := range paths {
 		if err := ctx.Err(); err != nil {
 			return model.Graph{}, err
@@ -159,18 +169,37 @@ func collectStorage(ctx context.Context, paths []model.Node, read storageRead, p
 			continue
 		}
 		result := storagePath(p.Name, volumes, disksWarning == "", shares, mounts, probe)
-		var backing storagePathResult
+		if result.reason == model.StorageSymlink {
+			result = resolveStorageAlias(p.Name, result, volumes, mounts, probe, readLink)
+		}
+		if result.reason == model.StorageOutsideManaged || result.reason == model.StorageMountBackingMismatch {
+			if external := externalStorageMount(p.Name, mounts); external.mountKind != "" {
+				root, _, _ := strings.Cut(strings.TrimPrefix(p.Name, "/mnt/"), "/")
+				volume, managed := volumes[root]
+				if result.reason == model.StorageOutsideManaged || !managed || external.mountPoint != volume.mountPoint {
+					result = external
+				}
+			}
+		}
+		links := []storagePathResult{result}
+		var reported, candidates int
 		if result.relation == "within_share" {
 			if result.target.Attributes["exclusive"] == "yes" {
-				backing = exclusiveShareBacking(p.Name, result.target, volumes, mounts, probe, readLink)
+				backing := exclusiveShareBacking(p.Name, result.target, volumes, mounts, probe, readLink)
 				if backing.resolution == "verified" {
 					result.resolution = "verified"
 				}
+				result.reason, result.parent, result.missing = backing.reason, backing.parent, backing.missing
+				links = append(links, backing)
 			} else {
-				backing = ordinaryShareBacking(p.Name, volumes, mounts, probe, readLocations)
-			}
-			if result.resolution == "virtual_share" {
-				result.reason = backing.reason
+				backing, count, placement := ordinaryShareBacking(ctx, p.Name, volumes, mounts, probe, readLocations, &remainingBackingChecks)
+				reported, candidates = count, len(backing)
+				result.reason, result.parent, result.missing = placement.reason, placement.parent, placement.missing
+				if result.reason == model.StorageLocationCheckLimit && coverage.Status == "complete" {
+					coverage.Status, coverage.Reason = "partial", "storage_path_limit"
+					coverage.Detail = "The storage path inspection limit was reached."
+				}
+				links = append(links, backing...)
 			}
 		}
 		switch result.resolution {
@@ -180,8 +209,22 @@ func collectStorage(ctx context.Context, paths []model.Node, read storageRead, p
 			unresolved++
 		}
 		p.Attributes = storagePathAttributes(p.Attributes, result.resolution, result.reason)
+		for key, value := range map[string]string{
+			"storage_existing_parent": result.parent, "storage_missing_suffix": result.missing,
+			"storage_resolved_path": result.resolved, "storage_mount_kind": result.mountKind,
+			"storage_mount_point": result.mountPoint,
+		} {
+			delete(p.Attributes, key)
+			if value != "" {
+				p.Attributes[key] = value
+			}
+		}
+		if reported > 0 {
+			p.Attributes["storage_backing_reported"] = strconv.Itoa(reported)
+			p.Attributes["storage_backing_candidates"] = strconv.Itoa(candidates)
+		}
 		nodes[p.ID] = p
-		for _, link := range [...]storagePathResult{result, backing} {
+		for _, link := range links {
 			if link.relation == "" || p.ID == link.target.ID {
 				continue
 			}
@@ -347,12 +390,12 @@ func directStoragePath(name string, volume storageVolume, mounts []storageMount,
 	if reason := volumeMountUnresolvedReason(volume, name, mounts); reason != "" {
 		return storagePathResult{resolution: "unresolved", reason: reason}
 	}
-	mode, resolution, reason := inspectLocalPath(name, probe)
-	if resolution != "verified" {
-		return storagePathResult{resolution: resolution, reason: reason}
+	result := inspectLocalPathDetail(name, probe)
+	if result.resolution != "verified" {
+		return result
 	}
 	return storagePathResult{
-		target: volume.node, relation: "hosted_on", resolution: "verified", confidence: "observed", entryMode: mode,
+		target: volume.node, relation: "hosted_on", resolution: "verified", confidence: "observed", entryMode: result.entryMode,
 		evidence: model.Evidence{
 			Source: "Unraid disks.ini and kernel mount table", Detail: "The local " + volume.filesystem + " mount at " + volume.mountPoint + " covers the configured path; no symlinks were found.",
 		},
@@ -369,25 +412,31 @@ func validPathPart(name string) bool {
 }
 
 func inspectLocalPath(name string, probe storageProbe) (fs.FileMode, string, string) {
+	result := inspectLocalPathDetail(name, probe)
+	return result.entryMode, result.resolution, result.reason
+}
+
+func inspectLocalPathDetail(name string, probe storageProbe) storagePathResult {
 	parent := ""
 	var mode fs.FileMode
 	parts := strings.Split(strings.TrimPrefix(name, "/"), "/")
 	for i, part := range parts {
+		previous := parent
 		parent += "/" + part
 		info, err := probe(parent)
 		switch {
 		case errors.Is(err, fs.ErrNotExist) && i >= 2:
-			return 0, "missing", ""
+			return storagePathResult{resolution: "missing", parent: previous, missing: strings.Join(parts[i:], "/")}
 		case err != nil:
-			return 0, "unresolved", model.StoragePathMetadataUnavailable
+			return storagePathResult{resolution: "unresolved", reason: model.StoragePathMetadataUnavailable}
 		case info.Mode()&fs.ModeSymlink != 0:
-			return 0, "unresolved", model.StorageSymlink
+			return storagePathResult{resolution: "unresolved", reason: model.StorageSymlink, symlink: parent}
 		case i+1 < len(parts) && !info.IsDir():
-			return 0, "unresolved", model.StoragePathMetadataUnavailable
+			return storagePathResult{resolution: "unresolved", reason: model.StoragePathMetadataUnavailable}
 		}
 		mode = info.Mode()
 	}
-	return mode, "verified", ""
+	return storagePathResult{entryMode: mode, resolution: "verified"}
 }
 
 func storagePathAttributes(previous map[string]string, resolution, reason string) map[string]string {
@@ -395,6 +444,8 @@ func storagePathAttributes(previous map[string]string, resolution, reason string
 	for key, value := range previous {
 		attrs[key] = value
 	}
+	delete(attrs, "storage_backing_reported")
+	delete(attrs, "storage_backing_candidates")
 	attrs["storage_resolution"] = resolution
 	delete(attrs, model.StorageUnresolvedReasonAttribute)
 	delete(attrs, model.StorageShareBackingReasonAttribute)

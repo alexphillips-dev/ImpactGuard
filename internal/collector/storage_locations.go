@@ -1,6 +1,7 @@
 package collector
 
 import (
+	"context"
 	"errors"
 	"strings"
 
@@ -12,27 +13,50 @@ var errShareLocationMissing = errors.New("share location attribute unavailable")
 // Unraid's File Manager uses system.LOCATIONS to find the volumes for an
 // existing SHFS entry. A matching backing entry supports a dependency
 // hypothesis for the configured path, with no claim about its descendants.
-func ordinaryShareBacking(name string, volumes map[string]storageVolume, mounts []storageMount, probe storageProbe, readLocations storageReadPathMetadata) storagePathResult {
+func ordinaryShareBacking(ctx context.Context, name string, volumes map[string]storageVolume, mounts []storageMount, probe storageProbe, readLocations storageReadPathMetadata, remaining *int) ([]storagePathResult, int, storagePathResult) {
 	if reason := userShareMountReason(name, mounts); reason != "" {
-		return storagePathResult{reason: reason}
+		return nil, 0, storagePathResult{reason: reason}
 	}
 	if readLocations == nil {
-		return storagePathResult{reason: model.StorageLocationUnreadable}
+		return nil, 0, storagePathResult{reason: model.StorageLocationUnreadable}
 	}
-	mode, resolution, reason := inspectLocalPath(name, probe)
+	logical := inspectLocalPathDetail(name, probe)
 	switch {
-	case resolution == "missing":
-		return storagePathResult{reason: model.StoragePathMissing}
-	case resolution != "verified":
-		return storagePathResult{reason: reason}
-	case !mode.IsRegular() && !mode.IsDir():
-		return storagePathResult{reason: model.StorageUnsupportedEntryType}
+	case logical.resolution == "missing":
+		logical.reason = model.StoragePathMissing
+		return nil, 0, logical
+	case logical.resolution != "verified":
+		return nil, 0, logical
+	case !logical.entryMode.IsRegular() && !logical.entryMode.IsDir():
+		return nil, 0, storagePathResult{reason: model.StorageUnsupportedEntryType}
 	}
 	location, err := readLocations(name)
-	if reason := shareLocationReason(location, err); reason != "" {
-		return storagePathResult{reason: reason}
+	labels, reason := shareLocations(location, err)
+	if len(labels) == 0 {
+		return nil, 0, storagePathResult{reason: reason}
 	}
-	volume, known := volumes[location]
+	var results []storagePathResult
+	for _, label := range labels {
+		if *remaining == 0 || ctx.Err() != nil {
+			reason = model.StorageLocationCheckLimit
+			break
+		}
+		(*remaining)--
+		result := verifyShareLocation(name, label, volumes, mounts, probe)
+		if result.resolution == "verified" && result.entryMode.Type() != logical.entryMode.Type() {
+			result = storagePathResult{reason: model.StorageBackingPathTypeMismatch}
+		}
+		if result.resolution == "verified" {
+			results = append(results, result)
+		} else if reason == "" {
+			reason = result.reason
+		}
+	}
+	return results, len(labels), storagePathResult{reason: reason}
+}
+
+func verifyShareLocation(name, label string, volumes map[string]storageVolume, mounts []storageMount, probe storageProbe) storagePathResult {
+	volume, known := volumes[label]
 	if !known {
 		return storagePathResult{reason: model.StorageLocationUnknown}
 	}
@@ -40,9 +64,6 @@ func ordinaryShareBacking(name string, volumes map[string]storageVolume, mounts 
 	result := shareBackingPath(direct, volume, mounts, probe)
 	if result.resolution != "verified" {
 		return result
-	}
-	if result.entryMode.Type() != mode.Type() {
-		return storagePathResult{reason: model.StorageBackingPathTypeMismatch}
 	}
 	result.confidence = "inferred"
 	result.evidence = model.Evidence{
@@ -52,23 +73,30 @@ func ordinaryShareBacking(name string, volumes map[string]storageVolume, mounts 
 	return result
 }
 
-func shareLocationReason(location string, err error) string {
+func shareLocations(location string, err error) ([]string, string) {
 	switch {
 	case errors.Is(err, errShareLocationMissing) || (err == nil && location == ""):
-		return model.StorageLocationMissing
+		return nil, model.StorageLocationMissing
 	case err != nil:
-		return model.StorageLocationUnreadable
-	case unraidStorageName.MatchString(location):
-		return ""
-	case !strings.Contains(location, ","):
-		return model.StorageLocationInvalid
+		return nil, model.StorageLocationUnreadable
+	case strings.Count(location, ",") >= 64:
+		return nil, model.StorageLocationInvalid
 	}
+	seen := map[string]bool{}
+	var labels []string
 	for _, label := range strings.Split(location, ",") {
 		if !unraidStorageName.MatchString(label) {
-			return model.StorageLocationInvalid
+			return nil, model.StorageLocationInvalid
+		}
+		if !seen[label] {
+			labels = append(labels, label)
+			seen[label] = true
 		}
 	}
-	return model.StorageMultipleLocations
+	if len(labels) > 1 {
+		return labels, model.StorageMultipleLocations
+	}
+	return labels, ""
 }
 
 func shareBackingPath(name string, volume storageVolume, mounts []storageMount, probe storageProbe) storagePathResult {

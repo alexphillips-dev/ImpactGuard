@@ -131,11 +131,14 @@ const diagnosticSummary = {
   ],
   inventory: {
     node_count: 2, edge_count: 1, resource_kinds: {container: 1, pool: 1, [diagnosticsSecret]: 2},
-    relations: {mounts: 1}, confidence: {observed: 1}, evidence_sources: {storage_virtual_share: 1},
+    relations: {mounts: 1}, confidence: {observed: 1}, evidence_sources: {storage_virtual_share: 1, operator_dependencies: 1, [diagnosticsSecret]: 1},
     evidence_age: {unknown: 1}, quality: {duplicate_name_groups: 1, [diagnosticsSecret]: 1},
     docker_state: {running: 1}, filesystems: {zfs: 1}, mount_type: {bind: 1},
     storage_resolution: {verified: 1, virtual_share: 2, missing: 1, unresolved: 3},
     storage_possible_backing: 1,
+    storage_multiple_backing: 1,
+    docker_template_status: {different: 1, [diagnosticsSecret]: 1},
+    storage_mount_kind: {smb: 2, [diagnosticsSecret]: 1},
     storage_unresolved_reasons: {outside_managed_storage: 2, mount_scope_uncertain: 1, mount_not_found: diagnosticsSecret, [diagnosticsSecret]: 7},
     network_attachments: {none: 1}, vm_state: {},
   },
@@ -143,7 +146,8 @@ const diagnosticSummary = {
     {age: '1h_to_1d', duration: '100ms_to_1s', outcome: 'partial', history_outcome: 'saved', error: diagnosticsSecret,
       sources: [{source: 'docker', duration: 'under_100ms', outcome: 'partial', reason: {text: diagnosticsSecret}, stderr: diagnosticsSecret},
         {source: 'libvirt', duration: '5s_to_15s', outcome: 'timed_out', reason: 'vm_discovery_timeout'},
-        {source: 'unraid-storage', duration: 'under_100ms', outcome: 'partial', reason: 'multiple'}]},
+        {source: 'unraid-storage', duration: 'under_100ms', outcome: 'partial', reason: 'multiple'},
+        {source: 'docker-templates', duration: 'under_100ms', outcome: 'complete', name: diagnosticsSecret}]},
     {age: '1h_to_1d', duration: 'under_100ms', outcome: 'succeeded', history_outcome: 'saved',
       sources: [{source: 'libvirt', duration: 'under_100ms', outcome: 'complete', reason: 'vm_no_domains'}]},
   ]},
@@ -873,7 +877,11 @@ test('impact explorer works with Chromium and the native gateway contract', {tim
   assert.equal(support.sanitized, true);
   assert.equal(support.server_status, 'available');
   assert.equal(support.server.inventory.evidence_sources.storage_virtual_share, 1);
+  assert.equal(support.server.inventory.evidence_sources.operator_dependencies, 1);
   assert.equal(support.server.inventory.storage_possible_backing, 1);
+  assert.equal(support.server.inventory.storage_multiple_backing, 1);
+  assert.deepEqual(support.server.inventory.docker_template_status, {different: 1});
+  assert.deepEqual(support.server.inventory.storage_mount_kind, {smb: 2});
   assert.deepEqual(support.server.inventory.storage_unresolved_reasons, {outside_managed_storage: 2, mount_scope_uncertain: 1});
   assert.equal(support.server.inventory.quality.duplicate_name_groups, 1);
   assert.equal(support.server.snapshot.coverage_state, 'partial');
@@ -886,6 +894,7 @@ test('impact explorer works with Chromium and the native gateway contract', {tim
   assert.equal(support.server.discovery.attempts[0].duration, '100ms_to_1s');
   assert.equal(support.server.discovery.attempts[0].sources[1].reason, 'vm_discovery_timeout');
   assert.equal(Object.hasOwn(support.server.discovery.attempts[0].sources[2], 'reason'), false);
+  assert.equal(support.server.discovery.attempts[0].sources[3].source, 'docker-templates');
   assert.equal(support.browser.environment.viewport, 'compact');
   assert.match(support.browser.environment.browser_family, /^(chromium|edge)$/);
   assert.deepEqual(support.browser.scenario.findings_by_rule, {'IG-STORAGE-002': 1});
@@ -1352,6 +1361,103 @@ test('browser and Unraid locales drive the live workspace while diagnostics JSON
     assert.deepEqual(bundle.server, baseline.server);
     assert.deepEqual(bundle.browser.scenario, baseline.browser.scenario);
   }
+  assert.deepEqual(runtimeErrors, []);
+});
+
+test('discovery evidence keeps installed workloads, saved templates, share policy and mount observations distinct', {timeout: 25_000}, async t => {
+  const installed = {id: 'container:app', name: 'Example-app', kind: 'container'};
+  const saved = {id: 'template:app', name: installed.name, kind: 'docker_template', attributes: {
+    template_status: 'different', template_differences: 'paths,ports', network_mode: 'bridge',
+    ports_configured: JSON.stringify({'7878/tcp': [{HostIP: '', HostPort: '8787'}]}),
+  }};
+  const share = {id: 'share:sample', name: 'Example share', kind: 'share', attributes: {
+    storage_primary_kind: 'pool', storage_primary: 'Example pool', storage_secondary_kind: 'array',
+    storage_mover: 'primary_to_secondary',
+  }};
+  const path = {id: 'path:sample', name: '/mnt/user/example/<svg>', kind: 'storage_path', attributes: {
+    storage_resolution: 'virtual_share', storage_backing_candidates: '1', storage_backing_reported: '2',
+    storage_share_backing_reason: 'multiple_locations',
+  }};
+  const missing = {id: 'path:missing', name: '/mnt/pool/config/deep/leaf', kind: 'storage_path', attributes: {
+    storage_resolution: 'missing', storage_existing_parent: '/mnt/pool/config', storage_missing_suffix: 'deep/leaf',
+  }};
+  const remote = {id: 'path:remote', name: '/mnt/remotes/media/example', kind: 'storage_path', attributes: {
+    storage_resolution: 'unresolved', storage_unresolved_reason: 'external_mount',
+    storage_mount_kind: 'smb', storage_mount_point: '/mnt/remotes/media',
+  }};
+  const engine = {id: 'service:docker-engine', name: 'Docker engine', kind: 'service', attributes: {
+    docker_engine_state: 'active', docker_engine_storage: 'directory',
+  }};
+  const links = (from, to, relation, source, detail, confidence = 'observed') => ({
+    from: from.id, to: to.id, relation, confidence, evidence: [{source, detail, observed_at: capture}],
+  });
+  const graph = {...initialGraph, nodes: [installed, saved, share, path, missing, remote, engine, first], edges: [
+    links(saved, path, 'configured_for', 'Unraid Docker template', 'Saved bind mount /config (read only: true)'),
+    links(path, share, 'within_share', 'Unraid user share path', 'Configured path uses the user virtual share view.'),
+    links(path, first, 'hosted_on', 'Unraid share entry location and kernel mount table', '', 'inferred'),
+    links(installed, engine, 'requires', 'docker inspect', 'The inspected container uses the local Docker engine.'),
+  ], coverage: [...coverage, {source: 'docker-templates', status: 'complete'}]};
+  const html = await readFile(new URL('index.html', assets), 'utf8');
+  let templateRequests = 0;
+  const server = createServer(async (request, response) => {
+    const url = new URL(request.url, 'http://localhost');
+    if (url.pathname === '/api/v1/graph') return json(response, graph);
+    if (url.pathname === '/api/v1/status') return json(response, {freshness: 'fresh', coverage: graph.coverage});
+    if (url.pathname === '/api/v1/impact') {
+      if (url.searchParams.get('node') === saved.id) templateRequests += 1;
+      return json(response, {selected: installed, scenario: 'failure', impacts: [],
+        risk: 'low', observed_count: 0, inferred_count: 0});
+    }
+    if (await serveBrowserAsset(url.pathname, response)) return;
+    if (url.pathname !== '/') return response.writeHead(404).end();
+    response.writeHead(200, {'Content-Type': 'text/html', 'Content-Security-Policy': "default-src 'self'; object-src 'none'"});
+    response.end(html);
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => {
+    server.close();
+    server.closeAllConnections();
+  });
+  const {cdp, evaluate, runtimeErrors} = await launchBrowser(t);
+  const click = selector => evaluate(`document.querySelector(${JSON.stringify(selector)}).click()`);
+  const evidence = () => evaluate("document.querySelector('#map-evidence').textContent");
+  const pick = id => evaluate(`{
+    const select = document.querySelector('#component');
+    select.value = ${JSON.stringify(id)};
+    select.dispatchEvent(new Event('change'));
+  }`);
+  await cdp('Emulation.setDeviceMetricsOverride', {width: 1440, height: 920, deviceScaleFactor: 1, mobile: false});
+  await cdp('Page.navigate', {url: `http://127.0.0.1:${server.address().port}/`});
+  await until(() => evaluate("document.querySelector('#selected-badge')?.textContent === 'Example-app'"), 'Installed workload did not load');
+
+  await click('#map-evidence [data-focus-target="template:app"]');
+  assert.match(await evidence(), /Configuration differs.*Paths and Ports.*bridge.*8787 → 7878\/tcp/);
+  assert.equal(await evaluate("document.querySelector('#run').disabled && document.querySelector('#scenario').disabled"), true);
+  assert.match(await evaluate("document.querySelector('#results-status').textContent"), /configuration review/);
+  assert.equal(templateRequests, 0);
+  await click('[data-map-mode="list"]');
+  await click('#graph-relations [data-edge-relation="configured_for"]');
+  assert.match(await evidence(), /Saved bind mount \/config \(read only: true\)/);
+  await click('#map-evidence .map-inspector-actions .component-button:last-child');
+  await click('#map-evidence [data-focus-target]');
+  assert.equal(await evaluate("document.querySelector('#component').value"), path.id);
+  assert.match(await evidence(), /1 of 2 reported locations matched/);
+  assert.equal(await evaluate("document.querySelector('#map-evidence svg')"), null);
+  assert.equal(await evaluate("document.querySelector('#run').disabled"), false);
+
+  await pick(share.id);
+  assert.match(await evidence(), /Primary storageExample poolSecondary storageArrayMover directionPrimary to secondary/);
+  await pick(missing.id);
+  assert.match(await evidence(), /Deepest verified parent\/mnt\/pool\/configMissing portiondeep\/leaf/);
+  await pick(remote.id);
+  assert.match(await evidence(), /SMB mountMount point\/mnt\/remotes\/media/);
+  await pick(engine.id);
+  assert.match(await evidence(), /Docker engine storage.*Active backing verified.*Saved storage format.*Directory/);
+  await click('[data-map-mode="overview"]');
+  await click('[data-overview-kind="docker_template"]');
+  assert.equal(await evaluate("document.querySelector('#map-overview-count').textContent"), '1 component');
+  assert.match(await evaluate("document.querySelector('#map-overview-rows').textContent"), /Example-app.*Configuration differs/);
   assert.deepEqual(runtimeErrors, []);
 });
 

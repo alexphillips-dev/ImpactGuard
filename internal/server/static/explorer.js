@@ -10,7 +10,11 @@ const scenarioRequirements = {
 };
 
 export function scenarioAllowed(kind, scenario) {
-  return scenarioRequirements[scenario]?.includes(kind) ?? true;
+  return kind !== 'docker_template' && (scenarioRequirements[scenario]?.includes(kind) ?? true);
+}
+
+export function componentName(node) {
+  return node?.id === 'service:docker-engine' ? coverageSourceLabel('docker-engine') : node?.name;
 }
 
 export function filterNodes(nodes, search, kind) {
@@ -19,7 +23,7 @@ export function filterNodes(nodes, search, kind) {
   const localizedQuery = text.toLocaleLowerCase(locale);
   return nodes.filter(node => (!kind || node.kind === kind)
     && (`${node.name} ${node.kind.replaceAll('_', ' ')} ${node.id}`.toLowerCase().includes(query)
-      || `${node.name} ${displayLabel(node.kind)} ${node.id}`.toLocaleLowerCase(locale).includes(localizedQuery)));
+      || `${componentName(node)} ${displayLabel(node.kind)} ${node.id}`.toLocaleLowerCase(locale).includes(localizedQuery)));
 }
 
 export function indexGraph({nodes, edges}) {
@@ -63,19 +67,26 @@ export function routeURL(pageURL, gateway, route, parameters = {}) {
   return url;
 }
 
-const resourceKinds = new Set(['container', 'disk', 'filesystem', 'host', 'network', 'pool', 'share', 'storage_path', 'vm', 'service', 'backup']);
+const resourceKinds = new Set(['container', 'docker_template', 'disk', 'filesystem', 'host', 'network', 'pool', 'share', 'storage_path', 'vm', 'service', 'backup']);
 const classifications = new Set(['observed', 'inferred', 'unknown']);
 const riskLevels = new Set(['low', 'moderate', 'high', 'critical', 'unknown']);
 const freshnessLevels = new Set(['fresh', 'stale', 'unknown', 'demo']);
 const sourceStates = new Set(['complete', 'partial', 'unavailable', 'demo']);
 const coverageSourceLabels = new Map([
   ['docker', msg('Docker')], ['docker-dependencies', msg('Docker dependencies')],
+  ['docker-engine', msg('Docker engine storage')], ['docker-templates', msg('Saved Docker templates')],
+  ['operator-dependencies', msg('Operator dependencies')],
   ['libvirt', msg('VM definitions')], ['libvirt-dependencies', msg('VM dependencies')],
   ['unraid', msg('Unraid')], ['unraid-storage', msg('Pools and disks')], ['unraid-shares', msg('Shares')],
   ['storage-path-resolution', msg('Storage paths')], ['other', msg('Other sources')], ['unknown', msg('Unknown source')],
 ]);
 const evidenceSourceLabels = new Map([
   ['docker inspect', msg('docker inspect')], ['libvirt domain XML', msg('libvirt domain XML')],
+  ['Unraid Docker template', msg('Unraid Docker template')],
+  ['Unraid Docker configuration', msg('Unraid Docker configuration')],
+  ['Docker engine mount', msg('Docker engine mount')],
+  ['Operator declaration', msg('Operator declaration')],
+  ['Caddy route configuration', msg('Caddy route configuration')],
   ['Unraid user share path', msg('Unraid user share path')],
   ['Unraid disks.ini and kernel mount table', msg('Unraid disks.ini and kernel mount table')],
   ['Unraid exclusive share and kernel mount table', msg('Unraid exclusive share and kernel mount table')],
@@ -83,6 +94,7 @@ const evidenceSourceLabels = new Map([
 ]);
 const displayLabels = new Map([
   ['backup', msg('backup')], ['container', msg('container')], ['disk', msg('disk')], ['filesystem', msg('filesystem')],
+  ['docker_template', msg('saved Docker template')],
   ['device', msg('device')], ['host', msg('host')], ['network', msg('network')], ['pool', msg('pool')],
   ['service', msg('service')], ['share', msg('share')], ['storage_path', msg('storage path')], ['vm', msg('vm')],
   ['attached_to', msg('attached to')], ['configured_for', msg('configured for')], ['disk_on', msg('disk on')],

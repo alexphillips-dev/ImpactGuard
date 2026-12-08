@@ -520,6 +520,9 @@ html:not(:where(.Theme--white, .Theme--black, .Theme--azure, .Theme--gray)) #imp
 #impactguard-app .map-inspector p, #impactguard-app .map-inspector li { margin: 4px 0 7px; color: var(--ig-muted); overflow-wrap: anywhere; }
 #impactguard-app .map-inspector .map-evidence-list { padding-inline-start: 18px; }
 #impactguard-app .map-inspector .map-evidence-list strong { color: var(--ig-text); }
+#impactguard-app .map-node-facts { display: grid; gap: 7px; margin: 8px 0; }
+#impactguard-app .map-node-facts dt { color: var(--ig-muted); font-size: 12px; }
+#impactguard-app .map-node-facts dd { margin: 1px 0 0; color: var(--ig-text); overflow-wrap: anywhere; }
 #impactguard-app .map-inspector .map-inspector-actions, #impactguard-app .map-impacts .map-impact-buttons { display: flex; flex-wrap: wrap; gap: 6px; }
 #impactguard-app .map-inspector .map-inspector-actions { margin: 9px 0; }
 #impactguard-app .map-inspector-actions .component-button { max-inline-size: 100%; overflow-wrap: anywhere; }

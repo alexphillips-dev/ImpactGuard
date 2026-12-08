@@ -102,6 +102,66 @@ func TestStagedCoverageRetainsLatestReasonWithOldObservation(t *testing.T) {
 	}
 }
 
+func TestSupplementalDiscoveryUsesCurrentConfigWithoutReplacingRetainedDockerIdentity(t *testing.T) {
+	dir := t.TempDir()
+	open := fixtureOpener(dir)
+	now := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
+	partial := false
+	const path = "/mnt/user/appdata/example"
+	providers := Providers{
+		Docker: func(context.Context) (model.Graph, error) {
+			g := testSource("docker", now)
+			name := "example"
+			if partial {
+				g.Coverage[0].Status = "partial"
+				name = "renamed"
+			}
+			g.Nodes = []model.Node{{ID: "container", Name: name, Kind: "container"}}
+			return g, nil
+		},
+		Libvirt: func(context.Context) (model.Graph, error) { return testSource("libvirt", now), nil },
+		DockerTemplates: func(_ context.Context, fresh model.Graph) (model.Graph, error) {
+			if partial && (len(fresh.Nodes) != 1 || fresh.Nodes[0].Name != "renamed") {
+				t.Fatal("template reconciliation did not receive the fresh observation")
+			}
+			g := testSource("docker-templates", now)
+			g.Nodes = []model.Node{{ID: "template-path", Name: path, Kind: "storage_path"}}
+			return g, nil
+		},
+		DockerEngine: func(_ context.Context, fresh model.Graph) (model.Graph, error) {
+			if partial && len(fresh.Nodes) != 0 {
+				t.Fatal("engine could reintroduce an integrated stale identity")
+			}
+			g := testSource("docker-engine", now)
+			g.Nodes = fresh.Nodes
+			return g, nil
+		},
+		OperatorDependencies: func(_ context.Context, fresh model.Graph) (model.Graph, error) {
+			g := testSource("operator-dependencies", now)
+			if partial {
+				g.Coverage = nil
+			} else {
+				g.Nodes = []model.Node{{ID: "operator-result", Name: "example", Kind: "service"}}
+			}
+			return g, nil
+		},
+		Storage: func(_ context.Context, paths []model.Node) (model.Graph, error) {
+			if len(paths) != 1 || paths[0].Name != path {
+				t.Fatalf("storage did not receive template path: %+v", paths)
+			}
+			return testSource("unraid-storage", now), nil
+		},
+	}
+	if g, err := Capture(context.Background(), dir, providers, now, open); err != nil || len(g.Nodes) != 3 {
+		t.Fatalf("initial capture: %+v, %v", g, err)
+	}
+	partial = true
+	g, err := Capture(context.Background(), dir, providers, now.Add(time.Minute), open)
+	if err != nil || len(g.Nodes) != 2 || g.Nodes[0].Name != "example" || !g.Coverage[0].Stale {
+		t.Fatalf("mixed generation after partial Docker capture: %+v, %v", g, err)
+	}
+}
+
 func TestShareFailureRetainsFreshDiskAndPathEvidence(t *testing.T) {
 	dir := t.TempDir()
 	open := fixtureOpener(dir)

@@ -17,6 +17,10 @@ type Providers struct {
 	Docker  func(context.Context) (model.Graph, error)
 	Libvirt func(context.Context) (model.Graph, error)
 	Storage func(context.Context, []model.Node) (model.Graph, error)
+
+	DockerTemplates      func(context.Context, model.Graph) (model.Graph, error)
+	DockerEngine         func(context.Context, model.Graph) (model.Graph, error)
+	OperatorDependencies func(context.Context, model.Graph) (model.Graph, error)
 }
 
 type sourceResult struct {
@@ -52,11 +56,44 @@ func Capture(ctx context.Context, dir string, providers Providers, captured time
 	}()
 	timestamp := captured.UTC().Format(time.RFC3339Nano)
 	first := make(map[string]stagedSource, 2)
+	var freshDocker model.Graph
 	for range 2 {
 		src := <-results
+		if src.id == "docker" && src.err == nil && src.graph.Validate() == nil {
+			freshDocker = src.graph
+		}
 		first[src.id] = stage(previous, src, src.id, timestamp)
 	}
 	sources := []stagedSource{first["docker"], first["libvirt"]}
+	dockerForLinks := freshDocker
+	for _, row := range first["docker"].graph.Coverage {
+		if row.Source == "docker" && row.Stale {
+			// Metadata may still be collected, but no supplemental
+			// links can reintroduce identities from a discarded inventory.
+			dockerForLinks.Nodes, dockerForLinks.Edges = nil, nil
+			break
+		}
+	}
+	for _, supplement := range []struct {
+		name    string
+		collect func(context.Context, model.Graph) (model.Graph, error)
+		docker  model.Graph
+	}{
+		{"docker-templates", providers.DockerTemplates, freshDocker},
+		{"docker-engine", providers.DockerEngine, dockerForLinks},
+		{"operator-dependencies", providers.OperatorDependencies, dockerForLinks},
+	} {
+		if supplement.collect == nil {
+			continue
+		}
+		graph, err := supplement.collect(ctx, supplement.docker)
+		extra := stage(sourceGeneration{}, sourceResult{supplement.name, graph, err}, supplement.name, timestamp)
+		// Supplemental results can refer to the exact installed container
+		// IDs for this generation. Retaining them would resurrect removed
+		// containers or operator declarations.
+		extra.cache = false
+		sources = append(sources, extra)
+	}
 	var paths []model.Node
 	currentPaths := map[string]string{}
 	for _, src := range sources {

@@ -20,6 +20,8 @@ func (s *coverageScope) includeNode(node model.Node) {
 	includeDocker := func() {
 		s.sources["docker"] = true
 		s.sources["docker-dependencies"] = false // Emitted only when dependency discovery is limited.
+		s.sources["docker-engine"] = false
+		s.sources["operator-dependencies"] = false
 	}
 	includeVMs := func() {
 		s.sources["libvirt"] = true
@@ -28,6 +30,8 @@ func (s *coverageScope) includeNode(node model.Node) {
 	switch node.Kind {
 	case "container":
 		includeDocker()
+	case "docker_template":
+		s.sources["docker-templates"] = true
 	case "vm":
 		includeVMs()
 	case "network":
@@ -61,13 +65,18 @@ func (s *coverageScope) includeNode(node model.Node) {
 
 func (s coverageScope) includes(source string) bool {
 	_, inScope := s.sources[source]
+	if source == "docker-templates" {
+		// Template-only coverage is relevant to saved configuration.
+		return inScope
+	}
 	// Unknown collector names cannot safely be ruled out.
 	return s.all || inScope || !knownCoverageSource(source)
 }
 
 func knownCoverageSource(source string) bool {
 	switch source {
-	case "docker", "docker-dependencies", "libvirt", "libvirt-dependencies", "unraid-storage", "unraid-shares", "storage-path-resolution", "storage":
+	case "docker", "docker-dependencies", "docker-engine", "docker-templates", "operator-dependencies",
+		"libvirt", "libvirt-dependencies", "unraid-storage", "unraid-shares", "storage-path-resolution", "storage":
 		return true
 	default:
 		return false

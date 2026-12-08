@@ -150,7 +150,7 @@ func validCaptures(entries []diagnostics.Capture) bool {
 		return false
 	}
 	for _, capture := range entries {
-		if capture.At.IsZero() || capture.DurationMS < 0 || capture.DurationMS > maxCaptureDurationMS || len(capture.Sources) > 3 {
+		if capture.At.IsZero() || capture.DurationMS < 0 || capture.DurationMS > maxCaptureDurationMS || len(capture.Sources) > 6 {
 			return false
 		}
 		switch capture.Outcome {
@@ -166,7 +166,7 @@ func validCaptures(entries []diagnostics.Capture) bool {
 		seen := map[string]bool{}
 		for _, source := range capture.Sources {
 			switch source.Source {
-			case "docker", "libvirt", "unraid-storage":
+			case "docker", "libvirt", "unraid-storage", "docker-templates", "docker-engine", "operator-dependencies":
 			default:
 				return false
 			}
@@ -253,15 +253,16 @@ func observeProvider(ctx context.Context, name string, started time.Time, g mode
 	return diagnostics.CaptureSource{Source: name, Outcome: outcome, DurationMS: measuredDuration(started), Reason: reason}
 }
 
-func instrumentCaptureProviders(providers inventory.Providers) (inventory.Providers, *[3]diagnostics.CaptureSource) {
-	sources := &[3]diagnostics.CaptureSource{
-		{Source: "docker", Outcome: "unknown"},
-		{Source: "libvirt", Outcome: "unknown"},
-		{Source: "unraid-storage", Outcome: "unknown"},
-	}
+func instrumentCaptureProviders(providers inventory.Providers) (inventory.Providers, []diagnostics.CaptureSource) {
+	sources := make([]diagnostics.CaptureSource, 0, 6)
+	sources = append(sources,
+		diagnostics.CaptureSource{Source: "docker", Outcome: "unknown"},
+		diagnostics.CaptureSource{Source: "libvirt", Outcome: "unknown"},
+		diagnostics.CaptureSource{Source: "unraid-storage", Outcome: "unknown"},
+	)
 	// The coordinator waits for both concurrent providers before returning.
 	// Each provider owns a separate array element for its measurement.
-	return inventory.Providers{
+	result := inventory.Providers{
 		Docker: func(ctx context.Context) (model.Graph, error) {
 			started := time.Now()
 			g, err := providers.Docker(ctx)
@@ -280,7 +281,24 @@ func instrumentCaptureProviders(providers inventory.Providers) (inventory.Provid
 			sources[2] = observeProvider(ctx, "unraid-storage", started, g, err)
 			return g, err
 		},
-	}, sources
+	}
+	wrap := func(name string, collect func(context.Context, model.Graph) (model.Graph, error)) func(context.Context, model.Graph) (model.Graph, error) {
+		if collect == nil {
+			return nil
+		}
+		index := len(sources)
+		sources = append(sources, diagnostics.CaptureSource{Source: name, Outcome: "unknown"})
+		return func(ctx context.Context, docker model.Graph) (model.Graph, error) {
+			started := time.Now()
+			g, err := collect(ctx, docker)
+			sources[index] = observeProvider(ctx, name, started, g, err)
+			return g, err
+		}
+	}
+	result.DockerTemplates = wrap("docker-templates", providers.DockerTemplates)
+	result.DockerEngine = wrap("docker-engine", providers.DockerEngine)
+	result.OperatorDependencies = wrap("operator-dependencies", providers.OperatorDependencies)
+	return result, sources
 }
 
 func snapshotOutcome(snapshot model.Graph) string {

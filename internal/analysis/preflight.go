@@ -60,7 +60,7 @@ func preflight(graph model.Graph, nodes map[string]model.Node, selected model.No
 				paths[edge.To] = true
 			}
 		}
-		if edge.Confidence == "observed" && configuredNetworkAssignment(edge, nodes[edge.From]) &&
+		if edge.Confidence == "observed" && configuredNetworkAssignment(edge, nodes[edge.From], nodes[edge.To]) &&
 			(edge.To == selected.ID || edge.From == selected.ID && scenario == "update") {
 			scope.includeNode(nodes[edge.From])
 			scope.includeNode(nodes[edge.To])
@@ -153,7 +153,10 @@ func preflight(graph model.Graph, nodes map[string]model.Node, selected model.No
 	return preflightResult{findings: findings, coverageState: state, coverageLimits: limits, relevantCoverage: relevant, virtualShare: virtualShare || len(virtualPaths) > 0}
 }
 
-func configuredNetworkAssignment(edge model.Edge, from model.Node) bool {
+func configuredNetworkAssignment(edge model.Edge, from, to model.Node) bool {
+	if to.Kind != "network" || from.Kind == "docker_template" {
+		return false
+	}
 	if edge.Relation == "configured_for" {
 		return true
 	}

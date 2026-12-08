@@ -259,18 +259,84 @@ func TestSupportBundleCountsDistinctSharePathsWithPossibleBacking(t *testing.T) 
 				Source: "Unraid share entry location and kernel mount table", Detail: "private evidence details",
 			}}},
 			{From: "share-path", To: "other-pool", Relation: "hosted_on", Confidence: "inferred"},
+			{From: "share-path", To: "other-pool", Relation: "hosted_on", Confidence: "inferred"},
+			{From: "other-share-path", To: "pool", Relation: "hosted_on", Confidence: "inferred"},
+			{From: "other-share-path", To: "pool", Relation: "hosted_on", Confidence: "inferred"},
+			{From: "other-share-path", To: "other-pool", Relation: "hosted_on", Confidence: "observed"},
+			{From: "direct", To: "other-pool", Relation: "hosted_on", Confidence: "inferred"},
 			{From: "direct", To: "pool", Relation: "hosted_on", Confidence: "observed"},
 		},
 	}
 	bundle := Build(g, nil, 4096, now)
 	summary := bundle.Inventory
-	if summary.StoragePossibleBacking != 1 || summary.StorageResolution["virtual_share"] != 2 || summary.StorageResolution["verified"] != 1 ||
+	if summary.StoragePossibleBacking != 2 || summary.StorageMultipleBacking != 1 || summary.StorageResolution["virtual_share"] != 2 || summary.StorageResolution["verified"] != 1 ||
 		summary.EvidenceSources["storage_virtual_share"] != 1 {
 		t.Fatalf("unexpected aggregate path coverage: %+v", summary)
 	}
 	encoded := diagnosticJSON(t, bundle)
-	if !bytes.Contains(encoded, []byte(`"storage_possible_backing":1`)) || bytes.Contains(encoded, []byte("private")) {
+	if !bytes.Contains(encoded, []byte(`"storage_possible_backing":2`)) || !bytes.Contains(encoded, []byte(`"storage_multiple_backing":1`)) || bytes.Contains(encoded, []byte("private")) {
 		t.Fatal("possible backing must be exported as a count without source values")
+	}
+}
+
+func TestSupportBundleProjectsSupplementalDiscoveryWithoutPrivateConfig(t *testing.T) {
+	now := time.Date(2026, 12, 8, 9, 0, 0, 0, time.UTC)
+	const private = "EXAMPLE_PRIVATE_CONFIG"
+	graph := model.Graph{
+		Origin: "unraid-host", CollectedAt: now.Format(time.RFC3339),
+		Nodes: []model.Node{
+			{ID: "consumer", Kind: "container", Name: private, Attributes: map[string]string{"docker_bind_mounts": private}},
+			{ID: "network", Kind: "network", Name: private},
+			{ID: "engine", Kind: "service", Name: private},
+			{ID: "external", Kind: "storage_path", Name: private, Attributes: map[string]string{
+				"storage_resolution": "unresolved", model.StorageUnresolvedReasonAttribute: model.StorageExternalMount,
+				"storage_mount_kind": "nfs", "storage_mount_point": private, "storage_existing_parent": private,
+				"storage_missing_suffix": private, "storage_resolved_path": private,
+			}},
+			{ID: "template", Kind: "docker_template", Name: private, Attributes: map[string]string{
+				"template_status": "different", "template_differences": private,
+				"network_mode": private, "ports_configured": private,
+			}},
+			{ID: "template-untrusted", Kind: "docker_template", Name: private, Attributes: map[string]string{"template_status": private}},
+			{ID: "other-storage", Kind: "storage_path", Name: private, Attributes: map[string]string{"storage_mount_kind": private}},
+		},
+		Edges: []model.Edge{
+			{From: "consumer", To: "network", Relation: "attached_to", Confidence: "observed"},
+			{From: "consumer", To: "network", Relation: "configured_for", Confidence: "observed"},
+			{From: "consumer", To: "external", Relation: "configured_for", Confidence: "observed"},
+			{From: "engine", To: "external", Relation: "configured_for", Confidence: "observed", Evidence: []model.Evidence{
+				{Source: "Unraid Docker configuration", Detail: private}, {Source: "Docker engine mount", Detail: private},
+			}},
+			{From: "template", To: "external", Relation: "configured_for", Confidence: "observed", Evidence: []model.Evidence{
+				{Source: "Unraid Docker template", Detail: private},
+			}},
+			{From: "consumer", To: "engine", Relation: "requires", Confidence: "inferred", Evidence: []model.Evidence{
+				{Source: "Operator declaration", Detail: private}, {Source: "Caddy route configuration", Detail: private},
+			}},
+		},
+	}
+	native := Native{SnapshotState: "available", CaptureJournalState: "available", Captures: []Capture{{At: now, Outcome: "partial"}}}
+	for _, source := range []string{"docker", "libvirt", "unraid-storage", "docker-engine", "docker-templates", "operator-dependencies"} {
+		graph.Coverage = append(graph.Coverage, model.Coverage{Source: source, Status: "complete", Detail: private})
+		native.Captures[0].Sources = append(native.Captures[0].Sources, CaptureSource{Source: source, Outcome: "partial"})
+	}
+	native.Captures[0].Sources = append(native.Captures[0].Sources, CaptureSource{Source: private}, CaptureSource{Source: "docker-engine"})
+	bundle := Build(graph, &native, 4096, now)
+	if len(bundle.Coverage) != 6 || bundle.Coverage[1].Source != "docker-engine" || bundle.Coverage[2].Source != "docker-templates" || bundle.Coverage[4].Source != "operator-dependencies" {
+		t.Fatalf("unexpected supplemental coverage: %+v", bundle.Coverage)
+	}
+	if got := bundle.Discovery.Attempts[0].Sources; len(got) != 6 || got[3].Source != "docker-engine" || got[4].Source != "docker-templates" || got[5].Source != "operator-dependencies" {
+		t.Fatalf("unexpected supplemental capture steps: %+v", got)
+	}
+	i := bundle.Inventory
+	if i.ResourceKinds["docker_template"] != 2 || i.DockerTemplateStatus["different"] != 1 || i.DockerTemplateStatus["other"] != 1 ||
+		i.StorageMountKind["nfs"] != 1 || i.StorageMountKind["other"] != 1 || i.StorageUnresolved[model.StorageExternalMount] != 1 ||
+		i.EvidenceSources["docker_engine"] != 2 || i.EvidenceSources["docker_templates"] != 1 || i.EvidenceSources["operator_dependencies"] != 2 ||
+		i.NetworkAttachments["one"] != 1 || i.NetworkAttachments["multiple"] != 0 {
+		t.Fatalf("inaccurate supplemental inventory: %+v", i)
+	}
+	if raw := diagnosticJSON(t, bundle); bytes.Contains(raw, []byte(private)) || bytes.Contains(raw, []byte("docker_bind_mounts")) {
+		t.Fatalf("supplemental discovery exported private fields: %s", raw)
 	}
 }
 

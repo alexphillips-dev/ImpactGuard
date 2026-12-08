@@ -136,7 +136,7 @@ func Analyze(g model.Graph, selectedID, scenario string) (Report, error) {
 	reverse := make(map[string][]*model.Edge)
 	for i := range g.Edges {
 		edge := &g.Edges[i]
-		if configuredNetworkAssignment(*edge, nodes[edge.From]) {
+		if configuredNetworkAssignment(*edge, nodes[edge.From], nodes[edge.To]) {
 			continue
 		}
 		reverse[edge.To] = append(reverse[edge.To], edge)
@@ -258,7 +258,7 @@ func traceDependencies(reverse map[string][]*model.Edge, selected model.Node, sc
 func impactRelation(relation, scenario, selectedKind string, direct bool) (allowed, known bool) {
 	switch relation {
 	case "configured_for", "protected_by":
-		return false, true // Desired network placement and backup association are not runtime outage relationships.
+		return false, true // Saved settings and backup associations describe planning context.
 	}
 	switch relation {
 	case "requires", "routes_to", "shares_network_namespace":

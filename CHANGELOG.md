@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026.12.08.23 — Storage and saved configuration discovery
+
+ImpactGuard checks multiple user-share backing candidates, shows Mover placement, compares saved Docker templates, verifies Docker engine storage, and accepts optional operator dependency declarations and reviewed Caddy routes. See the [release notes](docs/releases/2026.12.08.23.md).
+
 ## 2026.12.08.22 — Searchable System overview inventory
 
 System overview groups captured inventory by resource type, with search, direct-link counts, and one-click map navigation. See the [release notes](docs/releases/2026.12.08.22.md).

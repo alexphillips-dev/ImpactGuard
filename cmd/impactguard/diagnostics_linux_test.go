@@ -123,6 +123,15 @@ func TestCaptureDiagnosticsRecordsPartialAndRateLimitedRefreshes(t *testing.T) {
 			}
 			return g, nil
 		},
+		DockerTemplates: func(context.Context, model.Graph) (model.Graph, error) {
+			return source("docker-templates"), nil
+		},
+		DockerEngine: func(context.Context, model.Graph) (model.Graph, error) {
+			return source("docker-engine"), nil
+		},
+		OperatorDependencies: func(context.Context, model.Graph) (model.Graph, error) {
+			return source("operator-dependencies"), nil
+		},
 	}
 	if status, _ := refreshInventory(dir, providers); status != 200 {
 		t.Fatalf("first refresh returned %d", status)
@@ -150,10 +159,15 @@ func TestCaptureDiagnosticsRecordsPartialAndRateLimitedRefreshes(t *testing.T) {
 		t.Fatalf("unexpected native diagnostics: %#v", meta)
 	}
 	last := meta.Captures[1]
-	if last.Outcome != "partial" || len(last.Sources) != 3 || last.Sources[0].Source != "docker" ||
+	if last.Outcome != "partial" || len(last.Sources) != 6 || last.Sources[0].Source != "docker" ||
 		last.Sources[0].Outcome != "failed" || last.Sources[1].Outcome != "complete" || last.HistoryOutcome != "saved" ||
 		last.Sources[2].Outcome != "partial" || last.Sources[2].Reason != "mountinfo_read_failed" {
 		t.Fatalf("partial refresh lost source outcomes: %#v", last)
+	}
+	for index, source := range []string{"docker-templates", "docker-engine", "operator-dependencies"} {
+		if measurement := last.Sources[index+3]; measurement.Source != source || measurement.Outcome != "complete" {
+			t.Fatalf("supplemental source measurement missing: %+v", measurement)
+		}
 	}
 	raw, err := os.ReadFile(filepath.Join(dir, captureJournalName))
 	if err != nil || strings.Contains(string(raw), "private-host") || strings.Contains(string(raw), "TEST_SECRET") {

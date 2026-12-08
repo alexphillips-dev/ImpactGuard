@@ -39,7 +39,8 @@
 - [ ] Read running AND stopped container configuration; verify actual and desired network attachments separately.
 - [x] Bounded Docker collection, partial inspect handling and unavailable-source reporting.
 - [x] Full Docker IDs and an allowlisted template excluding environment, labels, credentials and logs.
-- [ ] Resolve templates separately from runtime container state; distinguish template-only pending network assignments on 7.4.
+- [x] Capture local user templates separately from installed containers. Compare supported path, port, and network settings and represent saved-only settings without introducing live impact edges.
+- [x] Read Unraid Docker image/directory intent and verify active engine backing with local mount evidence. Link installed containers only with a complete current Docker inventory.
 - **Accept:** sanitized real lab capture plus fixture tests; at least 2 containers with shared network and **no peer edge**.
 
 ### IG-005 — Storage/path collector (critical correctness item)
@@ -54,6 +55,7 @@
 - [x] Show possible backing for a regular `/mnt/user` entry when Unraid reports one location and the direct path and mount agree. Preserve share-level classification and export only the aggregate count.
 - [x] Recognize Unraid 7.4.1's `/mnt` self-bind after verifying the original root and the parent of each direct storage mount. Ignore unusable records with a known mount point outside the storage hierarchy.
 - [x] Record fixed share-level reason codes for the first failed backing check. Preserve the distinction between multiple locations, unavailable metadata, and an unverified direct path.
+- [x] Verify each reported exact-entry backing candidate within a capture budget and show share placement and Mover policy separately. Recognize covering SMB, NFS and supported local mounts, managed symlink targets and the existing parent of a missing path.
 - **Accept:** test cache_apps and cache_data, multi-pool share, share with mover, symbolic link; no false pool attribution.
 
 ### IG-006 — Libvirt VM collector
@@ -84,7 +86,8 @@
 - **Accept:** changing port on proxy differs from failing cache pool; tables in phase spec pass.
 
 ### IG-010 — Dependency evidence engine
-- [ ] Add validated explicit endpoint rules, reverse proxy targets, controlled user attestations, inferred rule provenance.
+- [x] Add a bounded operator dependency catalog and a reader for explicitly supplied Caddy JSON for inferred application dependencies and proxy routes with source evidence. [Operator guide](integrations/OPERATOR_DEPENDENCIES.md)
+- [ ] Expand optional configuration readers beyond explicitly supplied local sources.
 - [ ] Confidence propagation, preferred evidence path, alternatives, confidence changes when evidence stale.
 - [x] Return the exact visible hops of the preferred scenario path and retain the gap when detail is abbreviated.
 - **Accept:** no dependency just because two containers share a network; inferred paths never labeled observed.

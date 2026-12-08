@@ -145,7 +145,9 @@ func parseMountTable(data []byte) ([]storageMount, string) {
 		}
 		if m.uncertain && m.point != "/" && m.point != "/mnt" && !strings.HasPrefix(m.point, "/mnt/") {
 			// Managed storage and user shares are below /mnt. This mount's
-			// known point cannot hide a path the storage collector checks.
+			// known point cannot hide managed storage, but can hide an
+			// external mount. Retain it only as a scope boundary.
+			mounts = append(mounts, m)
 			continue
 		}
 		if !m.uncertain {

@@ -107,8 +107,8 @@ func TestCollectStorageProvesOwnershipAndRetainsAmbiguity(t *testing.T) {
 		{"/mnt/cache_apps/appdata/missing", "missing", "", "", ""},
 		{"/mnt/cache_apps/appdata/symlink/child", "unresolved", "", "", model.StorageSymlink},
 		{"/mnt/cache_apps/appdata/unreadable", "unresolved", "", "", model.StoragePathMetadataUnavailable},
-		{"/mnt/cache_apps/remote/appdata", "unresolved", "", "", model.StorageMountBackingMismatch},
-		{"/mnt/cache_data/alien/appdata", "unresolved", "", "", model.StorageMountBackingMismatch},
+		{"/mnt/cache_apps/remote/appdata", "unresolved", "", "", model.StorageExternalMount},
+		{"/mnt/cache_data/alien/appdata", "unresolved", "", "", model.StorageExternalMount},
 		{"/mnt/cache_appsuffix/apps", "unresolved", "", "", model.StorageOutsideManaged},
 		{"/var/lib/docker/volumes/example/_data", "unresolved", "", "", model.StorageOutsideManaged},
 		{"/mnt/offline/appdata", "unresolved", "", "", model.StorageVolumeUnverified},
@@ -304,7 +304,7 @@ func TestCollectStorageInfersSingleShareEntryLocation(t *testing.T) {
 	}{
 		{name: "one known pool for a directory", raw: "cache_apps", logicalMode: fs.ModeDir, physicalMode: fs.ModeDir, readsLocation: true, probesDirect: true, inferred: true},
 		{name: "one known disk for a file", raw: "disk1", volume: "disk1", readsLocation: true, probesDirect: true, inferred: true},
-		{name: "multiple reported volumes", raw: "cache_apps,cache_data", readsLocation: true, reason: model.StorageMultipleLocations},
+		{name: "one verified volume and one unknown candidate", raw: "cache_apps,unknown", readsLocation: true, probesDirect: true, inferred: true, reason: model.StorageMultipleLocations},
 		{name: "empty location", readsLocation: true, reason: model.StorageLocationMissing},
 		{name: "location attribute absent", locateErr: errShareLocationMissing, readsLocation: true, reason: model.StorageLocationMissing},
 		{name: "read failure", raw: "cache_apps", locateErr: errors.New("synthetic-private-location-error"), readsLocation: true, reason: model.StorageLocationUnreadable},
@@ -453,6 +453,111 @@ func TestCollectStorageInfersSingleShareEntryLocation(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestCollectStorageDisplaysMultipleCandidateBackings(t *testing.T) {
+	const name = "/mnt/user/appdata/workload"
+	read := fixtureStorageReader(storageTestDisks, storageTestShares,
+		storageTestMounts+"27 20 0:40 / /mnt/user rw - fuse.shfs shfs rw\n")
+	probe := func(name string) (fs.FileInfo, error) {
+		if strings.HasPrefix(name, "/mnt/offline") {
+			t.Fatalf("unexpected probe of unmounted pool: %s", name)
+		}
+		return simpleStorageInfo{mode: fs.ModeDir}, nil
+	}
+	locations := func(string) (string, error) { return "cache_apps,cache_data,offline,cache_apps", nil }
+	graph, err := collectStorage(context.Background(), []model.Node{{ID: "path", Kind: "storage_path", Name: name}}, read, probe, nil, locations)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := map[string]bool{}
+	for _, edge := range graph.Edges {
+		if edge.Relation == "hosted_on" {
+			if edge.Confidence != "inferred" {
+				t.Fatalf("share backing provision overstated: %+v", edge)
+			}
+			found[edge.To] = true
+		}
+	}
+	if len(found) != 2 || !found[model.StableID("pool", "cache_apps")] || !found[model.StableID("pool", "cache_data")] {
+		t.Fatalf("incorrect share backing: %v", found)
+	}
+	for _, node := range graph.Nodes {
+		if node.ID == "path" && (node.Attributes["storage_resolution"] != "virtual_share" ||
+			node.Attributes["storage_backing_reported"] != "3" || node.Attributes["storage_backing_candidates"] != "2") {
+			t.Fatalf("lost reported or verified candidate counts: %+v", node)
+		}
+		if node.Kind == "share" && (node.Attributes["storage_primary"] != "cache_apps" ||
+			node.Attributes["storage_secondary"] != "cache_data" || node.Attributes["storage_mover"] != "secondary_to_primary") {
+			t.Fatalf("lost share policy: %+v", node)
+		}
+	}
+}
+
+func TestCollectStorageResolvesBoundedAliasesAndDistinguishesExternalMounts(t *testing.T) {
+	read := fixtureStorageReader(storageTestDisks, storageTestShares, storageTestMounts+
+		"27 20 0:40 / /mnt/remotes/example rw - nfs4 private-host:/private rw\n"+
+		"28 20 8:81 / /mnt/disks/example rw - ext4 /dev/sdf1 rw\n")
+	probe := func(name string) (fs.FileInfo, error) {
+		switch name {
+		case "/mnt/cache_apps/link", "/mnt/cache_apps/bad", "/mnt/cache_apps/cycle":
+			return simpleStorageInfo{mode: fs.ModeSymlink}, nil
+		case "/mnt/cache_data/example/missing":
+			return nil, fs.ErrNotExist
+		}
+		if strings.HasPrefix(name, "/mnt/remotes") || strings.HasPrefix(name, "/mnt/disks") {
+			t.Fatalf("probed an external filesystem: %s", name)
+		}
+		return simpleStorageInfo{mode: fs.ModeDir}, nil
+	}
+	readLink := func(name string) (string, error) {
+		switch name {
+		case "/mnt/cache_apps/link":
+			return "../cache_data/example", nil
+		case "/mnt/cache_apps/bad":
+			return "../remotes/example", nil
+		case "/mnt/cache_apps/cycle":
+			return "/mnt/cache_apps/cycle", nil
+		}
+		t.Fatalf("unexpected symlink read: %s", name)
+		return "", fs.ErrNotExist
+	}
+	cases := []struct {
+		name, path, state, key, value string
+	}{
+		{"alias", "/mnt/cache_apps/link/data", "verified", "storage_resolved_path", "/mnt/cache_data/example/data"},
+		{"missing", "/mnt/cache_apps/link/missing/leaf", "missing", "storage_existing_parent", "/mnt/cache_data/example"},
+		{"external-alias", "/mnt/cache_apps/bad/leaf", "unresolved", model.StorageUnresolvedReasonAttribute, model.StorageSymlink},
+		{"cycle", "/mnt/cache_apps/cycle/leaf", "unresolved", model.StorageUnresolvedReasonAttribute, model.StorageSymlink},
+		{"nfs", "/mnt/remotes/example/data", "unresolved", "storage_mount_kind", "nfs"},
+		{"external-local", "/mnt/disks/example/data", "unresolved", "storage_mount_kind", "local"},
+	}
+	var paths []model.Node
+	for _, tc := range cases {
+		paths = append(paths, model.Node{ID: tc.name, Name: tc.path, Kind: "storage_path"})
+	}
+	g, err := collectStorage(context.Background(), paths, read, probe, readLink, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	nodes := make(map[string]model.Node)
+	for _, n := range g.Nodes {
+		nodes[n.ID] = n
+	}
+	for _, tc := range cases {
+		n := nodes[tc.name]
+		if n.Attributes["storage_resolution"] != tc.state || n.Attributes[tc.key] != tc.value {
+			t.Errorf("%s got unexpected storage evidence: %+v", tc.name, n)
+		}
+	}
+	if nodes["missing"].Attributes["storage_missing_suffix"] != "missing/leaf" || len(g.Edges) != 1 ||
+		g.Edges[0].From != "alias" || g.Edges[0].To != model.StableID("pool", "cache_data") {
+		t.Fatalf("unexpected alias relationships: %+v", g.Edges)
+	}
+	data, err := json.Marshal(g)
+	if err != nil || strings.Contains(string(data), "private-host") {
+		t.Fatal("captured a private mount source")
 	}
 }
 

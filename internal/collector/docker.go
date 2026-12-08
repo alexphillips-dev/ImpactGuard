@@ -178,6 +178,7 @@ func collectDocker(ctx context.Context, run commandRunner) (model.Graph, error) 
 			containerNames[name] = id
 		}
 
+		binds := make([]dockerBindConfig, 0, len(c.Mounts))
 		for _, m := range c.Mounts {
 			switch m.Type {
 			case "bind", "volume":
@@ -187,11 +188,16 @@ func collectDocker(ctx context.Context, run commandRunner) (model.Graph, error) 
 			if strings.TrimSpace(m.Source) == "" {
 				continue
 			}
+			if m.Type == "bind" {
+				binds = append(binds, dockerBindConfig{Source: m.Source, Destination: m.Destination, ReadOnly: !m.RW})
+			}
 			target := model.StableID("mount", m.Type, m.Source)
 			nodes[target] = model.Node{ID: target, Kind: "storage_path", Name: m.Source, Attributes: map[string]string{"mount_type": m.Type}}
 			detail := fmt.Sprintf("%s mount %s from %s (writable: %t)", m.Type, m.Destination, m.Source, m.RW)
 			addEdge(id, target, "mounts", detail)
 		}
+		mountConfig, _ := json.Marshal(binds)
+		attrs["docker_bind_mounts"] = string(mountConfig)
 		for name, net := range c.Networks {
 			if name == "" || net == nil {
 				continue

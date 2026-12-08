@@ -86,10 +86,13 @@ type Inventory struct {
 	EvidenceSources        map[string]int `json:"evidence_sources"`
 	EvidenceAge            map[string]int `json:"evidence_age"`
 	DockerState            map[string]int `json:"docker_state"`
+	DockerTemplateStatus   map[string]int `json:"docker_template_status,omitempty"`
 	MountType              map[string]int `json:"mount_type"`
 	VMState                map[string]int `json:"vm_state"`
 	StorageResolution      map[string]int `json:"storage_resolution"`
 	StoragePossibleBacking int            `json:"storage_possible_backing,omitempty"`
+	StorageMultipleBacking int            `json:"storage_multiple_backing,omitempty"`
+	StorageMountKind       map[string]int `json:"storage_mount_kind,omitempty"`
 	StorageUnresolved      map[string]int `json:"storage_unresolved_reasons,omitempty"`
 	Filesystems            map[string]int `json:"filesystems"`
 	NetworkAttachments     map[string]int `json:"network_attachments"`
@@ -265,7 +268,8 @@ func coverageReason(value string) string {
 }
 
 func sourceGroup(value string) string {
-	return group(value, "docker", "docker-dependencies", "libvirt", "libvirt-dependencies", "unraid", "unraid-storage", "unraid-shares", "storage-path-resolution")
+	return group(value, "docker", "docker-dependencies", "docker-engine", "docker-templates", "operator-dependencies",
+		"libvirt", "libvirt-dependencies", "unraid", "unraid-storage", "unraid-shares", "storage-path-resolution")
 }
 
 func describeCoverage(records []model.Coverage, now time.Time) []Coverage {
@@ -335,7 +339,7 @@ func recentAttempts(captures []Capture, now time.Time) []Attempt {
 		}
 		seen := map[string]bool{}
 		for _, step := range capture.Sources[:min(8, len(capture.Sources))] {
-			name := category(step.Source, "", "docker", "libvirt", "unraid-storage")
+			name := category(step.Source, "", "docker", "libvirt", "unraid-storage", "docker-engine", "docker-templates", "operator-dependencies")
 			if name == "" || seen[name] {
 				continue
 			}
@@ -421,9 +425,9 @@ func emptyInventory() Inventory {
 	return Inventory{
 		ResourceKinds: map[string]int{}, Relations: map[string]int{}, Confidence: map[string]int{},
 		EvidenceSources: map[string]int{}, EvidenceAge: map[string]int{}, DockerState: map[string]int{},
-		MountType: map[string]int{}, VMState: map[string]int{}, StorageResolution: map[string]int{},
-		StorageUnresolved: map[string]int{},
-		Filesystems:       map[string]int{}, NetworkAttachments: map[string]int{},
+		DockerTemplateStatus: map[string]int{}, MountType: map[string]int{}, VMState: map[string]int{},
+		StorageResolution: map[string]int{}, StorageMountKind: map[string]int{}, StorageUnresolved: map[string]int{},
+		Filesystems: map[string]int{}, NetworkAttachments: map[string]int{},
 	}
 }
 
@@ -432,12 +436,20 @@ func describeInventory(g model.Graph, now time.Time) Inventory {
 	summary.NodeCount, summary.EdgeCount = len(g.Nodes), len(g.Edges)
 	type relationKey struct{ from, to, relation string }
 	type networkPair struct{ from, to string }
+	type backingCandidates struct {
+		first    string
+		multiple bool
+	}
 	groupNames := map[struct{ kind, name string }]int{}
 	confidence := map[relationKey]uint8{}
 	connected := map[string]bool{}
 	networks := map[networkPair]bool{}
 	networkCount := map[string]int{}
-	possibleBacking := map[string]bool{}
+	possibleBacking := map[string]backingCandidates{}
+	kinds := make(map[string]string, len(g.Nodes))
+	for _, node := range g.Nodes {
+		kinds[node.ID] = node.Kind
+	}
 	for _, edge := range g.Edges {
 		relation := group(edge.Relation, "mounts", "disk_on", "hosted_on", "within_share", "attached_to", "configured_for",
 			"shares_network_namespace", "requires", "routes_to", "protected_by", "reads_from")
@@ -453,12 +465,18 @@ func describeInventory(g model.Graph, now time.Time) Inventory {
 			confidence[key] |= 1
 		case "inferred":
 			confidence[key] |= 2
-			if relation == "hosted_on" {
-				possibleBacking[edge.From] = true
+			if relation == "hosted_on" && (kinds[edge.To] == "pool" || kinds[edge.To] == "disk") {
+				candidates := possibleBacking[edge.From]
+				if candidates.first == "" {
+					candidates.first = edge.To
+				} else if candidates.first != edge.To {
+					candidates.multiple = true
+				}
+				possibleBacking[edge.From] = candidates
 			}
 		}
 		connected[edge.From], connected[edge.To] = true, true
-		if relation == "attached_to" || relation == "configured_for" {
+		if (relation == "attached_to" || relation == "configured_for") && kinds[edge.To] == "network" {
 			link := networkPair{edge.From, edge.To}
 			if !networks[link] {
 				networks[link] = true
@@ -480,7 +498,7 @@ func describeInventory(g model.Graph, now time.Time) Inventory {
 		}
 	}
 	for _, node := range g.Nodes {
-		kind := group(node.Kind, "pool", "disk", "share", "storage_path", "container", "vm", "network", "service", "backup", "device")
+		kind := group(node.Kind, "pool", "disk", "share", "storage_path", "container", "docker_template", "vm", "network", "service", "backup", "device")
 		summary.ResourceKinds[kind]++
 		groupNames[struct{ kind, name string }{node.Kind, node.Name}]++
 		if !connected[node.ID] {
@@ -497,6 +515,8 @@ func describeInventory(g model.Graph, now time.Time) Inventory {
 			default:
 				summary.NetworkAttachments["multiple"]++
 			}
+		case "docker_template":
+			summary.DockerTemplateStatus[group(node.Attributes["template_status"], "matches", "different", "installed", "saved_only", "unverified", "ambiguous")]++
 		case "vm":
 			state := strings.ReplaceAll(node.Attributes["state"], " ", "_")
 			summary.VMState[group(state, "running", "paused", "shut_off", "blocked", "in_shutdown", "crashed", "pmsuspended", "idle")]++
@@ -504,12 +524,18 @@ func describeInventory(g model.Graph, now time.Time) Inventory {
 			summary.MountType[group(node.Attributes["mount_type"], "bind", "volume", "block", "file")]++
 			resolution := group(node.Attributes["storage_resolution"], "verified", "missing", "virtual_share", "unresolved")
 			summary.StorageResolution[resolution]++
-			if resolution == "virtual_share" && possibleBacking[node.ID] {
+			if candidates := possibleBacking[node.ID]; resolution == "virtual_share" && candidates.first != "" {
 				summary.StoragePossibleBacking++
+				if candidates.multiple {
+					summary.StorageMultipleBacking++
+				}
+			}
+			if mountKind := node.Attributes["storage_mount_kind"]; mountKind != "" {
+				summary.StorageMountKind[group(mountKind, "smb", "nfs", "local")]++
 			}
 			if resolution == "unresolved" {
 				reason := category(node.Attributes[model.StorageUnresolvedReasonAttribute], "unknown",
-					model.StorageInvalidPath, model.StorageOutsideManaged, model.StorageVolumeUnverified, model.StorageMountTableUnavailable,
+					model.StorageInvalidPath, model.StorageOutsideManaged, model.StorageExternalMount, model.StorageVolumeUnverified, model.StorageMountTableUnavailable,
 					model.StorageMountNotFound, model.StorageMountScopeUncertain, model.StorageMountBackingMismatch, model.StorageSymlink,
 					model.StoragePathMetadataUnavailable)
 				summary.StorageUnresolved[reason]++
@@ -530,6 +556,12 @@ func evidenceGroup(value string) string {
 	switch value {
 	case "docker inspect":
 		return "docker"
+	case "Unraid Docker configuration", "Docker engine mount":
+		return "docker_engine"
+	case "Unraid Docker template":
+		return "docker_templates"
+	case "Operator declaration", "Caddy route configuration":
+		return "operator_dependencies"
 	case "libvirt domain XML":
 		return "libvirt"
 	case "Unraid disks.ini and kernel mount table", "Unraid exclusive share and kernel mount table":

@@ -1,5 +1,5 @@
 import {backendText} from './backend-text.js';
-import {coverageReasonLabel, coverageSourceLabel, coverageStateLabel, dateText, displayLabel, evidenceSourceLabel, filterNodes} from './explorer.js';
+import {componentName, coverageReasonLabel, coverageSourceLabel, coverageStateLabel, dateText, displayLabel, evidenceSourceLabel, filterNodes} from './explorer.js';
 import {direction, locale, number, p, t} from './i18n.js';
 import {element, kindLabel} from './presentation.js';
 import {cardHeight, compareNodes, edgeKey, exactEdgeIndex, groupRelationships, layoutMap, minCardWidth, projectMap} from './map-model.js';
@@ -17,7 +17,8 @@ const arrowClearance = arrowLength + arrowGap;
 const impactPageSize = 8;
 const overviewPageSize = 24;
 const kindGroups = new Map([
-  ['container', t('Containers')], ['vm', t('Virtual machines')], ['pool', t('Pools')], ['disk', t('Disks')],
+  ['container', t('Containers')], ['docker_template', t('Saved Docker templates')],
+  ['vm', t('Virtual machines')], ['pool', t('Pools')], ['disk', t('Disks')],
   ['share', t('Shares')], ['storage_path', t('Storage paths')], ['network', t('Networks')], ['service', t('Services')],
   ['backup', t('Backups')], ['filesystem', t('Filesystems')], ['device', t('Devices')], ['host', t('Hosts')],
 ]);
@@ -28,7 +29,8 @@ const shareReasons = new Map([
   ['unsupported_entry_type', t('The share entry is neither a file nor a directory.')],
   ['location_missing', t('Unraid returned no storage location for this entry.')],
   ['location_unreadable', t('ImpactGuard could not read the current share location.')],
-  ['multiple_locations', t('Unraid reports multiple storage locations for this entry.')],
+  ['multiple_locations', t('Unraid reports multiple storage locations for this entry. The map shows the candidates ImpactGuard could check.')],
+  ['location_check_limit', t('ImpactGuard reached its limit for checking reported share locations.')],
   ['location_invalid', t('Unraid returned a location that could not be interpreted.')],
   ['location_unknown', t('The location is outside the known disk and pool inventory.')],
   ['backing_path_missing', t('The matching path is missing from the reported volume.')],
@@ -38,6 +40,7 @@ const shareReasons = new Map([
 const pathReasons = new Map([
   ['invalid_path', t('The configured path could not be checked as a local path.')],
   ['outside_managed_storage', t('The path is outside managed storage.')],
+  ['external_mount', t('The kernel reports a covering mount outside Unraid-managed storage. The entry and its physical ownership remain unverified.')],
   ['volume_unverified', t('ImpactGuard could not verify the disk or pool.')],
   ['mount_table_unavailable', t('Kernel mount evidence is unavailable.')],
   ['mount_not_found', t('The expected mount could not be found.')],
@@ -48,6 +51,11 @@ const pathReasons = new Map([
 ]);
 const evidenceSources = new Map([
   ['docker inspect', ['docker']], ['libvirt domain XML', ['libvirt', 'libvirt-dependencies']],
+  ['Unraid Docker template', ['docker-templates']],
+  ['Unraid Docker configuration', ['docker-engine']],
+  ['Docker engine mount', ['docker-engine']],
+  ['Operator declaration', ['operator-dependencies']],
+  ['Caddy route configuration', ['operator-dependencies']],
   ['Unraid user share path', ['unraid-shares']],
   ['Unraid disks.ini and kernel mount table', ['unraid-storage', 'storage-path-resolution']],
   ['Unraid exclusive share and kernel mount table', ['unraid-shares', 'unraid-storage', 'storage-path-resolution']],
@@ -56,6 +64,69 @@ const evidenceSources = new Map([
 const confidenceValues = new Set(['observed', 'inferred']);
 const pathLabels = {observed: t('observed path'), inferred: t('inferred path'), unknown: t('unknown path')};
 const sourceStates = new Set(['complete', 'partial', 'unavailable', 'demo']);
+const templateStatus = new Map([
+  ['matches', t('Captured settings match')], ['different', t('Configuration differs')],
+  ['installed', t('Installed match · comparison incomplete')],
+  ['saved_only', t('Saved only')], ['unverified', t('Installed configuration unverified')], ['ambiguous', t('Multiple possible matches')],
+]);
+const comparableTemplate = new Set(['matches', 'different', 'installed']);
+const listFormatter = new Intl.ListFormat(locale);
+const templateDifference = new Map([
+  ['paths', t('Paths')], ['ports', t('Ports')], ['network', t('Network')],
+]);
+const moverDirections = new Map([
+  ['primary_to_secondary', t('Primary to secondary')], ['secondary_to_primary', t('Secondary to primary')], ['none', t('None')],
+]);
+const storageMountKinds = new Map([
+  ['smb', t('SMB mount')], ['nfs', t('NFS mount')], ['local', t('Local unmanaged mount')],
+]);
+const engineStates = new Map([
+  ['configured', t('Configured backing')], ['active', t('Active backing verified')], ['disabled', t('Docker disabled')],
+]);
+const engineStorageTypes = new Map([
+  ['image', t('Disk image')], ['directory', t('Directory')],
+]);
+
+function appendFacts(parent, fields) {
+  const facts = element('dl', undefined, 'map-node-facts');
+  for (const [label, value] of fields) {
+    if (!value) continue;
+    const row = element('div');
+    const detail = element('dd', value);
+    detail.dir = 'auto';
+    row.append(element('dt', label), detail);
+    facts.append(row);
+  }
+  if (facts.children.length) parent.append(facts);
+}
+
+function storageDestination(kind, name) {
+  if (kind === 'array') return t('Array');
+  if (kind === 'none') return t('None');
+  if (kind === 'pool') return name;
+}
+
+function savedPorts(raw) {
+  if (!raw) return '';
+  let ports;
+  try {
+    ports = JSON.parse(raw);
+  } catch {
+    return '';
+  }
+  if (!ports || typeof ports !== 'object' || Array.isArray(ports)) return '';
+  const bindings = [];
+  for (const [target, mappings] of Object.entries(ports)) {
+    if (!/^\d{1,5}\/(?:tcp|udp|sctp)$/.test(target) || !Array.isArray(mappings)) continue;
+    for (const mapping of mappings) {
+      if (!/^\d{1,5}$/.test(mapping?.HostPort)) continue;
+      const address = typeof mapping.HostIP === 'string' ? mapping.HostIP : '';
+      const host = address.includes(':') ? `[${address}]:${mapping.HostPort}` : address ? `${address}:${mapping.HostPort}` : mapping.HostPort;
+      bindings.push(t('{from} → {to}', {from: host, to: target}));
+    }
+  }
+  return listFormatter.format(bindings);
+}
 
 function confidenceOf(edge) {
   return confidenceValues.has(edge.confidence) ? edge.confidence : 'unknown';
@@ -208,11 +279,13 @@ export function createDependencyMap(root, {selectComponent, containerIconURL}) {
   function nodeSources(node) {
     const networkManager = node.attributes?.namespace || node.attributes?.manager;
     const sources = {
-      container: ['docker', 'docker-dependencies'], network: networkManager === 'libvirt'
-        ? ['libvirt', 'libvirt-dependencies'] : ['docker', 'docker-dependencies'],
+      container: ['docker', 'docker-dependencies'], docker_template: ['docker-templates'],
+      network: networkManager === 'libvirt' ? ['libvirt', 'libvirt-dependencies']
+        : networkManager === 'docker-template' ? ['docker-templates'] : ['docker', 'docker-dependencies'],
       vm: ['libvirt'], share: ['unraid-shares'], pool: ['unraid-storage'], disk: ['unraid-storage'],
       storage_path: ['storage-path-resolution'],
     };
+    if (node.id === 'service:docker-engine') return [coverage.get('docker-engine')].filter(Boolean);
     return (Object.hasOwn(sources, node.kind) ? sources[node.kind] : []).map(id => coverage.get(id)).filter(Boolean);
   }
 
@@ -222,13 +295,13 @@ export function createDependencyMap(root, {selectComponent, containerIconURL}) {
 
   function edgeName(edge) {
     return t('{from} → {to} · {relation} · {confidence}', {
-      from: index.nodes.get(edge.from).name, to: index.nodes.get(edge.to).name,
+      from: componentName(index.nodes.get(edge.from)), to: componentName(index.nodes.get(edge.to)),
       relation: kindLabel(edge.relation), confidence: displayLabel(confidenceOf(edge)),
     });
   }
 
   function nodeName(node) {
-    return t('{name} · {kind}', {name: node.name, kind: kindLabel(node.kind)});
+    return t('{name} · {kind}', {name: componentName(node), kind: kindLabel(node.kind)});
   }
 
   function containerArtwork(node) {
@@ -371,7 +444,7 @@ export function createDependencyMap(root, {selectComponent, containerIconURL}) {
       const x = node.kind === 'container' ? 38 : 11;
       const kindX = node.kind === 'container' ? x : 21;
       // A legal filename can contain a line break. Keep its card on one line.
-      const name = element('div', node.name.replaceAll('\n', '␊').replaceAll('\r', '␍'), 'map-node-name');
+      const name = element('div', componentName(node).replaceAll('\n', '␊').replaceAll('\r', '␍'), 'map-node-name');
       name.dir = 'auto';
       const kindName = kindLabel(node.kind);
       const kind = svgElement('text', {y: 17, class: 'map-node-kind', direction, 'aria-hidden': true},
@@ -417,8 +490,10 @@ export function createDependencyMap(root, {selectComponent, containerIconURL}) {
   function listResource(node) {
     const resource = element('span', undefined, 'map-list-resource');
     resource.dataset.kind = node.kind;
-    const name = element('bdi', node.name, 'map-list-name');
+    const name = element('bdi', componentName(node), 'map-list-name');
     resource.append(name, element('span', kindLabel(node.kind), 'map-list-kind'));
+    const status = node.kind === 'docker_template' ? templateStatus.get(node.attributes?.template_status) : undefined;
+    if (status) resource.append(element('span', status, 'map-list-caption'));
     return resource;
   }
 
@@ -564,7 +639,7 @@ export function createDependencyMap(root, {selectComponent, containerIconURL}) {
   function renderEdgeEvidence(edge) {
     const content = document.createDocumentFragment();
     const confidence = confidenceOf(edge);
-    const endpoints = t('{from} → {to}', {from: index.nodes.get(edge.from).name, to: index.nodes.get(edge.to).name});
+    const endpoints = t('{from} → {to}', {from: componentName(index.nodes.get(edge.from)), to: componentName(index.nodes.get(edge.to))});
     content.append(element('h4', kindLabel(edge.relation)), element('p', endpoints),
       element('span', displayLabel(confidence), `confidence confidence-${confidence}`));
     sourceDetails(content, edgeSources(edge));
@@ -597,7 +672,7 @@ export function createDependencyMap(root, {selectComponent, containerIconURL}) {
     const content = document.createDocumentFragment();
     const attributes = node.attributes ?? {};
     const actions = element('div', undefined, 'map-inspector-actions');
-    const heading = element('h4', node.name);
+    const heading = element('h4', componentName(node));
     heading.dir = 'auto';
     content.append(heading, element('p', kindLabel(node.kind)));
     if (node.kind === 'storage_path') {
@@ -611,8 +686,54 @@ export function createDependencyMap(root, {selectComponent, containerIconURL}) {
       const reason = (virtual ? shareReasons.get(code) : undefined) ?? pathReasons.get(code);
       if (reason) content.append(element('p', reason));
       else if (virtual && !possible) content.append(element('p', t('This snapshot has no recorded backing reason for this path.')));
+      const candidates = Number(attributes.storage_backing_candidates);
+      const reported = Number(attributes.storage_backing_reported);
+      if (virtual && Number.isSafeInteger(reported) && reported > 0
+        && Number.isSafeInteger(candidates) && candidates >= 0 && candidates <= reported) {
+        content.append(element('p', t('{checked} of {reported} reported locations matched', {
+          checked: number(candidates), reported: number(reported),
+        })));
+      }
+      appendFacts(content, [
+        [t('Mount type'), storageMountKinds.get(attributes.storage_mount_kind)],
+        [t('Mount point'), attributes.storage_mount_point],
+        [t('Resolved path'), attributes.storage_resolved_path],
+        [t('Deepest verified parent'), attributes.storage_existing_parent],
+        [t('Missing portion'), attributes.storage_missing_suffix],
+      ]);
+    } else if (node.kind === 'share') {
+      appendFacts(content, [
+        [t('Primary storage'), storageDestination(attributes.storage_primary_kind, attributes.storage_primary)],
+        [t('Secondary storage'), storageDestination(attributes.storage_secondary_kind, attributes.storage_secondary)],
+        [t('Mover direction'), moverDirections.get(attributes.storage_mover)],
+      ]);
+    } else if (node.kind === 'docker_template') {
+      const status = templateStatus.get(attributes.template_status);
+      if (status) content.append(element('span', status, 'map-status'));
+      const differences = typeof attributes.template_differences === 'string'
+        ? attributes.template_differences.split(',').map(item => templateDifference.get(item)).filter(Boolean) : [];
+      appendFacts(content, [
+        [t('Differences'), listFormatter.format(differences)],
+        [t('Saved network mode'), attributes.network_mode],
+        [t('Saved port mappings'), savedPorts(attributes.ports_configured)],
+      ]);
+    } else if (node.id === 'service:docker-engine') {
+      const status = engineStates.get(attributes.docker_engine_state);
+      if (status) content.append(element('span', status, 'map-status'));
+      appendFacts(content, [[t('Saved storage format'), engineStorageTypes.get(attributes.docker_engine_storage)]]);
     }
     sourceDetails(content, nodeSources(node));
+    if (node.kind === 'container' || node.kind === 'docker_template') {
+      const relatedKind = node.kind === 'container' ? 'docker_template' : 'container';
+      const matches = overviewNodes.filter(item => item.kind === relatedKind && item.name === node.name);
+      const template = node.kind === 'docker_template' ? node : matches[0];
+      if (matches.length === 1 && comparableTemplate.has(template.attributes?.template_status)) {
+        const label = node.kind === 'container' ? t('View saved template') : t('View installed container');
+        const control = button(label, () => focusComponent(matches[0].id), 'component-button');
+        control.dataset.focusTarget = matches[0].id;
+        actions.append(control);
+      }
+    }
     if (node.id !== selection) {
       const focus = button(t('Focus component'), () => focusComponent(node.id));
       focus.dataset.focusTarget = node.id;
@@ -624,7 +745,7 @@ export function createDependencyMap(root, {selectComponent, containerIconURL}) {
 
   function renderImpactEvidence(impact) {
     const content = document.createDocumentFragment();
-    const heading = element('h4', impact.name ?? index.nodes.get(impact.id)?.name ?? t('Affected component'));
+    const heading = element('h4', componentName(impact) ?? componentName(index.nodes.get(impact.id)) ?? t('Affected component'));
     heading.dir = 'auto';
     const confidence = confidenceOf({confidence: impact.classification});
     content.append(heading, element('p', pathLabels[confidence], `confidence confidence-${confidence}`));
@@ -681,7 +802,7 @@ export function createDependencyMap(root, {selectComponent, containerIconURL}) {
     const actions = element('div', undefined, 'map-impact-buttons');
     for (const impact of impacts.slice(0, impactPage)) {
       if (!index.nodes.has(impact.id)) continue;
-      const control = button(index.nodes.get(impact.id).name, () => focusImpact(impact.id), 'component-button');
+      const control = button(componentName(index.nodes.get(impact.id)), () => focusImpact(impact.id), 'component-button');
       control.dir = 'auto';
       control.dataset.impactId = impact.id;
       control.setAttribute('aria-pressed', String(trace?.id === impact.id));
@@ -747,6 +868,8 @@ export function createDependencyMap(root, {selectComponent, containerIconURL}) {
     identity.append(listResource(node));
     entry.append(identity);
     const accessible = [nodeName(node)];
+    const status = node.kind === 'docker_template' ? templateStatus.get(node.attributes?.template_status) : undefined;
+    if (status) accessible.push(status);
     for (const [label, count] of [[t('Prerequisites'), prerequisites.size], [t('Dependents'), dependents.size]]) {
       const metric = element('span', undefined, 'map-overview-link-count');
       metric.append(element('span', label), element('strong', number(count)));

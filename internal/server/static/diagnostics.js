@@ -10,7 +10,9 @@ const environmentModes = ['demo', 'standalone', 'unraid'];
 const freshness = ['demo', 'fresh', 'stale', 'unknown'];
 const ages = ['under_1m', '1m_to_15m', '15m_to_1h', '1h_to_1d', '1d_to_7d', 'over_7d', 'future', 'unknown'];
 const durations = ['under_100ms', '100ms_to_1s', '1s_to_5s', '5s_to_15s', '15s_to_30s', 'over_30s', 'unknown'];
-const sources = ['docker', 'docker-dependencies', 'libvirt', 'libvirt-dependencies', 'unraid', 'unraid-storage', 'unraid-shares', 'storage-path-resolution', 'other', 'unknown'];
+const sources = ['docker', 'docker-dependencies', 'docker-engine', 'docker-templates', 'operator-dependencies',
+  'libvirt', 'libvirt-dependencies', 'unraid', 'unraid-storage', 'unraid-shares', 'storage-path-resolution', 'other', 'unknown'];
+const discoverySources = ['docker', 'docker-engine', 'docker-templates', 'operator-dependencies', 'libvirt', 'unraid-storage'];
 const coverageStates = ['complete', 'partial', 'unavailable', 'demo', 'unknown'];
 const completeness = ['complete', 'partial', 'unknown'];
 const operations = ['graph', 'status', 'impact', 'refresh', 'diagnostics', 'history', 'compare'];
@@ -18,16 +20,18 @@ const operationOutcomes = ['ok', 'warning', 'http_error', 'network_error', 'inva
 const scenarios = ['failure', 'remove', 'update', 'migration', 'path_change', 'network_change'];
 
 const inventoryFields = {
-  resource_kinds: ['pool', 'disk', 'share', 'storage_path', 'container', 'vm', 'network', 'service', 'backup', 'device', 'other', 'unknown'],
+  resource_kinds: ['pool', 'disk', 'share', 'storage_path', 'container', 'docker_template', 'vm', 'network', 'service', 'backup', 'device', 'other', 'unknown'],
   relations: ['mounts', 'disk_on', 'hosted_on', 'within_share', 'attached_to', 'configured_for', 'shares_network_namespace',
     'requires', 'routes_to', 'protected_by', 'reads_from', 'other', 'unknown'],
   confidence: ['observed', 'inferred', 'unknown'],
-  evidence_sources: ['docker', 'libvirt', 'storage_inventory', 'storage_virtual_share', 'synthetic', 'other', 'unknown'],
+  evidence_sources: ['docker', 'docker_engine', 'docker_templates', 'operator_dependencies', 'libvirt', 'storage_inventory', 'storage_virtual_share', 'synthetic', 'other', 'unknown'],
   evidence_age: ages,
   docker_state: ['created', 'restarting', 'running', 'removing', 'paused', 'exited', 'dead', 'other', 'unknown'],
+  docker_template_status: ['matches', 'different', 'installed', 'saved_only', 'unverified', 'ambiguous', 'other', 'unknown'],
   mount_type: ['bind', 'volume', 'block', 'file', 'other', 'unknown'],
   vm_state: ['running', 'idle', 'paused', 'in_shutdown', 'shut_off', 'crashed', 'pmsuspended', 'blocked', 'other', 'unknown'],
   storage_resolution: ['verified', 'virtual_share', 'missing', 'unresolved', 'other', 'unknown'],
+  storage_mount_kind: ['smb', 'nfs', 'local', 'other', 'unknown'],
   filesystems: ['xfs', 'btrfs', 'zfs', 'ext4', 'reiserfs', 'other', 'unknown'],
   network_attachments: ['none', 'one', 'multiple'],
 };
@@ -35,6 +39,7 @@ const qualityFields = ['isolated_nodes', 'duplicate_name_groups', 'edges_with_mi
 const storageReasonLabels = new Map([
   ['invalid_path', msg('Invalid path')],
   ['outside_managed_storage', msg('Outside managed storage')],
+  ['external_mount', msg('External mount')],
   ['volume_unverified', msg('Disk or pool unverified')],
   ['mount_table_unavailable', msg('Mount table unavailable')],
   ['mount_not_found', msg('Mount not found')],
@@ -89,6 +94,7 @@ export function projectDiagnosticSummary(value) {
   if (![environment, snapshot, inventory, discovery, history].every(asRecord) || !Array.isArray(value.coverage)) return null;
   if (!environmentModes.includes(environment.mode)) return null;
   const possibleBacking = inventory.storage_possible_backing;
+  const multipleBacking = inventory.storage_multiple_backing;
   const storageReasons = Object.entries(histogram(inventory.storage_unresolved_reasons, [...storageReasonLabels.keys()]))
     .filter(([, total]) => total > 0);
   return {
@@ -126,6 +132,7 @@ export function projectDiagnosticSummary(value) {
       ...Object.fromEntries(Object.entries(inventoryFields).map(([field, keys]) => [field, histogram(inventory[field], keys)])),
       ...(Number.isSafeInteger(possibleBacking) && possibleBacking > 0 && possibleBacking <= 1_000_000
         ? {storage_possible_backing: possibleBacking} : {}),
+      ...(count(multipleBacking) ? {storage_multiple_backing: count(multipleBacking)} : {}),
       ...(storageReasons.length ? {storage_unresolved_reasons: Object.fromEntries(storageReasons)} : {}),
       quality: Object.fromEntries(qualityFields.map(field => [field, count(inventory.quality?.[field])])),
     },
@@ -137,8 +144,8 @@ export function projectDiagnosticSummary(value) {
         duration: allowed(attempt.duration, durations),
         outcome: allowed(attempt.outcome, ['succeeded', 'partial', 'unavailable', 'failed', 'timed_out', 'in_progress', 'unknown']),
         history_outcome: allowed(attempt.history_outcome, ['saved', 'failed', 'skipped', 'unknown']),
-        sources: asList(attempt.sources, 3).map(row => ({
-          source: allowed(row.source, ['docker', 'libvirt', 'unraid-storage']),
+        sources: asList(attempt.sources, discoverySources.length).map(row => ({
+          source: allowed(row.source, discoverySources),
           duration: allowed(row.duration, durations),
           outcome: allowed(row.outcome, ['complete', 'partial', 'unavailable', 'failed', 'timed_out', 'unknown']),
           ...reasonField(row),

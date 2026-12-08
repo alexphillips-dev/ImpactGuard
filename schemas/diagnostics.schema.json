@@ -70,7 +70,8 @@
       "required": ["source", "status", "stale", "age", "count"],
       "properties": {
         "source": {
-          "enum": ["docker", "docker-dependencies", "libvirt", "libvirt-dependencies", "unraid", "unraid-storage", "unraid-shares", "storage-path-resolution", "other", "unknown"]
+          "enum": ["docker", "docker-dependencies", "docker-engine", "docker-templates", "operator-dependencies",
+            "libvirt", "libvirt-dependencies", "unraid", "unraid-storage", "unraid-shares", "storage-path-resolution", "other", "unknown"]
         },
         "status": {
           "enum": ["complete", "partial", "unavailable", "demo", "unknown"]
@@ -93,7 +94,7 @@
         "resource_kinds": {
           "type": "object",
           "propertyNames": {
-            "enum": ["pool", "disk", "share", "storage_path", "container", "vm", "network", "service", "backup", "device", "other", "unknown"]
+            "enum": ["pool", "disk", "share", "storage_path", "container", "docker_template", "vm", "network", "service", "backup", "device", "other", "unknown"]
           },
           "additionalProperties": {"type": "integer", "minimum": 0, "maximum": 1000000}
         },
@@ -114,7 +115,7 @@
         "evidence_sources": {
           "type": "object",
           "propertyNames": {
-            "enum": ["docker", "libvirt", "storage_inventory", "storage_virtual_share", "synthetic", "other", "unknown"]
+            "enum": ["docker", "docker_engine", "docker_templates", "operator_dependencies", "libvirt", "storage_inventory", "storage_virtual_share", "synthetic", "other", "unknown"]
           },
           "additionalProperties": {"type": "integer", "minimum": 0, "maximum": 1000000}
         },
@@ -130,6 +131,11 @@
           "propertyNames": {
             "enum": ["created", "running", "paused", "restarting", "removing", "exited", "dead", "other", "unknown"]
           },
+          "additionalProperties": {"type": "integer", "minimum": 0, "maximum": 1000000}
+        },
+        "docker_template_status": {
+          "type": "object",
+          "propertyNames": {"enum": ["matches", "different", "installed", "saved_only", "unverified", "ambiguous", "other", "unknown"]},
           "additionalProperties": {"type": "integer", "minimum": 0, "maximum": 1000000}
         },
         "mount_type": {
@@ -154,10 +160,16 @@
           "additionalProperties": {"type": "integer", "minimum": 0, "maximum": 1000000}
         },
         "storage_possible_backing": {"type": "integer", "minimum": 0, "maximum": 1000000},
+        "storage_multiple_backing": {"type": "integer", "minimum": 0, "maximum": 1000000},
+        "storage_mount_kind": {
+          "type": "object",
+          "propertyNames": {"enum": ["smb", "nfs", "local", "other", "unknown"]},
+          "additionalProperties": {"type": "integer", "minimum": 0, "maximum": 1000000}
+        },
         "storage_unresolved_reasons": {
           "type": "object",
           "propertyNames": {
-            "enum": ["invalid_path", "outside_managed_storage", "volume_unverified", "mount_table_unavailable",
+            "enum": ["invalid_path", "outside_managed_storage", "external_mount", "volume_unverified", "mount_table_unavailable",
               "mount_not_found", "mount_scope_uncertain", "mount_backing_mismatch", "symlink", "path_metadata_unavailable", "unknown"]
           },
           "additionalProperties": {"type": "integer", "minimum": 0, "maximum": 1000000}
@@ -226,7 +238,7 @@
         "sources": {
           "type": "array",
           "items": {"$ref": "#/$defs/sourceStep"},
-          "maxItems": 3
+          "maxItems": 6
         }
       }
     },
@@ -236,7 +248,7 @@
       "required": ["source", "duration", "outcome"],
       "properties": {
         "source": {
-          "enum": ["docker", "libvirt", "unraid-storage", "unknown"]
+          "enum": ["docker", "libvirt", "unraid-storage", "docker-engine", "docker-templates", "operator-dependencies", "unknown"]
         },
         "duration": {"$ref": "#/$defs/duration"},
         "outcome": {

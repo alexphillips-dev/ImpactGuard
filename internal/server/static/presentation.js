@@ -1,6 +1,6 @@
 import {backendText} from './backend-text.js';
 import {
-  buildReportExport, captureStateLabel, coverageReasonLabel, coverageRows, coverageSourceLabel, coverageStateLabel, dateText,
+  buildReportExport, captureStateLabel, componentName, coverageReasonLabel, coverageRows, coverageSourceLabel, coverageStateLabel, dateText,
   displayLabel, evidenceText, readinessLabel, reportMarkdown, scopeCoverageState,
 } from './explorer.js';
 import {locale, number, p, t} from './i18n.js';
@@ -94,7 +94,7 @@ export function renderReport(elements, report, names, legacyIncomplete, focusImp
   const scopeState = scopeCoverageState(report);
   const risk = riskLevels.includes(report.risk) && (scopeState || impacts.length || !legacyIncomplete) ? report.risk : 'unknown';
   elements.selectedBadge.hidden = false;
-  elements.selectedBadge.textContent = report.selected.name;
+  elements.selectedBadge.textContent = componentName(report.selected);
   elements.risk.className = `risk risk-${risk}`;
   elements.risk.textContent = risk === 'unknown' || !Number.isFinite(report.risk_score)
     ? t('Risk undetermined')
@@ -132,7 +132,7 @@ export function renderReport(elements, report, names, legacyIncomplete, focusImp
     const item = element('li', undefined, 'impact-row');
     const header = element('div', undefined, 'impact-row-header');
     const title = element('div');
-    const name = element('strong', impact.name);
+    const name = element('strong', componentName(impact));
     name.dir = 'auto';
     const hops = p('{count} hop', '{count} hops', impact.depth);
     title.append(name, element('p', [kindLabel(impact.kind), hops].join(' · '), 'sub'));
@@ -141,7 +141,7 @@ export function renderReport(elements, report, names, legacyIncomplete, focusImp
     actions.append(element('span', displayLabel(confidence), `confidence confidence-${confidence}`));
     header.append(title, actions);
     item.append(header);
-    const path = (impact.path ?? []).map(id => names.get(id)?.name ?? id);
+    const path = (impact.path ?? []).map(id => componentName(names.get(id)) ?? id);
     if (impact.path_truncated) path.splice(-1, 0, '…');
     if (path.length) {
       const pathText = element('p', path.join(' → '), 'sub');
@@ -156,7 +156,7 @@ export function renderReport(elements, report, names, legacyIncomplete, focusImp
     if (focusImpact) {
       const trace = element('button', t('Trace on map'), 'secondary');
       trace.type = 'button';
-      trace.setAttribute('aria-label', t('Trace {name} on map', {name: impact.name}));
+      trace.setAttribute('aria-label', t('Trace {name} on map', {name: componentName(impact)}));
       trace.addEventListener('click', () => focusImpact(impact.id));
       actions.append(trace);
     }
@@ -251,7 +251,7 @@ function preflightSection(report, names) {
 }
 
 function componentList(ids, names) {
-  return listFormatter.format(ids.map(id => names.get(id)?.name ?? id));
+  return listFormatter.format(ids.map(id => componentName(names.get(id)) ?? id));
 }
 
 function recoverySection(plan, names) {
@@ -271,7 +271,7 @@ function recoverySection(plan, names) {
   if (plan.restore_order?.length) {
     recovery.append(element('h4', t('Suggested order for the resolved prerequisites')));
     const order = element('ol');
-    for (const id of plan.restore_order) order.append(element('li', names.get(id)?.name ?? id));
+    for (const id of plan.restore_order) order.append(element('li', componentName(names.get(id)) ?? id));
     recovery.append(order);
   }
   if (plan.checks?.length) {

@@ -76,9 +76,12 @@ func captureHost(args []string) error {
 		return errors.New("native collection requires the Unraid WebGUI worker")
 	}
 	status, body := refreshInventory(hostStateDir, inventory.Providers{
-		Docker:  collector.CollectUnraidDocker,
-		Libvirt: collector.CollectLibvirt,
-		Storage: collector.CollectStorage,
+		Docker:               collector.CollectUnraidDocker,
+		Libvirt:              collector.CollectLibvirt,
+		Storage:              collector.CollectStorage,
+		DockerTemplates:      collector.CollectDockerTemplates,
+		DockerEngine:         collector.CollectDockerEngine,
+		OperatorDependencies: collector.CollectOperatorDependencies,
 	})
 	_, err := fmt.Fprintf(os.Stdout, "%d\n\n%s\n", status, body)
 	return err
@@ -118,14 +121,14 @@ func refreshInventory(dir string, providers inventory.Providers) (int, string) {
 	entries := beginCaptureJournal(dir, now)
 	outcome, historyOutcome := "failed", "skipped"
 	if len(entries) != 0 {
-		var measurements *[3]diagnostics.CaptureSource
+		var measurements []diagnostics.CaptureSource
 		providers, measurements = instrumentCaptureProviders(providers)
 		defer func() {
 			record := &entries[len(entries)-1]
 			record.Outcome = outcome
 			record.HistoryOutcome = historyOutcome
 			record.DurationMS = measuredDuration(now)
-			record.Sources = measurements[:]
+			record.Sources = measurements
 			saveCaptureJournal(dir, entries)
 		}()
 	}

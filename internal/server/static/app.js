@@ -1,4 +1,4 @@
-import {captureStateLabel, filterNodes, indexGraph, routeURL, scenarioAllowed, snapshotFacts} from './explorer.js';
+import {captureStateLabel, componentName, filterNodes, indexGraph, routeURL, scenarioAllowed, snapshotFacts} from './explorer.js';
 import {element, kindLabel, renderReport} from './presentation.js';
 import {bindWorkspaceTabs, createDiagnostics} from './diagnostics.js';
 import {createDependencyMap} from './map.js';
@@ -6,6 +6,7 @@ import {createSnapshotComparison} from './comparison.js';
 import {msg, number, p, t} from './i18n.js';
 
 const historyCopyWarning = msg('Inventory refreshed. The history copy could not be saved.');
+const savedTemplatePrompt = msg('Saved templates are available for configuration review.');
 
 const root = document.getElementById('impactguard-app');
 const elements = Object.fromEntries(Object.entries({
@@ -87,18 +88,20 @@ function resetReport(text) {
   elements.resultsContent.replaceChildren();
   dependencyMap.setReport(null);
   reportStatus(text);
-  elements.run.disabled = !state.selected;
+  const node = state.index?.nodes.get(state.selected);
+  elements.run.disabled = !node || !scenarioAllowed(node.kind, elements.scenario.value);
 }
 
 function syncSelection(force = false, restoreFocus) {
   const node = state.index?.nodes.get(elements.component.value);
   const previous = state.selected;
   state.selected = node?.id ?? '';
-  elements.scenario.disabled = !node;
   for (const option of elements.scenario.options) option.disabled = !node || !scenarioAllowed(node.kind, option.value);
+  elements.scenario.disabled = !node || [...elements.scenario.options].every(option => option.disabled);
   if (node && elements.scenario.selectedOptions[0]?.disabled) elements.scenario.value = 'failure';
   if (force || previous !== state.selected) {
-    resetReport(node ? t('Run an impact analysis for the selected component.') : t('No component is available to analyze.'));
+    resetReport(node?.kind === 'docker_template' ? t(savedTemplatePrompt)
+      : node ? t('Run an impact analysis for the selected component.') : t('No component is available to analyze.'));
   }
   dependencyMap.setSelection(state.selected, restoreFocus);
 }
@@ -107,7 +110,7 @@ function updateOptions(preferred = state.selected, restoreFocus) {
   const options = filterNodes(state.graph?.nodes ?? [], elements.search.value, elements.kind.value);
   elements.component.replaceChildren();
   for (const node of options) {
-    const option = element('option', t('{name} · {kind}', {name: node.name, kind: kindLabel(node.kind)}));
+    const option = element('option', t('{name} · {kind}', {name: componentName(node), kind: kindLabel(node.kind)}));
     option.dir = 'auto';
     option.value = node.id;
     elements.component.append(option);
@@ -167,7 +170,8 @@ function installGraph(graph, status, snapshotID) {
 
 async function analyze() {
   const id = state.selected;
-  if (!id) return;
+  const node = state.index?.nodes.get(id);
+  if (!node || !scenarioAllowed(node.kind, elements.scenario.value)) return;
   state.analysisRequest?.abort();
   const request = new AbortController();
   state.analysisRequest = request;
@@ -221,7 +225,7 @@ async function analyze() {
     if (state.analysisRequest === request) {
       state.analysisRequest = null;
       elements.results.removeAttribute('aria-busy');
-      elements.run.disabled = !state.selected;
+      elements.run.disabled = !scenarioAllowed(node.kind, elements.scenario.value);
     }
   }
 }
@@ -245,9 +249,11 @@ async function loadSnapshot({keepPreviousReport = false} = {}) {
       throw new Error('No saved snapshot is available.');
     }
     installGraph(graph.value, status, graph.snapshotID);
-    if (keepPreviousReport) resetReport('');
-    if (state.selected) await analyze();
-    else resetReport(t('No component is available to analyze.'));
+    if (state.index.nodes.get(state.selected)?.kind === 'docker_template') resetReport(t(savedTemplatePrompt));
+    else if (state.selected) {
+      if (keepPreviousReport) resetReport('');
+      await analyze();
+    } else resetReport(t('No component is available to analyze.'));
     return true;
   } catch (error) {
     if (state.snapshotRequest !== request) return;
