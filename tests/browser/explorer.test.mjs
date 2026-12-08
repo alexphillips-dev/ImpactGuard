@@ -1147,6 +1147,9 @@ test('dependency map explores exact scenario paths and compares saved snapshots'
 
   await evaluate("document.querySelector('#map-diagram').scrollIntoView({block: 'center'})");
   await click('#map-fit');
+  const initialFit = await textAt('#map-zoom-status');
+  const fittedCard = await card(backingPath.id);
+  const originalWidth = await state(`document.querySelector(${JSON.stringify(`${graphNode(backingPath.id)} .map-node-box`)}).width.baseVal.value`);
   await click('#map-zoom-out');
   await click('#map-zoom-out');
   const fixedViewport = await viewport();
@@ -1165,15 +1168,26 @@ test('dependency map explores exact scenario paths and compares saved snapshots'
   await wheel(wheelPoint.x, wheelPoint.y, 120);
   await until(async () => (await card(backingPath.id)).width < closerCard.width, 'Reverse wheel movement did not zoom out');
   await wheel(wheelPoint.x, wheelPoint.y, -1800);
-  await waitFor("document.querySelector('#map-zoom-status').textContent === '113%'", 'Diagram did not stop at the 113% zoom limit');
+  await until(async () => (await card(backingPath.id)).width > originalWidth * 1.14, 'Wheel zoom did not pass 113%');
+  await wheel(wheelPoint.x, wheelPoint.y, -1800);
+  await waitFor("document.querySelector('#map-zoom-status').textContent === '300%'", 'Diagram did not stop at the 300% zoom limit');
   assert.equal(await state("document.querySelector('#map-zoom-in').disabled"), true);
   const maxCard = await card(backingPath.id);
+  closeTo(maxCard.width, originalWidth * 3, 'Max zoom did not scale cards to 300%');
   await wheel(wheelPoint.x, wheelPoint.y, -120);
-  const originalWidth = await state(`document.querySelector(${JSON.stringify(`${graphNode(backingPath.id)} .map-node-box`)}).width.baseVal.value`);
-  closeTo((await card(backingPath.id)).width, originalWidth * 1.13, 'Max zoom changed the reference card size');
   assert.deepEqual(await card(backingPath.id), maxCard, 'Wheel movement at the zoom limit moved the scene');
   assert.deepEqual(await viewport(), fixedViewport);
 
+  await click('#map-fit');
+  assert.equal(await textAt('#map-zoom-status'), initialFit, 'Fit must return to the original framing after a close zoom');
+  assert.deepEqual(await card(backingPath.id), fittedCard);
+  for (let step = 0; step < 10; step += 1) await click('#map-zoom-in');
+  assert.equal(await textAt('#map-zoom-status'), '300%', 'The Zoom in button did not reach 300%');
+  assert.equal(await state("document.querySelector('#map-zoom-in').disabled"), true);
+  await click('#map-zoom-out');
+  assert.equal(await textAt('#map-zoom-status'), '240%');
+  assert.equal(await state("document.querySelector('#map-zoom-in').disabled"), false);
+  assert.deepEqual(await viewport(), fixedViewport);
   await click('#map-fit');
   const beforePan = await card(pool.id);
   const canvas = (await viewport()).frame;

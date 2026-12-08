@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026.12.08.09 — Closer zoom in the dependency diagram
+
+The mouse wheel and Zoom in button can magnify the diagram up to 300%. See the [release notes](docs/releases/2026.12.08.09.md).
+
 ## 2026.12.08.08 — Full names on dependency diagram cards
 
 Long paths and component names wrap inside cards so the complete label is visible. See the [release notes](docs/releases/2026.12.08.08.md).

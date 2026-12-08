@@ -1,6 +1,7 @@
 export const minMapScale = 0.05;
-export const maxMapScale = 1.13;
+export const maxMapScale = 3;
 
+const maxFitScale = 1.13;
 const dragThreshold = 4;
 const panStep = 40;
 const nudgeStep = 8;
@@ -32,6 +33,7 @@ export function createMapViewport(diagram, svg, plot, {moveNode, onScale}) {
     size = {width, height};
     const padding = Math.min(20, width * 0.05, height * 0.05);
     const scale = clampedScale(Math.min(
+      maxFitScale,
       (width - 2 * padding) / Math.max(1, bounds.right - bounds.left),
       (height - 2 * padding) / Math.max(1, bounds.bottom - bounds.top),
     ));
