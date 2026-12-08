@@ -167,7 +167,7 @@ html:not(:where(.Theme--white, .Theme--black, .Theme--azure, .Theme--gray)) #imp
   flex: 0 0 30px;
   object-fit: contain;
 }
-#impactguard-app .workspace, #impactguard-app .workspace-tabs button {
+#impactguard-app .workspace-tabs button {
   display: flex;
   align-items: center;
   gap: 10px;
@@ -178,7 +178,6 @@ html:not(:where(.Theme--white, .Theme--black, .Theme--azure, .Theme--gray)) #imp
   background: var(--ig-panel);
   font-size: 12px;
 }
-#impactguard-app .status-dot { width: 8px; height: 8px; flex: 0 0 8px; border-radius: 50%; background: var(--ig-success); }
 #impactguard-app .workspace-tabs button { width: 100%; color: var(--ig-text); cursor: pointer; text-align: start; }
 #impactguard-app .workspace-tabs button[aria-selected="true"] { background: var(--ig-selected); border-color: var(--ig-accent); color: var(--ig-text); font-weight: 700; }
 #impactguard-app .workspace-tabs button:disabled { opacity: 0.6; cursor: default; }
@@ -954,7 +953,6 @@ html:not(:where(.Theme--white, .Theme--black, .Theme--azure, .Theme--gray)) #imp
   #impactguard-app { display: block; }
   #impactguard-app .sidebar { padding: 10px 12px; border-inline-end: 0; }
   #impactguard-app .brand { padding: 0; border-bottom: 0; }
-  #impactguard-app .sidebar .workspace { display: none; }
   #impactguard-app .workspace-tabs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
   #impactguard-app .workspace-tabs button { justify-content: center; margin-top: 8px; white-space: normal; }
   #impactguard-app :is(.topbar, .content) { padding-left: 12px; padding-right: 12px; }

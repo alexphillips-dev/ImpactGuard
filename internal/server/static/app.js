@@ -18,7 +18,7 @@ const activitySources = new Map([
 
 const root = document.getElementById('impactguard-app');
 const elements = Object.fromEntries(Object.entries({
-  mode: 'mode', workspace: 'workspace-name', refresh: 'refresh', search: 'node-search', kind: 'kind-filter',
+  mode: 'mode', refresh: 'refresh', search: 'node-search', kind: 'kind-filter',
   component: 'component', scenario: 'scenario', run: 'run', nodeCount: 'node-count', edgeCount: 'edge-count',
   observedCount: 'observed-count', inferredCount: 'inferred-count', refreshStatus: 'refresh-status', activityStatus: 'native-activity-status',
   results: 'impact-results', resultsStatus: 'results-status',
@@ -179,7 +179,6 @@ function installGraph(graph, status, snapshotID) {
   state.legacyIncomplete = !facts.isDemo && (facts.captureState !== 'fresh' || facts.coverageState !== 'complete');
   elements.mode.textContent = facts.isDemo ? t('Synthetic demo')
     : facts.captureState === 'stale' ? captureStateLabel(facts.captureState) : t('Read-only snapshot');
-  elements.workspace.textContent = facts.isDemo ? t('Example workspace') : t('Local workspace');
   summarize(graph);
   showRefreshNotice('');
   dependencyMap.setSnapshot(graph, state.index, facts);

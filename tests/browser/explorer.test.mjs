@@ -707,6 +707,9 @@ test('the four stock Unraid themes drive the complete workspace palette', {timeo
     await until(() => evaluate(`document.documentElement.dataset.themeFixture === ${JSON.stringify(name)} &&
       document.querySelector('#selected-badge')?.textContent === 'Cache apps'`), `${name} workspace did not load`);
     await until(() => evaluate("document.querySelector('.brand img.mark')?.naturalWidth > 0"), `${name} sidebar shield did not load`);
+    assert.equal(await evaluate("document.querySelector('#impactguard-app .brand').nextElementSibling?.tagName"), 'NAV',
+      `${name} sidebar navigation should follow the logo directly`);
+    assert.equal(await evaluate("Boolean(document.getElementById('workspace-name'))"), false, `${name} workspace badge should be absent`);
     await openDiagnostics({...expected, scheme: await evaluate("getComputedStyle(document.querySelector('#impactguard-app')).colorScheme")});
     const diagnosticDesktop = await measure();
     for (const selector of ['.diagnostic-group', '.coverage-source', '.diagnostic-preview']) {

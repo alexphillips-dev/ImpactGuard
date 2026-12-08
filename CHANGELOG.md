@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026.12.08.37 — Remove the workspace badge
+
+Removed the **Local workspace** badge from the ImpactGuard header area. See the [release notes](docs/releases/2026.12.08.37.md).
+
 ## 2026.12.08.36 — Hide results menu spacing
 
 The Dependency Map filter menu has wider confidence columns and larger checkbox rows on Unraid. See the [release notes](docs/releases/2026.12.08.36.md).
