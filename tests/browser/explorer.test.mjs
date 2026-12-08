@@ -193,7 +193,7 @@ function json(response, data, status = 200, headers = {}) {
 const browserAssets = new Set([
   '/app.js', '/explorer.js', '/presentation.js', '/diagnostics.js', '/map.js', '/map-model.js', '/map-viewport.js', '/map-evidence-facts.js',
   '/comparison.js', '/backend-text.js', '/i18n.js', '/result-filters.js', '/planner.js', '/styles.css', '/impactguard.png',
-  '/native-activity.js', '/workspace-pdf.js', '/pdf-diagram.js', '/pdf-format.js',
+  '/native-activity.js', '/aurora-heading.js', '/workspace-pdf.js', '/pdf-diagram.js', '/pdf-format.js',
   '/diagnostics-browser.js', '/diagnostics-inventory.js', '/diagnostics-runtime.js',
 ]);
 const nativeShieldPath = '/plugins/impactguard/images/impactguard.png';
@@ -834,33 +834,47 @@ function readTheme() {
 
 test('only active Aurora loses its injected heading on the native ImpactGuard page', {timeout: 25_000}, async t => {
   const enhancer = '/plugins/Aurora-Theme/scripts/enhance.js';
+  const enhancerStyle = '/plugins/Aurora-Theme/styles/enhance.css';
   const nativeGateway = '/plugins/impactguard/api.php';
+  const nativePage = await readFile(new URL('../../integrations/unraid7/web/ImpactGuard.page', import.meta.url), 'utf8');
+  assert.match(nativePage, /<script defer src="<\?= \$igAssets \?>\/aurora-heading\.js"><\/script>/);
   const cases = {
     auroraDark: {theme: 'black tp-enhance', script: `${enhancer}?v=42`, gateway: nativeGateway, hidden: true},
-    auroraLight: {theme: 'white tp-enhance', script: enhancer, gateway: nativeGateway, hidden: true},
+    auroraLight: {theme: 'white tp-enhance', script: enhancer.replace('.js', '-42.js'), absolute: true,
+      scriptInBody: true, gateway: nativeGateway, hidden: true},
+    enhancementStyles: {theme: 'white', stylesheet: enhancerStyle, gateway: nativeGateway, hidden: true},
     disabled: {theme: 'black', gateway: nativeGateway},
-    colorsOnly: {theme: 'white tp-on-impactguard', gateway: nativeGateway},
+    colorsOnly: {theme: 'white tp-on-impactguard', stylesheet: enhancerStyle.replace('enhance.css', 'theme.css'), gateway: nativeGateway},
+    inactiveStyles: {theme: 'white', stylesheet: enhancerStyle, media: 'not all', gateway: nativeGateway},
     inactiveMarker: {theme: 'black', script: enhancer, gateway: nativeGateway},
     otherTheme: {theme: 'black tp-enhance', script: '/plugins/another-theme/scripts/enhance.js', gateway: nativeGateway},
+    foreign: {theme: 'black tp-enhance', script: enhancer, foreign: true, gateway: nativeGateway},
     otherPage: {theme: 'black tp-enhance', script: enhancer},
     standalone: {theme: 'black tp-enhance', script: enhancer, gateway: ''},
   };
   const server = createServer(async (request, response) => {
     const url = new URL(request.url, 'http://localhost');
     if (await serveBrowserAsset(url.pathname, response)) return;
-    if (url.pathname.endsWith('/scripts/enhance.js')) {
+    if (/\/scripts\/enhance(?:-\d+)?\.js$/.test(url.pathname)) {
       response.writeHead(200, {'Content-Type': 'text/javascript'});
       return response.end('/* Synthetic host enhancer */');
     }
+    if (url.pathname.startsWith('/plugins/Aurora-Theme/styles/')) {
+      response.writeHead(200, {'Content-Type': 'text/css'});
+      return response.end('#displaybox > .tp-heading {display: block}');
+    }
     const fixture = cases[url.searchParams.get('fixture')];
     if (!fixture) return response.writeHead(404).end();
-    const script = fixture.script ? `<script defer src="${fixture.script}"></script>` : '';
+    const assetOrigin = fixture.absolute ? `http://127.0.0.1:${server.address().port}` : '';
+    const script = fixture.script ? `<script defer ${fixture.foreign ? 'type="text/plain" ' : ''}src="${fixture.foreign ? 'https://example.invalid' : assetOrigin}${fixture.script}"></script>` : '';
+    const stylesheet = fixture.stylesheet ? `<link rel="stylesheet" href="${fixture.stylesheet}?v=42" media="${fixture.media ?? 'all'}">` : '';
     const body = fixture.gateway === undefined ? '' : `<div id="impactguard-app" data-api-gateway="${fixture.gateway}">
       <div class="topbar"><button id="refresh" type="button">Refresh</button></div></div>`;
     response.writeHead(200, {'Content-Type': 'text/html'});
-    response.end(`<!doctype html><html class="Theme--${fixture.theme}"><head>${script}</head><body>
+    response.end(`<!doctype html><html class="Theme--${fixture.theme}"><head>${stylesheet}${fixture.scriptInBody ? '' : script}</head><body>
       <div id="displaybox"><div class="tp-heading"><h1>ImpactGuard</h1></div>
-      <div class="title">Native ImpactGuard title</div><link rel="stylesheet" href="/styles.css">${body}</div></body></html>`);
+      <div class="content"><div class="title">Native ImpactGuard title</div><link rel="stylesheet" href="/styles.css">${body}
+      <script defer src="/aurora-heading.js"></script></div></div>${fixture.scriptInBody ? script : ''}</body></html>`);
   });
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
@@ -871,7 +885,7 @@ test('only active Aurora loses its injected heading on the native ImpactGuard pa
     await cdp('Page.navigate', {url: `http://127.0.0.1:${server.address().port}/?fixture=${name}`});
     await until(() => evaluate(`location.search === '?fixture=${name}' && document.readyState === 'complete'`), `${name} did not load`);
     assert.equal(await isVisible('#displaybox > .tp-heading'), !fixture.hidden, name);
-    assert.equal(await isVisible('#displaybox > .title'), true, `${name} native title`);
+    assert.equal(await isVisible('#displaybox > .content > .title'), true, `${name} native title`);
     if (fixture.gateway !== undefined) assert.equal(await isVisible('#refresh'), true, `${name} refresh control`);
     if (fixture.hidden) {
       await evaluate(`{
@@ -879,8 +893,9 @@ test('only active Aurora loses its injected heading on the native ImpactGuard pa
         heading.replaceWith(heading.cloneNode(true));
       }`);
       assert.equal(await isVisible('#displaybox > .tp-heading'), false, `${name} reinserted heading`);
-      await evaluate("document.documentElement.classList.remove('tp-enhance')");
-      assert.equal(await isVisible('#displaybox > .tp-heading'), true, `${name} disabled without reload`);
+      await evaluate(fixture.stylesheet ? "document.querySelector('link[href*=\"Aurora-Theme\"]').media = 'not all'"
+        : "document.documentElement.classList.remove('tp-enhance')");
+      await until(() => isVisible('#displaybox > .tp-heading'), `${name} disabled without reload`);
     }
   }
   assert.deepEqual(runtimeErrors, []);

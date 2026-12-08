@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026.12.08.41 — Aurora heading detection
+
+Detect active Aurora enhancements across versioned asset URLs and hide the injected heading on the native ImpactGuard page. See the [release notes](docs/releases/2026.12.08.41.md).
+
 ## 2026.12.08.40 — Aurora compatibility and safer inventory
 
 Hide Aurora's injected duplicate heading, run refresh directly in ImpactGuard, and tighten storage verification, native reader isolation, and persistent history. See the [release notes](docs/releases/2026.12.08.40.md).

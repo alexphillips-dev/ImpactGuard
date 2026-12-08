@@ -50,4 +50,5 @@ $igAssets = IG_WEB_ROOT . '/assets/' . $igVersion;
 ?>
 <link rel="stylesheet" href="<?= $igAssets ?>/styles.css">
 <?= $igMarkup ?>
+<script defer src="<?= $igAssets ?>/aurora-heading.js"></script>
 <script type="module" src="<?= $igAssets ?>/app.js"></script>

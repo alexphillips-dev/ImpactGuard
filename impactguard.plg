@@ -1,6 +1,12 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<PLUGIN name="impactguard" author="alexphillips-dev" version="2026.12.08.40" launch="ImpactGuard" icon="impactguard.png" min="7.2.9" pluginURL="https://raw.githubusercontent.com/alexphillips-dev/ImpactGuard/dev/impactguard.plg" support="https://github.com/alexphillips-dev/ImpactGuard">
+<PLUGIN name="impactguard" author="alexphillips-dev" version="2026.12.08.41" launch="ImpactGuard" icon="impactguard.png" min="7.2.9" pluginURL="https://raw.githubusercontent.com/alexphillips-dev/ImpactGuard/dev/impactguard.plg" support="https://github.com/alexphillips-dev/ImpactGuard">
   <CHANGES>
+### 2026.12.08.41
+- Recognize active Aurora enhancements when the WebGUI uses absolute or versioned asset URLs, including scripts placed outside the document head. Hide the entire heading injected by Aurora.
+- Keep the suppression applied when Aurora recreates its heading, and release it when enhancements are disabled.
+
+In Unraid, choose **Plugins → Check for Updates**, update to `2026.12.08.41`, and hard-refresh the ImpactGuard tab with Aurora active.
+
 ### 2026.12.08.40
 ## WebGUI fixes
 
@@ -94,7 +100,7 @@ for path in /boot/config/plugins/impactguard /usr/local/libexec/impactguard "$we
         exit 1
     fi
 done
-archive=/boot/config/plugins/impactguard/impactguard-2026.12.08.40-x86_64-1.txz
+archive=/boot/config/plugins/impactguard/impactguard-2026.12.08.41-x86_64-1.txz
 if [[ -L $archive || ( -e $archive && ! -f $archive ) ]]; then
     printf '%s\n' 'ImpactGuard archive cache path is not an ordinary file.' >&2
     exit 1
@@ -102,9 +108,9 @@ fi
     ]]></INLINE>
   </FILE>
 
-  <FILE Name="/boot/config/plugins/impactguard/impactguard-2026.12.08.40-x86_64-1.txz">
-    <URL>https://raw.githubusercontent.com/alexphillips-dev/ImpactGuard/dev/archive/impactguard-2026.12.08.40-x86_64-1.txz</URL>
-    <SHA256>c08d7b8ff979690b9b89459584c09b26e1a6816cba8b7b134e6f22d2a125da36</SHA256>
+  <FILE Name="/boot/config/plugins/impactguard/impactguard-2026.12.08.41-x86_64-1.txz">
+    <URL>https://raw.githubusercontent.com/alexphillips-dev/ImpactGuard/dev/archive/impactguard-2026.12.08.41-x86_64-1.txz</URL>
+    <SHA256>d401261fde74d49d153418d2722e17e5dbbc9283a79458cf0c08266c6ccbc839</SHA256>
   </FILE>
 
   <FILE Run="/bin/bash">
@@ -116,9 +122,9 @@ unset ROOT
 umask 077
 cache=/boot/config/plugins/impactguard
 runtime=/run/impactguard
-package=impactguard-2026.12.08.40-x86_64-1
+package=impactguard-2026.12.08.41-x86_64-1
 archive=$cache/$package.txz
-expected=c08d7b8ff979690b9b89459584c09b26e1a6816cba8b7b134e6f22d2a125da36
+expected=d401261fde74d49d153418d2722e17e5dbbc9283a79458cf0c08266c6ccbc839
 trust_mode=unsigned
 release_signature=''
 release_key=$cache/release-trust.pem
@@ -336,7 +342,7 @@ set -euo pipefail
 export PATH=/usr/bin:/usr/sbin:/bin:/sbin
 unset ROOT
 umask 077
-package=impactguard-2026.12.08.40-x86_64-1
+package=impactguard-2026.12.08.41-x86_64-1
 cache=/boot/config/plugins/impactguard
 runtime=/run/impactguard
 record=/var/lib/pkgtools/packages/$package
