@@ -40,7 +40,7 @@ const (
 	defaultLimit   = 50
 	maxLimit       = 200
 	maxOffset      = 1<<31 - 1
-	staleAfter     = 15 * time.Minute
+	staleAfter     = analysis.CaptureStaleAfter
 )
 
 type snapshot struct {

@@ -152,6 +152,18 @@ if [[ -d $cache && ! -L $cache ]]; then
     fi
 fi
 
+shopt -s nullglob
+verify_package_records() {
+    local installed_record
+    for installed_record in /var/lib/pkgtools/packages/impactguard-*-x86_64-1; do
+        if [[ $installed_record != "$record" || ! -f $installed_record || -L $installed_record ]]; then
+            printf '%s\n' 'ImpactGuard found conflicting package records. Restore the manifest for the installed version before removing.' >&2
+            return 1
+        fi
+    done
+}
+verify_package_records
+
 if [[ -d $runtime && ! -L $runtime && $(stat -c '%u:%g:%a' -- "$runtime") == '0:0:700' ]]; then
     lock=$runtime/capture.lock
     if [[ ! -L $lock && ( ! -e $lock || -f $lock ) ]]; then
@@ -161,18 +173,15 @@ if [[ -d $runtime && ! -L $runtime && $(stat -c '%u:%g:%a' -- "$runtime") == '0:
             exit 1
         fi
         clean_runtime=true
+        # Recheck after waiting for an active capture, before removing anything.
+        verify_package_records
     fi
 fi
 
-if [[ -L $record || ( -e $record && ! -f $record ) ]]; then
-    printf '%s\n' 'ImpactGuard found an unexpected installed package record.' >&2
-    exit 1
-fi
 if [[ -f $record ]]; then
     /sbin/removepkg "$package" 8>&- 9>&-
 fi
 
-shopt -s nullglob
 if [[ $clean_runtime == true ]]; then
     history=$runtime/history
     if [[ -d $history && ! -L $history && $(stat -c '%u:%g:%a' -- "$history") == '0:0:700' ]]; then
@@ -183,7 +192,7 @@ if [[ $clean_runtime == true ]]; then
         done
         rmdir -- "$history" 2>/dev/null || true
     fi
-    for file in "$runtime"/{snapshot.json,last-attempt,docker.json,libvirt.json,storage.json,capture.lock,capture-diagnostics.json} "$runtime"/.capture-*; do
+    for file in "$runtime"/{snapshot.json,last-attempt,docker.json,libvirt.json,storage.json,capture.lock,capture-diagnostics.json,capture-generations.json} "$runtime"/.capture-*; do
         if [[ -f $file && ! -L $file ]]; then rm -f -- "$file"; fi
     done
     rmdir -- "$runtime" 2>/dev/null || true

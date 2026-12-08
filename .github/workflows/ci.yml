@@ -54,7 +54,9 @@ jobs:
       - name: Native syntax and package integrity
         run: |
           php -l integrations/unraid7/web/ImpactGuard.page
+          php -l integrations/unraid7/web/ImpactGuardNavigation.page
           php -l integrations/unraid7/web/bridge.php
           php -l integrations/unraid7/web/api.php
           php -l integrations/unraid7/web/i18n.php
+          python3 scripts/test-unraid-removal.py
           bash scripts/test-unraid-package.sh

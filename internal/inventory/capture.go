@@ -1,11 +1,12 @@
 package inventory
 
 import (
+	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"time"
 
 	"github.com/alexphillips-dev/ImpactGuard/internal/graph"
@@ -25,15 +26,21 @@ type sourceResult struct {
 }
 
 type stagedSource struct {
-	id       string
-	graph    model.Graph
-	complete bool
+	id    string
+	graph model.Graph
+	cache bool
 }
 
 // Capture assembles independent source snapshots. For a failing primary source,
 // its last complete data survives with stale coverage. A newly observed partial
-// inventory is retained only when there is no previous complete inventory.
-func Capture(ctx context.Context, dir string, providers Providers, captured time.Time) (model.Graph, error) {
+// inventory is retained only when there is no previous complete inventory. A
+// share inventory failure permits fresh disk and path observations.
+// The caller provides a verified private directory and serializes captures.
+func Capture(ctx context.Context, dir string, providers Providers, captured time.Time, open stateFileOpener) (model.Graph, error) {
+	previous, err := loadGeneration(open)
+	if err != nil {
+		return model.Graph{}, err
+	}
 	results := make(chan sourceResult, 2)
 	go func() {
 		g, err := providers.Docker(ctx)
@@ -47,19 +54,25 @@ func Capture(ctx context.Context, dir string, providers Providers, captured time
 	first := make(map[string]stagedSource, 2)
 	for range 2 {
 		src := <-results
-		first[src.id] = stage(dir, src, src.id, timestamp)
+		first[src.id] = stage(previous, src, src.id, timestamp)
 	}
 	sources := []stagedSource{first["docker"], first["libvirt"]}
 	var paths []model.Node
+	currentPaths := map[string]string{}
 	for _, src := range sources {
 		for _, node := range src.graph.Nodes {
-			if node.Kind == "storage_path" {
+			if node.Kind == "storage_path" && currentPaths[node.ID] != node.Name {
 				paths = append(paths, node)
+				currentPaths[node.ID] = node.Name
 			}
 		}
 	}
 	storage, err := providers.Storage(ctx, paths)
-	sources = append(sources, stage(dir, sourceResult{"storage", storage, err}, "unraid-storage", timestamp))
+	stagedStorage := stage(previous, sourceResult{"storage", storage, err}, "unraid-storage", timestamp)
+	if !stagedStorage.cache {
+		pruneOldStoragePaths(&stagedStorage.graph, currentPaths)
+	}
+	sources = append(sources, stagedStorage)
 	if err := ctx.Err(); err != nil {
 		return model.Graph{}, err
 	}
@@ -101,20 +114,21 @@ func Capture(ctx context.Context, dir string, providers Providers, captured time
 	if err := g.Validate(); err != nil {
 		return model.Graph{}, errors.New("combined inventory validation failed")
 	}
-	for _, src := range sources {
-		if src.complete {
-			if err := writeGraph(dir, src.id+".json", src.graph); err != nil {
-				return model.Graph{}, errors.New("unable to save source inventory")
-			}
+	if err := publishGeneration(g, previous, sources, func(name string, raw []byte) error {
+		if err := ctx.Err(); err != nil {
+			return err
 		}
-	}
-	if err := writeGraph(dir, "snapshot.json", g); err != nil {
-		return model.Graph{}, errors.New("unable to publish inventory snapshot")
+		return WriteAtomic(dir, name, raw)
+	}); err != nil {
+		if canceled := ctx.Err(); canceled != nil {
+			return model.Graph{}, canceled
+		}
+		return model.Graph{}, err
 	}
 	return g, nil
 }
 
-func stage(dir string, src sourceResult, primary, timestamp string) stagedSource {
+func stage(previous sourceGeneration, src sourceResult, primary, timestamp string) stagedSource {
 	valid := src.err == nil && src.graph.Validate() == nil
 	if !valid {
 		src.graph = model.Graph{SchemaVersion: "1.0", CollectedAt: timestamp, Origin: src.id,
@@ -138,8 +152,21 @@ func stage(dir string, src sourceResult, primary, timestamp string) stagedSource
 	if complete && shareInventoryComplete {
 		return stagedSource{src.id, src.graph, true}
 	}
-	last, err := graph.FromFile(filepath.Join(dir, src.id+".json"))
-	if err == nil {
+	var last model.Graph
+	var cached bool
+	if raw := previous.Sources[src.id]; len(raw) > 0 {
+		decoded, err := graph.Decode(bytes.NewReader(raw))
+		if err == nil {
+			last, cached = decoded, true
+		}
+	}
+	if src.id == "storage" && complete {
+		if cached {
+			retainShareInventory(&src.graph, last)
+		}
+		return stagedSource{src.id, src.graph, true}
+	}
+	if cached {
 		current := make(map[string]model.Coverage, len(src.graph.Coverage))
 		for _, c := range src.graph.Coverage {
 			if c.Status != "complete" {
@@ -171,15 +198,63 @@ func stage(dir string, src sourceResult, primary, timestamp string) stagedSource
 	return stagedSource{src.id, src.graph, false}
 }
 
-func writeGraph(dir, name string, g model.Graph) error {
-	raw, err := json.Marshal(g)
-	if err != nil {
-		return err
+// A failed share listing does not invalidate disk state or path probes.
+// Retain only last-known share inventory. Physical backing comes from the
+// current probes, which have not used those retained share settings.
+func retainShareInventory(current *model.Graph, last model.Graph) {
+	const source = "unraid-shares"
+	row := slices.IndexFunc(last.Coverage, func(c model.Coverage) bool {
+		return c.Source == source && (c.Status == "complete" || c.Stale)
+	})
+	latest := slices.IndexFunc(current.Coverage, func(c model.Coverage) bool {
+		return c.Source == source && c.Status != "complete"
+	})
+	if row < 0 || latest < 0 {
+		return
 	}
-	if len(raw) > graph.MaxBytes {
-		return errors.New("inventory exceeds snapshot size limit")
+	coverage := last.Coverage[row]
+	coverage.Stale, coverage.Status = true, "partial"
+	coverage.Reason = current.Coverage[latest].Reason
+	coverage.Detail = "Latest collection was incomplete. Showing the last complete observation."
+	current.Coverage[latest] = coverage
+
+	positions := make(map[string]int, len(current.Nodes))
+	for i, node := range current.Nodes {
+		positions[node.ID] = i
 	}
-	return WriteAtomic(dir, name, raw)
+	for _, node := range last.Nodes {
+		if node.Kind != "share" || node.Attributes["inventory"] != "listed" {
+			continue
+		}
+		if i, exists := positions[node.ID]; !exists {
+			current.Nodes = append(current.Nodes, node)
+		} else if live := current.Nodes[i]; live.Kind == node.Kind && live.Name == node.Name && live.Attributes["inventory"] == "reference_only" {
+			current.Nodes[i] = node
+		}
+	}
+	current.Normalize()
+}
+
+func pruneOldStoragePaths(storage *model.Graph, current map[string]string) {
+	removed := make(map[string]bool)
+	storage.Nodes = slices.DeleteFunc(storage.Nodes, func(node model.Node) bool {
+		if node.Kind == "storage_path" && current[node.ID] != node.Name {
+			removed[node.ID] = true
+			return true
+		}
+		return false
+	})
+	storage.Edges = slices.DeleteFunc(storage.Edges, func(edge model.Edge) bool {
+		return removed[edge.From] || removed[edge.To]
+	})
+	virtual := slices.ContainsFunc(storage.Nodes, func(node model.Node) bool {
+		return node.Kind == "storage_path" && node.Attributes["storage_resolution"] == "virtual_share"
+	})
+	if !virtual {
+		storage.Warnings = slices.DeleteFunc(storage.Warnings, func(warning string) bool {
+			return warning == model.VirtualShareBackingWarning
+		})
+	}
 }
 
 // WriteAtomic publishes a private file in a previously verified directory.

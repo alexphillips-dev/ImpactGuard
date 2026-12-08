@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026.12.08.18 — Inventory, recovery, and WebGUI reliability
+
+ImpactGuard preserves verified storage evidence during partial captures, handles more dependency and port checks, and requires current matching inventory for verified recovery. See the [release notes](docs/releases/2026.12.08.18.md).
+
 ## 2026.12.08.17 — Data coverage and a redesigned System summary in Diagnostics
 
 Diagnostics shows collector details and capture times alongside grouped environment, inventory, and storage information. See the [release notes](docs/releases/2026.12.08.17.md).

@@ -190,8 +190,10 @@ export function createDependencyMap(root, {selectComponent, containerIconURL}) {
   }
 
   function nodeSources(node) {
+    const networkManager = node.attributes?.namespace || node.attributes?.manager;
     const sources = {
-      container: ['docker'], network: [node.attributes?.namespace === 'libvirt' ? 'libvirt' : 'docker'],
+      container: ['docker', 'docker-dependencies'], network: networkManager === 'libvirt'
+        ? ['libvirt', 'libvirt-dependencies'] : ['docker', 'docker-dependencies'],
       vm: ['libvirt'], share: ['unraid-shares'], pool: ['unraid-storage'], disk: ['unraid-storage'],
       storage_path: ['storage-path-resolution'],
     };
@@ -199,7 +201,7 @@ export function createDependencyMap(root, {selectComponent, containerIconURL}) {
   }
 
   function stale(sources) {
-    return facts.captureState === 'stale' || (report?.capture_freshness ?? report?.freshness) === 'stale' || sources.some(source => source.stale === true);
+    return facts.captureState === 'stale' || sources.some(source => source.stale === true);
   }
 
   function edgeName(edge) {
@@ -722,8 +724,11 @@ export function createDependencyMap(root, {selectComponent, containerIconURL}) {
     }
   }
 
-  function setReport(value) {
+  function setReport(value, captureState) {
     report = value?.selected?.id === selection ? value : null;
+    if (report && ['fresh', 'stale', 'unknown', 'demo'].includes(captureState)) {
+      facts = {...facts, captureState};
+    }
     trace = null;
     highlights = new Set();
     highlightedNodes = new Set();

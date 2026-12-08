@@ -150,6 +150,7 @@ func collectDocker(ctx context.Context, run commandRunner) (model.Graph, error) 
 	workers.Wait()
 
 	nodes := map[string]model.Node{}
+	containerNames := make(map[string]string, len(inspected))
 	addEdge := func(from, to, relation, detail string) {
 		g.Edges = append(g.Edges, model.Edge{From: from, To: to, Relation: relation, Confidence: "observed",
 			Evidence: []model.Evidence{{Source: "docker inspect", Detail: detail, ObservedAt: capture}}})
@@ -169,7 +170,13 @@ func collectDocker(ctx context.Context, run commandRunner) (model.Graph, error) 
 				attrs[field] = string(raw)
 			}
 		}
-		nodes[id] = model.Node{ID: id, Kind: "container", Name: strings.TrimPrefix(c.Name, "/"), Attributes: attrs}
+		name := strings.TrimPrefix(c.Name, "/")
+		nodes[id] = model.Node{ID: id, Kind: "container", Name: name, Attributes: attrs}
+		if _, exists := containerNames[name]; exists {
+			containerNames[name] = "" // A rename during inspect made the name ambiguous.
+		} else {
+			containerNames[name] = id
+		}
 
 		for _, m := range c.Mounts {
 			switch m.Type {
@@ -203,12 +210,19 @@ func collectDocker(ctx context.Context, run commandRunner) (model.Graph, error) 
 			addEdge(id, target, relation, detail)
 		}
 	}
+	unresolved := false
 	for _, c := range inspected {
-		dependency, ok := strings.CutPrefix(c.NetworkMode, "container:")
-		from, to := "container:"+c.ID, "container:"+dependency
-		if c.ID != "" && ok && dockerID.MatchString(dependency) && from != to && nodes[to].ID != "" {
-			addEdge(from, to, "shares_network_namespace", "Docker explicitly uses the referenced container's network namespace")
+		ref, explicit := strings.CutPrefix(c.NetworkMode, "container:")
+		if c.ID == "" || !explicit {
+			continue
 		}
+		from := "container:" + c.ID
+		to := namespaceTarget(ref, inspected, nodes, containerNames, omitted == 0)
+		if to == "" || from == to {
+			unresolved = true
+			continue
+		}
+		addEdge(from, to, "shares_network_namespace", "Docker explicitly uses the referenced container's network namespace")
 	}
 	for _, node := range nodes {
 		g.Nodes = append(g.Nodes, node)
@@ -217,6 +231,39 @@ func collectDocker(ctx context.Context, run commandRunner) (model.Graph, error) 
 		g.Coverage[0].Status = "partial"
 		g.Warnings = append(g.Warnings, fmt.Sprintf("%d Docker inventory entries could not be inspected within the capture limits.", omitted))
 	}
+	if unresolved {
+		g.Coverage = append(g.Coverage, model.Coverage{
+			Source: "docker-dependencies", Status: "partial",
+			Detail: "Some explicit Docker network namespace references could not be resolved from the captured inventory.",
+		})
+	}
 	g.Normalize()
 	return g, g.Validate()
+}
+
+// Match Moby's lookup order. A short ID is trustworthy only when the
+// inventory can establish uniqueness across all containers.
+func namespaceTarget(ref string, inspected []dockerContainer, nodes map[string]model.Node, names map[string]string, complete bool) string {
+	if ref == "" {
+		return ""
+	}
+	if id := "container:" + ref; nodes[id].Kind == "container" {
+		return id
+	}
+	if id, exists := names[strings.TrimPrefix(ref, "/")]; exists {
+		return id
+	}
+	if !complete {
+		return ""
+	}
+	var match string
+	for _, c := range inspected {
+		if strings.HasPrefix(c.ID, ref) {
+			if match != "" {
+				return ""
+			}
+			match = "container:" + c.ID
+		}
+	}
+	return match
 }

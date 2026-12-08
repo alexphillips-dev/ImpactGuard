@@ -88,3 +88,56 @@ func TestDockerFailure(t *testing.T) {
 		t.Fatal("expected sanitized Docker error")
 	}
 }
+
+func TestDockerNamespaceReferencesUseCapturedIDsAndNames(t *testing.T) {
+	source := strings.Repeat("d", 64)
+	target := strings.Repeat("a", 64)
+	other := "ab" + strings.Repeat("b", 62)
+	for _, test := range []struct {
+		name, ref, want string
+		incomplete      bool
+	}{
+		{name: "full ID", ref: target, want: target},
+		{name: "exact name", ref: "vpn", want: target},
+		{name: "name with slash", ref: "/vpn", want: target},
+		{name: "name precedes short ID", ref: "aa", want: other},
+		{name: "unique short ID", ref: "aaa", want: target},
+		{name: "ambiguous short ID", ref: "a"},
+		{name: "incomplete inventory cannot establish short ID uniqueness", ref: "aaa", incomplete: true},
+		{name: "missing name", ref: "missing"},
+		{name: "self reference", ref: source},
+		{name: "empty reference"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			run := func(_ context.Context, _ string, args ...string) ([]byte, error) {
+				if args[1] == "ls" {
+					return []byte(source + "\n" + target + "\n" + other), nil
+				}
+				switch args[4] {
+				case source:
+					return json.Marshal(dockerContainer{ID: source, Name: "/client", NetworkMode: "container:" + test.ref})
+				case target:
+					return json.Marshal(dockerContainer{ID: target, Name: "/vpn"})
+				default:
+					if test.incomplete {
+						return nil, errors.New("disappeared")
+					}
+					return json.Marshal(dockerContainer{ID: other, Name: "/aa"})
+				}
+			}
+			g, err := collectDocker(context.Background(), run)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if test.want != "" {
+				if len(g.Edges) != 1 || g.Edges[0].From != "container:"+source || g.Edges[0].To != "container:"+test.want ||
+					g.Edges[0].Relation != "shares_network_namespace" || len(g.Coverage) != 1 {
+					t.Fatalf("unexpected resolved graph: %+v", g)
+				}
+			} else if len(g.Edges) != 0 || len(g.Coverage) != 2 ||
+				g.Coverage[1].Source != "docker-dependencies" || g.Coverage[1].Status != "partial" {
+				t.Fatalf("unresolved namespace reference was not reported: %+v", g)
+			}
+		})
+	}
+}

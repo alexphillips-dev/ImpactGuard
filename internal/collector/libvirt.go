@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -238,16 +239,25 @@ func collectLibvirt(ctx context.Context, run virshRunner, managerDisabled bool) 
 		if err == nil {
 			readVMState(vm.Attributes, state)
 		}
-		if vm.Attributes["state"] == "" {
+		vmState := vm.Attributes["state"]
+		if vmState == "" {
 			markMissed(err)
 		}
 		nodes[vm.ID] = vm
 		scope := "saved"
-		if domain.RuntimeID != "" {
+		_, idErr := strconv.ParseUint(domain.RuntimeID, 10, 31)
+		current := idErr == nil
+		if current {
 			scope = "current"
 		}
+		inactive := vmState == "shut off" || vmState == "crashed"
+		// The XML and state are read separately. A transition between the
+		// reads can leave a configured NIC without a proven live attachment.
+		if domain.RuntimeID != "" && !current || vmState != "" && current == inactive {
+			unresolved = true
+		}
 		when := time.Now().UTC().Format(time.RFC3339Nano)
-		if addVMDependencies(&g, vm.ID, domain, scope, when, nodes) {
+		if addVMDependencies(&g, vm.ID, domain, scope, when, current && !inactive, nodes) {
 			unresolved = true
 		}
 	}
@@ -365,7 +375,7 @@ func readVMState(attrs map[string]string, raw []byte) {
 	}
 }
 
-func addVMDependencies(g *model.Graph, vmID string, domain virshDomain, scope, when string, nodes map[string]model.Node) (unresolved bool) {
+func addVMDependencies(g *model.Graph, vmID string, domain virshDomain, scope, when string, live bool, nodes map[string]model.Node) (unresolved bool) {
 	add := func(target model.Node, relation, detail string) {
 		nodes[target.ID] = target
 		g.Edges = append(g.Edges, model.Edge{
@@ -412,6 +422,10 @@ func addVMDependencies(g *model.Graph, vmID string, domain virshDomain, scope, w
 			}, "disk_on", layerDescription)
 		}
 	}
+	networkRelation := "configured_for"
+	if live {
+		networkRelation = "attached_to"
+	}
 	for _, nic := range domain.Interfaces {
 		var name, detail string
 		switch nic.Type {
@@ -429,7 +443,7 @@ func addVMDependencies(g *model.Graph, vmID string, domain virshDomain, scope, w
 		add(model.Node{
 			ID: model.StableID("network", "libvirt", nic.Type, name), Kind: "network", Name: name,
 			Attributes: map[string]string{"network_type": nic.Type, "manager": "libvirt"},
-		}, "attached_to", detail)
+		}, networkRelation, detail)
 	}
 	return unresolved
 }

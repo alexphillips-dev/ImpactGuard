@@ -41,23 +41,24 @@ type Hop struct {
 }
 
 type Report struct {
-	Selected        model.Node       `json:"selected"`
-	Scenario        string           `json:"scenario"`
-	Assessment      Assessment       `json:"assessment"`
-	Findings        []Finding        `json:"findings"`
-	Risk            string           `json:"risk"`
-	RiskScore       int              `json:"risk_score"`
-	RiskExplanation string           `json:"risk_explanation"`
-	ObservedCount   int              `json:"observed_count"`
-	InferredCount   int              `json:"inferred_count"`
-	ByKind          map[string]int   `json:"by_kind"`
-	Impacts         []Impacted       `json:"impacts"`
-	DetailsLimited  bool             `json:"details_limited,omitempty"`
-	Coverage        []model.Coverage `json:"coverage"`
-	CoverageState   string           `json:"coverage_state"`
-	CoverageLimits  []model.Coverage `json:"coverage_limits"`
-	Warnings        []string         `json:"warnings,omitempty"`
-	Disclaimer      string           `json:"disclaimer"`
+	Selected         model.Node       `json:"selected"`
+	Scenario         string           `json:"scenario"`
+	Assessment       Assessment       `json:"assessment"`
+	Findings         []Finding        `json:"findings"`
+	Risk             string           `json:"risk"`
+	RiskScore        int              `json:"risk_score"`
+	RiskExplanation  string           `json:"risk_explanation"`
+	ObservedCount    int              `json:"observed_count"`
+	InferredCount    int              `json:"inferred_count"`
+	ByKind           map[string]int   `json:"by_kind"`
+	Impacts          []Impacted       `json:"impacts"`
+	DetailsLimited   bool             `json:"details_limited,omitempty"`
+	Coverage         []model.Coverage `json:"coverage"`
+	CoverageState    string           `json:"coverage_state"`
+	CoverageLimits   []model.Coverage `json:"coverage_limits"`
+	RelevantCoverage []model.Coverage `json:"-"` // Used by recovery to check observation age within this scenario.
+	Warnings         []string         `json:"warnings,omitempty"`
+	Disclaimer       string           `json:"disclaimer"`
 }
 
 type Assessment struct {
@@ -135,6 +136,9 @@ func Analyze(g model.Graph, selectedID, scenario string) (Report, error) {
 	reverse := make(map[string][]*model.Edge)
 	for i := range g.Edges {
 		edge := &g.Edges[i]
+		if configuredNetworkAssignment(*edge, nodes[edge.From]) {
+			continue
+		}
 		reverse[edge.To] = append(reverse[edge.To], edge)
 	}
 	for _, links := range reverse {
@@ -183,6 +187,7 @@ func Analyze(g model.Graph, selectedID, scenario string) (Report, error) {
 
 	checks := preflight(g, nodes, selected, scenario, found, unclassified)
 	report.Findings, report.CoverageState, report.CoverageLimits = checks.findings, checks.coverageState, checks.coverageLimits
+	report.RelevantCoverage = checks.relevantCoverage
 	for _, warning := range g.Warnings {
 		if warning != model.VirtualShareBackingWarning || checks.virtualShare {
 			report.Warnings = append(report.Warnings, warning)

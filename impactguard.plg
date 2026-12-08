@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<PLUGIN name="impactguard" author="alexphillips-dev" version="2026.12.08.17" launch="ImpactGuard" icon="impactguard.png" min="7.2.9" pluginURL="https://raw.githubusercontent.com/alexphillips-dev/ImpactGuard/dev/impactguard.plg" support="https://github.com/alexphillips-dev/ImpactGuard">
+<PLUGIN name="impactguard" author="alexphillips-dev" version="2026.12.08.18" launch="ImpactGuard" icon="impactguard.png" min="7.2.9" pluginURL="https://raw.githubusercontent.com/alexphillips-dev/ImpactGuard/dev/impactguard.plg" support="https://github.com/alexphillips-dev/ImpactGuard">
   <CHANGES>
-### 2026.12.08.17
+### 2026.12.08.18
 - Development preview of the read-only ImpactGuard WebGUI plugin.
   </CHANGES>
 
@@ -22,7 +22,7 @@ for path in /boot/config/plugins/impactguard /usr/local/libexec/impactguard /usr
         exit 1
     fi
 done
-archive=/boot/config/plugins/impactguard/impactguard-2026.12.08.17-x86_64-1.txz
+archive=/boot/config/plugins/impactguard/impactguard-2026.12.08.18-x86_64-1.txz
 if [[ -L $archive || ( -e $archive && ! -f $archive ) ]]; then
     printf '%s\n' 'ImpactGuard archive cache path is not an ordinary file.' >&2
     exit 1
@@ -30,9 +30,9 @@ fi
     ]]></INLINE>
   </FILE>
 
-  <FILE Name="/boot/config/plugins/impactguard/impactguard-2026.12.08.17-x86_64-1.txz">
-    <URL>https://raw.githubusercontent.com/alexphillips-dev/ImpactGuard/dev/archive/impactguard-2026.12.08.17-x86_64-1.txz</URL>
-    <SHA256>dff6a14e47290bb64ed7bb3942faa8a4574287d52356ed5f3cf72931e4ab0c81</SHA256>
+  <FILE Name="/boot/config/plugins/impactguard/impactguard-2026.12.08.18-x86_64-1.txz">
+    <URL>https://raw.githubusercontent.com/alexphillips-dev/ImpactGuard/dev/archive/impactguard-2026.12.08.18-x86_64-1.txz</URL>
+    <SHA256>5f5a2e145ba692534a9414c4ee33555252f0a6b1ece6d50f8df0874f1f964989</SHA256>
   </FILE>
 
   <FILE Run="/bin/bash">
@@ -42,9 +42,9 @@ export PATH=/usr/bin:/usr/sbin:/bin:/sbin
 unset ROOT
 umask 077
 cache=/boot/config/plugins/impactguard
-package=impactguard-2026.12.08.17-x86_64-1
+package=impactguard-2026.12.08.18-x86_64-1
 archive=$cache/$package.txz
-expected=dff6a14e47290bb64ed7bb3942faa8a4574287d52356ed5f3cf72931e4ab0c81
+expected=5f5a2e145ba692534a9414c4ee33555252f0a6b1ece6d50f8df0874f1f964989
 package_pattern='^impactguard-[0-9]{4}\.[0-9]{2}\.[0-9]{2}\.[0-9]{2}-x86_64-1$'
 exec 8<"$cache"
 if ! flock -x -w 30 8; then
@@ -138,7 +138,7 @@ set -euo pipefail
 export PATH=/usr/bin:/usr/sbin:/bin:/sbin
 unset ROOT
 umask 077
-package=impactguard-2026.12.08.17-x86_64-1
+package=impactguard-2026.12.08.18-x86_64-1
 cache=/boot/config/plugins/impactguard
 runtime=/run/impactguard
 record=/var/lib/pkgtools/packages/$package
@@ -152,6 +152,18 @@ if [[ -d $cache && ! -L $cache ]]; then
     fi
 fi
 
+shopt -s nullglob
+verify_package_records() {
+    local installed_record
+    for installed_record in /var/lib/pkgtools/packages/impactguard-*-x86_64-1; do
+        if [[ $installed_record != "$record" || ! -f $installed_record || -L $installed_record ]]; then
+            printf '%s\n' 'ImpactGuard found conflicting package records. Restore the manifest for the installed version before removing.' >&2
+            return 1
+        fi
+    done
+}
+verify_package_records
+
 if [[ -d $runtime && ! -L $runtime && $(stat -c '%u:%g:%a' -- "$runtime") == '0:0:700' ]]; then
     lock=$runtime/capture.lock
     if [[ ! -L $lock && ( ! -e $lock || -f $lock ) ]]; then
@@ -161,18 +173,15 @@ if [[ -d $runtime && ! -L $runtime && $(stat -c '%u:%g:%a' -- "$runtime") == '0:
             exit 1
         fi
         clean_runtime=true
+        # Recheck after waiting for an active capture, before removing anything.
+        verify_package_records
     fi
 fi
 
-if [[ -L $record || ( -e $record && ! -f $record ) ]]; then
-    printf '%s\n' 'ImpactGuard found an unexpected installed package record.' >&2
-    exit 1
-fi
 if [[ -f $record ]]; then
     /sbin/removepkg "$package" 8>&- 9>&-
 fi
 
-shopt -s nullglob
 if [[ $clean_runtime == true ]]; then
     history=$runtime/history
     if [[ -d $history && ! -L $history && $(stat -c '%u:%g:%a' -- "$history") == '0:0:700' ]]; then
@@ -183,7 +192,7 @@ if [[ $clean_runtime == true ]]; then
         done
         rmdir -- "$history" 2>/dev/null || true
     fi
-    for file in "$runtime"/{snapshot.json,last-attempt,docker.json,libvirt.json,storage.json,capture.lock,capture-diagnostics.json} "$runtime"/.capture-*; do
+    for file in "$runtime"/{snapshot.json,last-attempt,docker.json,libvirt.json,storage.json,capture.lock,capture-diagnostics.json,capture-generations.json} "$runtime"/.capture-*; do
         if [[ -f $file && ! -L $file ]]; then rm -f -- "$file"; fi
     done
     rmdir -- "$runtime" 2>/dev/null || true

@@ -5,9 +5,17 @@ const maxFitScale = 1.13;
 const dragThreshold = 4;
 const panStep = 40;
 const nudgeStep = 8;
+const focusPadding = 8;
 const arrowDirections = new Map([
   ['ArrowLeft', [-1, 0]], ['ArrowRight', [1, 0]], ['ArrowUp', [0, -1]], ['ArrowDown', [0, 1]],
 ]);
+
+function revealOffset(start, end, near, far) {
+  if (end - start <= far - near) {
+    return Math.max(near - start, 0) + Math.min(far - end, 0);
+  }
+  return end <= near || start >= far ? (near + far - start - end) / 2 : 0;
+}
 
 export function createMapViewport(diagram, svg, plot, {moveNode, onScale}) {
   // A fixed SVG surface uses viewport pixels. Only the inner scene transforms.
@@ -155,6 +163,16 @@ export function createMapViewport(diagram, svg, plot, {moveNode, onScale}) {
     event.preventDefault();
     event.stopImmediatePropagation();
   }, true);
+
+  svg.addEventListener('focusin', event => {
+    if (!camera || diagram.hidden || !event.target.matches(':is(.map-node, .map-edge):focus-visible')) return;
+    const viewport = svg.getBoundingClientRect();
+    const target = event.target.getBoundingClientRect();
+    const inset = Math.min(focusPadding, viewport.width / 4, viewport.height / 4);
+    const dx = revealOffset(target.left, target.right, viewport.left + inset, viewport.right - inset);
+    const dy = revealOffset(target.top, target.bottom, viewport.top + inset, viewport.bottom - inset);
+    if (dx || dy) pan(dx, dy);
+  });
 
   diagram.addEventListener('keydown', event => {
     const direction = arrowDirections.get(event.key);

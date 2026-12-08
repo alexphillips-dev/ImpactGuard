@@ -124,9 +124,7 @@ impactguard:
 impactguard:
 EOF
 
-CGO_ENABLED=0 GOOS=linux GOARCH=amd64 GOAMD64=v1 go build \
-    -buildvcs=false -trimpath -ldflags='-s -w -buildid=' \
-    -o "$libexec/impactguard" ./cmd/impactguard
+bash "$root/scripts/build-unraid-binary.sh" "$libexec/impactguard"
 chmod 0755 -- "$libexec/impactguard"
 
 LC_ALL=C tar -C "$files" --sort=name --format=ustar --mtime="@${SOURCE_DATE_EPOCH:-0}" \

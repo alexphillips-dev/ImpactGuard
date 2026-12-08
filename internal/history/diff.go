@@ -73,6 +73,8 @@ func Diff(before, after model.Graph) (Report, error) {
 	}
 	canRemove := before.Origin == after.Origin && !incomplete(before.Coverage) && !incomplete(after.Coverage) &&
 		maps.Equal(sourceNames(before), sourceNames(after))
+	currentDockerCoverage := dockerCoverageComplete(before) && dockerCoverageComplete(after)
+	suppressedAttributes := false
 	oldNodes := configurationNodes(before.Nodes)
 	newNodes := configurationNodes(after.Nodes)
 	for id, old := range oldNodes {
@@ -85,8 +87,9 @@ func Diff(before, after model.Graph) (Report, error) {
 			}
 			continue
 		}
-		if old.Name != current.Name || old.Kind != current.Kind || old.Criticality != current.Criticality ||
-			changedConfigurationAttributes(old.Attributes, current.Attributes, canRemove) {
+		changed, suppressed := configurationAttributeChanges(old, current, canRemove, currentDockerCoverage)
+		suppressedAttributes = suppressedAttributes || suppressed
+		if old.Name != current.Name || old.Kind != current.Kind || old.Criticality != current.Criticality || changed {
 			report.Resources = append(report.Resources, ResourceChange{ID: id, Change: "modified", Before: &old, After: &current})
 		}
 	}
@@ -96,8 +99,8 @@ func Diff(before, after model.Graph) (Report, error) {
 		}
 	}
 	sort.Slice(report.Resources, func(i, j int) bool { return report.Resources[i].ID < report.Resources[j].ID })
-	diffDependencies(&report, before, after, oldNodes, newNodes, canRemove)
-	if report.SuppressedRemovedResources > 0 || report.SuppressedRemovedDependencies > 0 {
+	diffDependencies(&report, before, after, oldNodes, newNodes, canRemove, currentDockerCoverage)
+	if report.SuppressedRemovedResources > 0 || report.SuppressedRemovedDependencies > 0 || suppressedAttributes {
 		report.Warnings = append(report.Warnings, "Some missing observations lack current, comparable source coverage. Their removal could not be verified.")
 	}
 	return report, nil
@@ -127,16 +130,27 @@ func configurationNodes(nodes []model.Node) map[string]model.Node {
 	return result
 }
 
-func changedConfigurationAttributes(old, current map[string]string, canRemove bool) bool {
+func configurationAttributeChanges(old, current model.Node, canRemove, currentDockerCoverage bool) (changed, suppressed bool) {
 	if canRemove {
-		return !maps.Equal(old, current)
+		return !maps.Equal(old.Attributes, current.Attributes), false
 	}
-	for key, value := range current {
-		if previous, found := old[key]; !found || value != previous {
-			return true
+	for key, value := range current.Attributes {
+		if previous, found := old.Attributes[key]; !found || value != previous {
+			changed = true
 		}
 	}
-	return false
+	for key := range old.Attributes {
+		if _, found := current.Attributes[key]; found {
+			continue
+		}
+		// Docker inspect omits this attribute when the container has no configured ports.
+		if currentDockerCoverage && old.Kind == "container" && current.Kind == "container" && key == "ports_configured" {
+			changed = true
+		} else {
+			suppressed = true
+		}
+	}
+	return changed, suppressed
 }
 
 type dependencyKey struct{ from, to, relation, confidence string }
@@ -146,9 +160,8 @@ type dependencyFacts struct {
 	facts map[model.Evidence]bool
 }
 
-func diffDependencies(report *Report, before, after model.Graph, oldNodes, newNodes map[string]model.Node, canRemove bool) {
+func diffDependencies(report *Report, before, after model.Graph, oldNodes, newNodes map[string]model.Node, canRemove, currentDockerCoverage bool) {
 	old, current := configurationEdges(before), configurationEdges(after)
-	currentDockerCoverage := dockerCoverageComplete(before) && dockerCoverageComplete(after)
 	for key, previous := range old {
 		present, exists := current[key]
 		change := DependencyChange{From: key.from, To: key.to, Relation: key.relation, Confidence: key.confidence, Before: &previous.edge}
@@ -161,7 +174,9 @@ func diffDependencies(report *Report, before, after model.Graph, oldNodes, newNo
 			}
 			continue
 		}
-		if changedFacts(previous.facts, present.facts, canRemove) {
+		canRemoveFacts := canRemove || currentDockerCoverage && key.relation == "mounts" &&
+			verifiedDockerRemoval(key, previous, current, oldNodes, newNodes)
+		if changedFacts(previous.facts, present.facts, canRemoveFacts) {
 			change.Change = "modified"
 			change.After = &present.edge
 			report.Dependencies = append(report.Dependencies, change)
@@ -216,15 +231,25 @@ func verifiedDockerRemoval(key dependencyKey, prior dependencyFacts, current map
 	default:
 		return false
 	}
-	for fact := range prior.facts {
-		if fact.Source != "docker inspect" {
-			return false
-		}
+	if !dockerInspectionFacts(prior.facts) {
+		return false
+	}
+	if present, exists := current[key]; exists && (newNodes[key.to].Kind != oldTarget.Kind || !dockerInspectionFacts(present.facts)) {
+		return false
 	}
 	// A relationship with weaker confidence still exists in the new capture.
 	key.confidence = "inferred"
 	_, mayRemain := current[key]
-	return len(prior.facts) > 0 && !mayRemain
+	return !mayRemain
+}
+
+func dockerInspectionFacts(facts map[model.Evidence]bool) bool {
+	for fact := range facts {
+		if fact.Source != "docker inspect" {
+			return false
+		}
+	}
+	return len(facts) > 0
 }
 
 func configurationEdges(g model.Graph) map[dependencyKey]dependencyFacts {
@@ -235,9 +260,12 @@ func configurationEdges(g model.Graph) map[dependencyKey]dependencyFacts {
 	edges := make(map[dependencyKey]dependencyFacts, len(g.Edges))
 	for _, edge := range g.Edges {
 		key := dependencyKey{edge.From, edge.To, edge.Relation, edge.Confidence}
-		dockerNetwork := (edge.Relation == "attached_to" || edge.Relation == "configured_for") &&
-			nodes[edge.From].Kind == "container" && nodes[edge.To].Attributes["namespace"] == "docker"
-		if dockerNetwork {
+		from, to := nodes[edge.From], nodes[edge.To]
+		networkRelation := edge.Relation == "attached_to" || edge.Relation == "configured_for"
+		dockerNetwork := networkRelation && from.Kind == "container" && to.Kind == "network" && to.Attributes["namespace"] == "docker"
+		libvirtNetwork := networkRelation && from.Kind == "vm" && to.Kind == "network" && to.Attributes["manager"] == "libvirt" &&
+			slices.IndexFunc(edge.Evidence, func(e model.Evidence) bool { return e.Source != "libvirt domain XML" }) == -1
+		if dockerNetwork || libvirtNetwork {
 			key.relation = "network_membership"
 		}
 		record, exists := edges[key]

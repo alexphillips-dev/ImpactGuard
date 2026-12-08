@@ -8,6 +8,10 @@ Run `impactguard recovery -fixture <snapshot> -node <node-id>` to see the curren
 
 The catalog contains `schema_version: "1.0"` and a `records` array. Each record has `scope_id`, `artifact_sha256`, RFC 3339 `backup_at` and `readable_at`, and `independent_failure_domain`. An optional `restore_drill` has its own `scope_id`, `artifact_sha256`, `completed_at`, `result` and `validation`. Omit the drill when there is none. Matching tested evidence requires a `passed` result with a validation description and exact scope and digest. The preview treats backups older than 30 days as unknown. These records represent operator evidence of the exercise and artifact.
 
+Recovery assesses a complete impact scope from an inventory less than 15 minutes old. Relevant sources must have current observations when their observation times are recorded. Stale, future-dated, incomplete, or abbreviated inventory leaves readiness unknown. A coverage gap outside the selected scope can coexist with verified evidence for that scope.
+
+The version 2 scope fingerprint includes observed relationships, recorded workload network prerequisites, Docker mount destinations and access modes, and libvirt disk targets when available. Observation times and changes between active and saved views of the same mapping leave the fingerprint stable. Scope IDs generated using the earlier fingerprint are ineligible. Review the newly generated scope and validate the drill against that configuration before updating the catalog. The catalog still uses schema version `1.0`.
+
 The WebGUI shows the same manual ordering and checkpoints from the snapshot and reports readiness as unknown. Catalog evidence is evaluated only for the CLI command that reads it.
 
 ## Readiness definitions (non-negotiable)

@@ -25,11 +25,13 @@ func TestDiffIgnoresCaptureTimesAndRuntimeChanges(t *testing.T) {
 	after.Edges[0].Evidence[0].Detail = "Stored Docker network assignment: Internal"
 	for _, g := range []*model.Graph{&before, &after} {
 		g.Nodes = append(g.Nodes, model.Node{ID: "vm", Name: "Test VM", Kind: "vm"})
+		g.Nodes = append(g.Nodes, model.Node{ID: "vm-network", Name: "VM Network", Kind: "network", Attributes: map[string]string{"manager": "libvirt"}})
 		g.Edges = append(g.Edges, model.Edge{
-			From: "vm", To: "network", Confidence: "observed", Relation: "attached_to",
+			From: "vm", To: "vm-network", Confidence: "observed", Relation: "attached_to",
 			Evidence: []model.Evidence{{Source: "libvirt domain XML", Detail: "Network interface in the current definition.", ObservedAt: g.CollectedAt}},
 		})
 	}
+	after.Edges[1].Relation = "configured_for"
 	after.Edges[1].Evidence[0].Detail = "Network interface in the saved definition."
 	after.Edges[1].Evidence = append(after.Edges[1].Evidence, model.Evidence{
 		Source: "libvirt domain XML", Detail: after.Edges[1].Evidence[0].Detail, ObservedAt: before.CollectedAt,
@@ -142,6 +144,88 @@ func TestDiffUsesCurrentDockerCoverageForSurvivingContainerEdges(t *testing.T) {
 			}
 			if removed != tc.removed || (len(report.Warnings) > 0) != tc.warning {
 				t.Fatalf("unexpected source-scoped history result: %+v", report)
+			}
+		})
+	}
+}
+
+func TestDiffUsesOwningSourceForMissingConfigurationAttributes(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		key      string
+		mutate   func(*model.Graph, *model.Graph)
+		verified bool
+	}{
+		{name: "last configured port", key: "ports_configured", verified: true},
+		{name: "unowned attribute", key: "custom"},
+		{name: "partial Docker", key: "ports_configured", mutate: func(_, after *model.Graph) {
+			after.Coverage[0].Status = "partial"
+		}},
+		{name: "stale prior Docker", key: "ports_configured", mutate: func(before, _ *model.Graph) {
+			before.Coverage[0].Stale = true
+		}},
+		{name: "different capture origin", key: "ports_configured", mutate: func(before, _ *model.Graph) {
+			before.Origin = "different-collector"
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			before := capture("2026-12-07T10:00:00Z")
+			after := capture("2026-12-07T11:00:00Z")
+			for _, g := range []*model.Graph{&before, &after} {
+				g.Origin = "unraid-host"
+				g.Coverage = append(g.Coverage, model.Coverage{Source: "libvirt", Status: "unavailable"})
+			}
+			before.Nodes[0].Attributes[tc.key] = `{"443/tcp":[{"HostPort":"8443"}]}`
+			if tc.mutate != nil {
+				tc.mutate(&before, &after)
+			}
+			report := requireDiff(t, before, after)
+			if tc.verified {
+				if len(report.Resources) != 1 || report.Resources[0].ID != "workload" || report.Resources[0].Change != "modified" || len(report.Warnings) != 0 {
+					t.Fatalf("expected verified configured port removal: %+v", report)
+				}
+			} else if len(report.Resources) != 0 || len(report.Warnings) != 1 || report.SuppressedRemovedResources != 0 {
+				t.Fatalf("expected warning for suppressed attribute removal without counting a missing node: %+v", report)
+			}
+		})
+	}
+}
+
+func TestDiffUsesOwningSourceForFactRemovalOnSurvivingMount(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		mutate   func(*model.Graph, *model.Graph)
+		verified bool
+	}{
+		{name: "one of two bind destinations", verified: true},
+		{name: "unavailable Docker", mutate: func(_, after *model.Graph) { after.Coverage[0].Status = "unavailable" }},
+		{name: "additional evidence is not Docker owned", mutate: func(before, after *model.Graph) {
+			for _, g := range []*model.Graph{before, after} {
+				g.Edges[1].Evidence[0].Source = "another collector"
+			}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			before := capture("2026-12-07T10:00:00Z")
+			after := capture("2026-12-07T11:00:00Z")
+			for _, g := range []*model.Graph{&before, &after} {
+				g.Origin = "unraid-host"
+				g.Coverage = append(g.Coverage, model.Coverage{Source: "libvirt", Status: "unavailable"})
+				g.Nodes = append(g.Nodes, model.Node{ID: "mount", Kind: "storage_path", Name: "Demo appdata"})
+				g.Edges = append(g.Edges, model.Edge{From: "workload", To: "mount", Relation: "mounts", Confidence: "observed",
+					Evidence: []model.Evidence{{Source: "docker inspect", Detail: "Bind mount to /config"}}})
+			}
+			before.Edges[1].Evidence = append(before.Edges[1].Evidence, model.Evidence{Source: "docker inspect", Detail: "Bind mount to /cache"})
+			if tc.mutate != nil {
+				tc.mutate(&before, &after)
+			}
+			report := requireDiff(t, before, after)
+			if tc.verified {
+				if len(report.Dependencies) != 1 || report.Dependencies[0].Relation != "mounts" || report.Dependencies[0].Change != "modified" {
+					t.Fatalf("a confirmed missing Docker mount fact should change the surviving relationship: %+v", report)
+				}
+			} else if len(report.Dependencies) != 0 {
+				t.Fatalf("mount fact removal was not established: %+v", report)
 			}
 		})
 	}

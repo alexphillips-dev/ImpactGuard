@@ -17,6 +17,7 @@ const backendMessages = new Set([
   msg('Libvirt reported no active or inactive VM definitions.'),
   msg('Some VM definitions or status fields were unavailable or could not be validated.'),
   msg('Container runtime, mounts, and observed network assignments; Unraid templates are outside this source.'),
+  msg('Some explicit Docker network namespace references could not be resolved from the captured inventory.'),
   msg('Some missing observations lack current, comparable source coverage. Their removal could not be verified.'),
   msg('Docker network membership'),
   msg('docker inspect'),
@@ -134,6 +135,7 @@ const coverageSubject = {
 
 const collectorNames = {
   docker: msg('Docker'),
+  'docker-dependencies': msg('Docker dependencies'),
   libvirt: msg('VM definitions'),
   'libvirt-dependencies': msg('VM dependencies'),
   'unraid-storage': msg('Storage inventory'),
@@ -161,6 +163,8 @@ export function backendText(value) {
   if (match) return t('Active Docker endpoint on {name}', {name: match[1]});
   match = /^The selected container requests (\S+)\. Another container publishes the overlapping (\S+)\.$/.exec(value);
   if (match) return t('The selected container requests {requested}. Another container publishes the overlapping {published}.', {requested: match[1], published: match[2]});
+  match = /^Another container publishes (\S+)\. The selected mapping uses an unverified default host address\.$/.exec(value);
+  if (match) return t('Another container publishes {published}. The selected mapping uses an unverified default host address.', {published: match[1]});
 
   match = /^(Local (?:file|block) (?:disk source|backing image)|Configured (?:host bridge|libvirt virtual network))(?: for ([\w.-]+))? in the (current|saved) definition\.$/.exec(value);
   if (match) {

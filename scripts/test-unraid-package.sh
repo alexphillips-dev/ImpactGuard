@@ -16,6 +16,7 @@ import struct
 import subprocess
 import sys
 import tarfile
+import tempfile
 import xml.etree.ElementTree as xml
 from configparser import ConfigParser
 from pathlib import Path
@@ -67,6 +68,10 @@ if asset.findtext("SHA256") != digest:
     raise SystemExit("Manifest does not match the archive SHA-256")
 if archive.with_name(f"{archive_name}.sha256").read_text() != f"{digest}  {archive_name}\n":
     raise SystemExit("Published checksum does not match the archive")
+template = (root / "integrations/unraid7/impactguard.plg.in").read_bytes()
+expected_installer = template.replace(b"@@VERSION@@", version.encode()).replace(b"@@SHA256@@", digest.encode())
+if installer != expected_installer:
+    raise SystemExit("Packaged manifest differs from the reviewed installer template")
 
 static = root / "internal/server/static"
 expected = {
@@ -170,6 +175,12 @@ with tarfile.open(archive, "r:xz") as package:
     entry_size, count = struct.unpack_from("<HH", binary, 54)
     if any(struct.unpack_from("<I", binary, table_offset + i * entry_size)[0] == 3 for i in range(count)):
         raise SystemExit("Packaged binary requires a dynamic ELF interpreter")
+
+with tempfile.TemporaryDirectory(prefix="impactguard-package-check-") as work:
+    rebuilt = Path(work) / "impactguard"
+    subprocess.run(["bash", str(root / "scripts/build-unraid-binary.sh"), str(rebuilt)], check=True)
+    if binary != rebuilt.read_bytes():
+        raise SystemExit("Packaged binary differs from the reviewed Go source build")
 
 print(f"Verified {archive_name}, SHA-256 {digest}, manifest lifecycle, and packaged source")
 PY

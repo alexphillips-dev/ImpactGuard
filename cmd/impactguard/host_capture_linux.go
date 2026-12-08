@@ -131,7 +131,9 @@ func refreshInventory(dir string, providers inventory.Providers) (int, string) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 28*time.Second)
 	defer cancel()
-	snapshot, err := inventory.Capture(ctx, dir, providers, now)
+	snapshot, err := inventory.Capture(ctx, dir, providers, now, func(name string, limit int64) (*os.File, error) {
+		return openRuntimeFile(dir, name, syscall.O_RDONLY, limit)
+	})
 	if err != nil {
 		if errors.Is(err, context.DeadlineExceeded) {
 			outcome = "timed_out"

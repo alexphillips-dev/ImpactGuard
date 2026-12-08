@@ -46,7 +46,8 @@ export function snapshotFacts(graph, status, now = Date.now()) {
   const captureFreshness = associated?.capture_freshness ?? snapshot?.capture_freshness;
   const isDemo = graph.origin === 'synthetic-demo' || associated?.mode === 'demo' || freshness === 'demo';
   // Prefer the server's policy for snapshots it identifies. The fallback applies to older local graphs.
-  const fallbackFreshness = Number.isFinite(age) ? age > staleAfterMilliseconds ? 'stale' : 'fresh' : 'unknown';
+  const fallbackFreshness = Number.isFinite(age) && age >= 0
+    ? age >= staleAfterMilliseconds ? 'stale' : 'fresh' : 'unknown';
   const captureState = isDemo ? 'demo' : [captureFreshness, freshness].find(value => freshnessLevels.has(value)) ?? fallbackFreshness;
   const allComplete = coverage.every(source => source.stale !== true && (source.status === 'complete' || (isDemo && source.status === 'demo')));
   const coverageState = coverage.length ? allComplete ? 'complete' : 'partial' : 'unknown';
@@ -68,7 +69,8 @@ const riskLevels = new Set(['low', 'moderate', 'high', 'critical', 'unknown']);
 const freshnessLevels = new Set(['fresh', 'stale', 'unknown', 'demo']);
 const sourceStates = new Set(['complete', 'partial', 'unavailable', 'demo']);
 const coverageSourceLabels = new Map([
-  ['docker', msg('Docker')], ['libvirt', msg('VM definitions')], ['libvirt-dependencies', msg('VM dependencies')],
+  ['docker', msg('Docker')], ['docker-dependencies', msg('Docker dependencies')],
+  ['libvirt', msg('VM definitions')], ['libvirt-dependencies', msg('VM dependencies')],
   ['unraid', msg('Unraid')], ['unraid-storage', msg('Pools and disks')], ['unraid-shares', msg('Shares')],
   ['storage-path-resolution', msg('Storage paths')], ['other', msg('Other sources')], ['unknown', msg('Unknown source')],
 ]);

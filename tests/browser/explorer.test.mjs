@@ -555,6 +555,9 @@ test('impact explorer works with Chromium and the native gateway contract', {tim
   let coverageMode = 'available';
   const detail = 'Fixture local collector detail <b>unescaped text</b>';
   let failGraph = false;
+  let noSavedGraph = false;
+  let captureExpired = false;
+  let additionalComponent;
   let scopedCoverageMode = 'legacy';
   const server = createServer(async (request, response) => {
     const url = new URL(request.url, 'http://localhost');
@@ -563,7 +566,9 @@ test('impact explorer works with Chromium and the native gateway contract', {tim
       if (url.pathname === '/gateway') {
         if (route === 'graph') {
           if (failGraph) return json(response, {error: diagnosticsSecret}, 503);
-          return json(response, initialGraph, 200, {'X-ImpactGuard-Snapshot-ID': snapshotID});
+          if (noSavedGraph) return json(response, {...initialGraph, origin: 'unavailable', nodes: [], edges: []});
+          const graph = additionalComponent ? {...initialGraph, nodes: [...initialGraph.nodes, additionalComponent]} : initialGraph;
+          return json(response, graph, 200, {'X-ImpactGuard-Snapshot-ID': snapshotID});
         }
         if (route === 'status') {
           if (coverageMode === 'failure') return json(response, {error: diagnosticsSecret}, 503);
@@ -585,7 +590,7 @@ test('impact explorer works with Chromium and the native gateway contract', {tim
           const report = {
             ...(omitImpactID ? {} : {snapshot_id: useChangedImpactID ? 'external-update' : snapshotID}), selected, impacts, risk: 'low', risk_score: 0,
             scenario: url.searchParams.get('scenario'), collected_at: capture,
-            freshness: 'stale', capture_freshness: refreshCount ? 'fresh' : 'stale', coverage,
+            freshness: 'stale', capture_freshness: !refreshCount || captureExpired ? 'stale' : 'fresh', coverage,
             observed_count: impacts?.length ?? 0, inferred_count: 0, warnings: [privateEvidence],
             assessment: {mechanism: 'availability_loss', assumption: 'A prerequisite becomes unavailable.', manual_checks: ['Review direct consumers.']},
             findings: [{rule_id: 'IG-STORAGE-002', kind: 'unverified_storage_path', severity: 'warning', check_status: 'unknown',
@@ -990,6 +995,31 @@ test('impact explorer works with Chromium and the native gateway contract', {tim
   assert.match(await state("document.querySelector('.scope-coverage').textContent"), /entry exceeded the capture size limit/);
   assert.doesNotMatch(await state("document.querySelector('.scope-coverage').textContent"), /libvirt|VM Manager/);
   assert.match(await state("document.querySelector('#results-content').textContent"), /Source coverage warnings \(2\).*\(2 occurrences\)/);
+  captureExpired = true;
+  await evaluate("document.querySelector('#run').click()");
+  await waitFor("document.querySelector('#mode').textContent === 'Stale capture'", 'Reanalysis did not detect an aged capture');
+  const anchorStale = () => state("document.querySelector('#network-plot [data-anchor=true]').dataset.stale");
+  assert.equal(await anchorStale(), 'true');
+  await evaluate(`
+    const scenario = document.querySelector('#scenario');
+    scenario.value = 'remove';
+    scenario.dispatchEvent(new Event('change'));
+  `);
+  assert.equal(await anchorStale(), 'true', 'Changing the scenario dropped known stale capture evidence');
+  assert.equal(await state("document.querySelector('#selected-badge').hidden"), true);
+  assert.equal(await state("document.querySelector('#mode').textContent"), 'Stale capture');
+  await evaluate("document.querySelector('#run').click()");
+  await waitFor("document.querySelector('#results-content').textContent.includes('Storage path verification warnings')", 'Changed scenario did not finish');
+  captureExpired = false;
+  const fallbackFreshness = await evaluate(`(async () => {
+    const {snapshotFacts, staleAfterMilliseconds} = await import('/explorer.js');
+    const now = Date.parse('2026-12-07T19:20:00Z');
+    return [-1, staleAfterMilliseconds - 1, staleAfterMilliseconds].map(age => {
+      const graph = {origin: 'fixture', collected_at: new Date(now - age).toISOString()};
+      return snapshotFacts(graph, null, now).captureState;
+    });
+  })()`);
+  assert.deepEqual(fallbackFreshness, ['unknown', 'fresh', 'stale']);
   await cdp('Emulation.setDeviceMetricsOverride', {width: 320, height: 900, deviceScaleFactor: 1, mobile: false});
   await evaluate(`
     const summaries = [...document.querySelectorAll('#results-content summary')];
@@ -1020,10 +1050,26 @@ test('impact explorer works with Chromium and the native gateway contract', {tim
   assert.equal(await state("document.querySelector('#node-count').textContent"), '2');
   assert.equal(await state("document.querySelector('#refresh').disabled"), false);
   assert.equal(refreshRequests, 3, 'Rate-limited startup retried the capture');
+  snapshotID = 'd'.repeat(64);
+  additionalComponent = {id: 'network:later', kind: 'network', name: 'Another session’s new network'};
   await evaluate("document.querySelector('#refresh').click()");
   await until(() => refreshRequests === 4, 'Manual capture could not be requested after rate limiting');
   await waitFor("!document.querySelector('#refresh').disabled", 'Refresh did not finish after rate-limit response');
-  assert.equal(await state("document.querySelector('#refresh-status').textContent.match(/rate-limited/g).length"), 1);
+  assert.equal(await state("document.querySelector('#node-count').textContent"), '3', 'Manual rate limit kept the earlier saved capture');
+  assert.match(await state("document.querySelector('#refresh-status').textContent"), /Showing the latest saved capture/);
+  assert.equal(await state("document.querySelector('#selected-badge').textContent"), first.name);
+
+  for (const missingCapture of [false, true]) {
+    failGraph = !missingCapture;
+    noSavedGraph = missingCapture;
+    const expectedRequests = refreshRequests + 1;
+    await evaluate("document.querySelector('#refresh').click()");
+    await until(() => refreshRequests === expectedRequests, 'Saved-capture reload was not requested');
+    await waitFor("!document.querySelector('#refresh').disabled", 'Saved-capture reload did not finish');
+    assert.match(await state("document.querySelector('#refresh-status').textContent"), /Showing the previously loaded data/);
+    assert.equal(await state("document.querySelector('#node-count').textContent"), '3');
+    assert.equal(await state("document.querySelector('#selected-badge').textContent"), first.name);
+  }
 
   failGraph = true;
   refreshStatus = 503;
@@ -1052,7 +1098,7 @@ test('impact explorer works with Chromium and the native gateway contract', {tim
   assert.equal(Object.hasOwn(standalone.server.inventory, 'storage_possible_backing'), false);
   assert.equal(Object.hasOwn(standalone.server.inventory, 'storage_unresolved_reasons'), false);
   assert.equal(await state("document.querySelector('#diagnostic-storage').hidden"), true);
-  assert.equal(refreshRequests, 5, 'Standalone mode ran an inventory capture');
+  assert.equal(refreshRequests, 7, 'Standalone mode ran an inventory capture');
   await cdp('Emulation.setScriptExecutionDisabled', {value: true});
   await cdp('Page.navigate', {url: `${address}/no-script`});
   await until(async () => {
@@ -1560,6 +1606,23 @@ test('dependency map explores exact scenario paths and compares saved snapshots'
   await key('ArrowRight', 39);
   assert.ok((await card(pool.id)).x < beforePan.x, 'With focus on the viewport, ArrowRight must pan the diagram');
   assert.deepEqual(await viewport(), fixedViewport, 'Keyboard panning scrolled the page');
+  await evaluate(`
+    const frame = document.querySelector('#map-diagram');
+    for (let i = 0; i < 12; i += 1) {
+      frame.dispatchEvent(new KeyboardEvent('keydown', {key: 'ArrowRight', shiftKey: true, bubbles: true, cancelable: true}));
+    }
+  `);
+  assert.ok((await card(pool.id)).right < (await viewport()).svg.left, 'Keyboard pan did not move the diagram fully out of view');
+  await key('Tab', 9);
+  if (await state("document.activeElement.id === 'network-svg'")) await key('Tab', 9);
+  const focusedEdge = await state(`{
+    const viewport = document.querySelector('#network-svg').getBoundingClientRect();
+    const control = document.activeElement;
+    const bounds = control.getBoundingClientRect();
+    return control.matches('.map-edge') && bounds.right > viewport.left && bounds.left < viewport.right;
+  }`);
+  assert.equal(focusedEdge, true, 'Tab must reveal the focused edge after keyboard panning');
+  assert.deepEqual(await viewport(), fixedViewport, 'Revealing keyboard focus moved the document');
   await click('#map-fit');
 
   const beforeDrag = await card(backingPath.id);

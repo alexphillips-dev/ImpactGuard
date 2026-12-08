@@ -191,10 +191,14 @@ async function analyze() {
     const sameCapture = state.snapshotID && [snapshotID, report.snapshot_id].includes(state.snapshotID);
     if (report.freshness === 'stale' || report.freshness === 'unknown') state.legacyIncomplete = true;
     const captureFreshness = report.capture_freshness ?? report.freshness;
-    if (sameCapture && (captureFreshness === 'stale' || captureFreshness === 'unknown')) {
-      elements.mode.textContent = captureStateLabel(captureFreshness);
+    if (sameCapture) {
+      if (captureFreshness === 'stale' || captureFreshness === 'unknown') {
+        elements.mode.textContent = captureStateLabel(captureFreshness);
+      } else if (captureFreshness === 'fresh') {
+        elements.mode.textContent = t('Read-only snapshot');
+      }
+      dependencyMap.setReport(report, captureFreshness);
     }
-    if (sameCapture) dependencyMap.setReport(report);
     renderReport(elements, report, state.index.nodes, state.legacyIncomplete, sameCapture ? dependencyMap.focusImpact : undefined);
     diagnostics.setScenario(report);
     const count = Number.isInteger(report.observed_count) && Number.isInteger(report.inferred_count)
@@ -222,12 +226,14 @@ async function analyze() {
   }
 }
 
-async function loadSnapshot() {
+async function loadSnapshot({keepPreviousReport = false} = {}) {
   state.snapshotRequest?.abort();
   const request = new AbortController();
   state.snapshotRequest = request;
-  resetReport(t('Loading the dependency snapshot…'));
-  elements.run.disabled = true;
+  if (!keepPreviousReport) {
+    resetReport(t('Loading the dependency snapshot…'));
+    elements.run.disabled = true;
+  }
   const timer = setTimeout(() => request.abort(new DOMException('Snapshot load timed out', 'TimeoutError')), 10_000);
   try {
     const [graph, status] = await Promise.all([
@@ -235,7 +241,11 @@ async function loadSnapshot() {
       fetchJSON(apiURL('status'), {signal: request.signal}, 'status').then(reply => reply.value).catch(() => null),
     ]);
     if (state.snapshotRequest !== request) return false;
+    if (keepPreviousReport && graph.value?.origin === 'unavailable') {
+      throw new Error('No saved snapshot is available.');
+    }
     installGraph(graph.value, status, graph.snapshotID);
+    if (keepPreviousReport) resetReport('');
     if (state.selected) await analyze();
     else resetReport(t('No component is available to analyze.'));
     return true;
@@ -246,7 +256,7 @@ async function loadSnapshot() {
       ? t('Could not reload the snapshot. Showing the previously loaded data.')
       : t('Could not load the dependency snapshot. Reload the page to try again.');
     showRefreshNotice(message);
-    resetReport(error.name === 'TimeoutError' ? t('Timed out while loading the dependency snapshot.') : message);
+    if (!keepPreviousReport) resetReport(error.name === 'TimeoutError' ? t('Timed out while loading the dependency snapshot.') : message);
     return false;
   } finally {
     clearTimeout(timer);
@@ -272,13 +282,19 @@ async function refreshSnapshot() {
       showRefreshNotice(warning);
     }
   } catch (error) {
+    if (error.status === 429) {
+      const hadSavedCapture = Boolean(state.graph && state.graph.origin !== 'unavailable');
+      const reloaded = await loadSnapshot({keepPreviousReport: hadSavedCapture});
+      if (reloaded || !hadSavedCapture) {
+        showRefreshNotice(reloaded && state.graph.origin !== 'unavailable'
+          ? t('Inventory refresh is busy or rate-limited. Showing the latest saved capture.')
+          : t('Inventory refresh is busy or rate-limited. Try again shortly.'));
+      }
+      return;
+    }
     if (!state.graph) await loadSnapshot();
     const saved = state.graph && state.graph.origin !== 'unavailable';
-    if (error.status === 429) {
-      showRefreshNotice(saved
-        ? t('Inventory refresh is busy or rate-limited. Showing the latest saved capture.')
-        : t('Inventory refresh is busy or rate-limited. Try again shortly.'));
-    } else if (error.name === 'TimeoutError') {
+    if (error.name === 'TimeoutError') {
       showRefreshNotice(t('Refresh timed out. Reload the page to check for an updated snapshot.'));
     } else {
       showRefreshNotice(saved

@@ -265,7 +265,7 @@ func coverageReason(value string) string {
 }
 
 func sourceGroup(value string) string {
-	return group(value, "docker", "libvirt", "libvirt-dependencies", "unraid", "unraid-storage", "unraid-shares", "storage-path-resolution")
+	return group(value, "docker", "docker-dependencies", "libvirt", "libvirt-dependencies", "unraid", "unraid-storage", "unraid-shares", "storage-path-resolution")
 }
 
 func describeCoverage(records []model.Coverage, now time.Time) []Coverage {

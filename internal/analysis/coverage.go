@@ -3,9 +3,12 @@ package analysis
 import (
 	"cmp"
 	"slices"
+	"time"
 
 	"github.com/alexphillips-dev/ImpactGuard/internal/model"
 )
+
+const CaptureStaleAfter = 15 * time.Minute
 
 type coverageScope struct {
 	sources               map[string]bool // true for sources expected in a native host capture
@@ -14,13 +17,17 @@ type coverageScope struct {
 }
 
 func (s *coverageScope) includeNode(node model.Node) {
+	includeDocker := func() {
+		s.sources["docker"] = true
+		s.sources["docker-dependencies"] = false // Emitted only when dependency discovery is limited.
+	}
 	includeVMs := func() {
 		s.sources["libvirt"] = true
 		s.sources["libvirt-dependencies"] = false // Emitted only when dependency discovery is limited.
 	}
 	switch node.Kind {
 	case "container":
-		s.sources["docker"] = true
+		includeDocker()
 	case "vm":
 		includeVMs()
 	case "network":
@@ -32,7 +39,7 @@ func (s *coverageScope) includeNode(node model.Node) {
 			namespace = ""
 		}
 		if namespace != "libvirt" {
-			s.sources["docker"] = true
+			includeDocker()
 		}
 		if namespace != "docker" {
 			includeVMs()
@@ -40,7 +47,7 @@ func (s *coverageScope) includeNode(node model.Node) {
 	case "pool", "disk", "share", "storage_path":
 		// Either workload collector may have configured references to storage.
 		// A disabled VM manager does not establish what its stored definitions contain.
-		s.sources["docker"] = true
+		includeDocker()
 		includeVMs()
 		s.sources["unraid-storage"] = true
 		s.sources["unraid-shares"] = false
@@ -60,7 +67,7 @@ func (s coverageScope) includes(source string) bool {
 
 func knownCoverageSource(source string) bool {
 	switch source {
-	case "docker", "libvirt", "libvirt-dependencies", "unraid-storage", "unraid-shares", "storage-path-resolution", "storage":
+	case "docker", "docker-dependencies", "libvirt", "libvirt-dependencies", "unraid-storage", "unraid-shares", "storage-path-resolution", "storage":
 		return true
 	default:
 		return false
@@ -122,8 +129,9 @@ func compareSourceCoverage(a, b model.Coverage, origin string) int {
 	return cmp.Compare(a.Detail, b.Detail)
 }
 
-func assessCoverage(origin string, bySource map[string]model.Coverage, scope coverageScope, unresolved bool) (string, []model.Coverage) {
+func assessCoverage(origin string, bySource map[string]model.Coverage, scope coverageScope, unresolved bool) (string, []model.Coverage, []model.Coverage) {
 	limits := []model.Coverage{}
+	relevant := make([]model.Coverage, 0, len(bySource))
 	fresh := false
 	knownCapture := origin == "unraid-host"
 	for name, source := range bySource {
@@ -131,6 +139,7 @@ func assessCoverage(origin string, bySource map[string]model.Coverage, scope cov
 		if !scope.includes(name) {
 			continue
 		}
+		relevant = append(relevant, source)
 		quality := coverageQuality(source, origin)
 		if name == "storage-path-resolution" && scope.directPathsAllChecked && quality == coveragePartial {
 			switch source.Reason {
@@ -155,12 +164,13 @@ func assessCoverage(origin string, bySource map[string]model.Coverage, scope cov
 		}
 	}
 	slices.SortFunc(limits, func(a, b model.Coverage) int { return cmp.Compare(a.Source, b.Source) })
+	slices.SortFunc(relevant, func(a, b model.Coverage) int { return cmp.Compare(a.Source, b.Source) })
 	switch {
 	case !fresh:
-		return "unknown", limits
+		return "unknown", limits, relevant
 	case unresolved || len(limits) > 0:
-		return "partial", limits
+		return "partial", limits, relevant
 	default:
-		return "complete", limits
+		return "complete", limits, relevant
 	}
 }

@@ -2,13 +2,16 @@ package recovery
 
 import (
 	"bytes"
+	"cmp"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"regexp"
+	"slices"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/alexphillips-dev/ImpactGuard/internal/analysis"
@@ -83,6 +86,69 @@ func DecodeCatalog(input io.Reader) (Catalog, error) {
 	return catalog, nil
 }
 
+type scopeRelation struct {
+	From     string
+	To       string
+	Relation string
+}
+
+type scopeFact struct {
+	Source string
+	Detail string
+}
+
+type scopeLink struct {
+	scopeRelation
+	Facts []scopeFact `json:",omitempty"`
+}
+
+func scopeLinks(graph model.Graph, wanted map[string]bool) []scopeLink {
+	kinds := make(map[string]string, len(graph.Nodes))
+	for _, node := range graph.Nodes {
+		kinds[node.ID] = node.Kind
+	}
+	links := make(map[scopeRelation][]scopeFact)
+	for _, edge := range graph.Edges {
+		if edge.Confidence != "observed" || edge.Relation == "protected_by" || !wanted[edge.From] {
+			continue
+		}
+		relation := edge.Relation
+		workloadNetwork := (kinds[edge.From] == "container" || kinds[edge.From] == "vm") && kinds[edge.To] == "network"
+		if workloadNetwork && (relation == "attached_to" || relation == "configured_for") {
+			relation = "network_membership"
+		} else if relation == "configured_for" {
+			continue
+		}
+		key := scopeRelation{From: edge.From, To: edge.To, Relation: relation}
+		facts := links[key]
+		for _, evidence := range edge.Evidence {
+			detail := evidence.Detail
+			switch {
+			case relation == "mounts" && evidence.Source == "docker inspect":
+				// The host path identifies the node. The record also describes destination and access mode.
+			case relation == "disk_on" && evidence.Source == "libvirt domain XML":
+				detail = strings.TrimSuffix(detail, " in the current definition.")
+				detail = strings.TrimSuffix(detail, " in the saved definition.")
+			default:
+				continue
+			}
+			facts = append(facts, scopeFact{Source: evidence.Source, Detail: detail})
+		}
+		links[key] = facts
+	}
+	scoped := make([]scopeLink, 0, len(links))
+	for relation, facts := range links {
+		slices.SortFunc(facts, func(a, b scopeFact) int {
+			return cmp.Or(cmp.Compare(a.Source, b.Source), cmp.Compare(a.Detail, b.Detail))
+		})
+		scoped = append(scoped, scopeLink{scopeRelation: relation, Facts: slices.Compact(facts)})
+	}
+	slices.SortFunc(scoped, func(a, b scopeLink) int {
+		return cmp.Or(cmp.Compare(a.From, b.From), cmp.Compare(a.To, b.To), cmp.Compare(a.Relation, b.Relation))
+	})
+	return scoped
+}
+
 // Build derives a manual checklist from observed configuration. No evidence
 // catalog can establish recoverability outside its exact scope and artifact.
 func Build(graph model.Graph, report analysis.Report, catalog Catalog, now time.Time) Plan {
@@ -99,45 +165,22 @@ func Build(graph model.Graph, report analysis.Report, catalog Catalog, now time.
 	}
 	dependents := make(map[string][]string)
 	external := make(map[string]bool)
-	var relations [][3]string
-	for _, edge := range graph.Edges {
-		if edge.Confidence != "observed" || edge.Relation == "protected_by" || edge.Relation == "configured_for" || !wanted[edge.From] {
+	links := scopeLinks(graph, wanted)
+	for _, link := range links {
+		if !wanted[link.To] {
+			external[link.To] = true
 			continue
 		}
-		relations = append(relations, [3]string{edge.From, edge.To, edge.Relation})
-		if !wanted[edge.To] {
-			external[edge.To] = true
-			continue
-		}
-		rank[edge.From]++
-		dependents[edge.To] = append(dependents[edge.To], edge.From)
+		rank[link.From]++
+		dependents[link.To] = append(dependents[link.To], link.From)
 	}
-	sort.Slice(relations, func(i, j int) bool {
-		a, b := relations[i], relations[j]
-		for k := range a {
-			if a[k] != b[k] {
-				return a[k] < b[k]
-			}
-		}
-		return false
-	})
 	scope, _ := json.Marshal(struct {
+		Version   int
 		Selected  string
-		Relations [][3]string
-	}{selected, relations})
+		Relations []scopeLink
+	}{Version: 2, Selected: selected, Relations: links})
 	scopeID := fmt.Sprintf("%x", sha256.Sum256(scope))
-	readiness, basis := assess(scopeID, catalog, now)
-	for _, source := range graph.Coverage {
-		if source.Stale {
-			readiness = "unknown"
-			basis = "Refresh stale inventory before comparing restore evidence with configuration."
-			break
-		}
-	}
-	if report.DetailsLimited {
-		readiness = "unknown"
-		basis = "This report contains only part of the affected inventory. Confirm the full recovery scope before validating a backup."
-	}
+	readiness, basis := assessCurrentScope(scopeID, graph, report, catalog, now)
 	plan := Plan{
 		ScopeID: scopeID, Selected: selected, CollectedAt: graph.CollectedAt, Scenario: report.Scenario,
 		Readiness: readiness, Basis: basis, Order: []string{}, Unresolved: []string{},
@@ -190,6 +233,32 @@ func Build(graph model.Graph, report analysis.Report, catalog Catalog, now time.
 		plan.Checks = append(plan.Checks, "Pause destructive maintenance until the needed restore evidence is available.")
 	}
 	return plan
+}
+
+func assessCurrentScope(scopeID string, graph model.Graph, report analysis.Report, catalog Catalog, now time.Time) (string, string) {
+	if report.DetailsLimited {
+		return "unknown", "This report contains only part of the affected inventory. Confirm the full recovery scope before validating a backup."
+	}
+	if graph.Origin == "synthetic-demo" && len(catalog.Records) == 0 {
+		return assess(scopeID, catalog, now)
+	}
+	if !freshObservation(graph.CollectedAt, now) {
+		return "unknown", "Refresh stale inventory before comparing restore evidence with configuration."
+	}
+	for _, source := range report.RelevantCoverage {
+		if source.Stale || source.ObservedAt != "" && !freshObservation(source.ObservedAt, now) {
+			return "unknown", "Refresh stale inventory before comparing restore evidence with configuration."
+		}
+	}
+	if report.CoverageState != "complete" {
+		return "unknown", "This report contains only part of the affected inventory. Confirm the full recovery scope before validating a backup."
+	}
+	return assess(scopeID, catalog, now)
+}
+
+func freshObservation(when string, now time.Time) bool {
+	at, err := time.Parse(time.RFC3339, when)
+	return err == nil && !at.After(now) && now.Sub(at) < analysis.CaptureStaleAfter
 }
 
 func assess(scope string, catalog Catalog, now time.Time) (string, string) {

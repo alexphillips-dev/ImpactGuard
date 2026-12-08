@@ -157,6 +157,48 @@ func TestPortsRequireActiveSameHostOverlap(t *testing.T) {
 	}
 }
 
+func TestDefaultDockerBindWarnsWithoutAssertingOverlap(t *testing.T) {
+	g := fixture()
+	g.Coverage = []model.Coverage{{Source: "docker", Status: "complete"}}
+	for i := range g.Nodes {
+		switch g.Nodes[i].ID {
+		case "db":
+			g.Nodes[i].Attributes = map[string]string{"ports_configured": `{"80/tcp":[{"HostIp":"","HostPort":"8080"}]}`}
+		case "web":
+			g.Nodes[i].Attributes = map[string]string{"state": "running", "ports_live": `{"80/tcp":[{"HostIP":"::1","HostPort":"8080"}]}`}
+		case "other":
+			g.Nodes[i].Attributes = map[string]string{"state": "running", "ports_live": `{"80/udp":[{"HostIP":"::1","HostPort":"8080"}],"80/tcp":[{"HostIP":"","HostPort":"8080"}]}`}
+		}
+	}
+	report, err := Analyze(g, "db", "update")
+	if err != nil || len(report.Findings) != 1 || report.Findings[0].RuleID != "IG-NETWORK-002" ||
+		report.Findings[0].ComponentIDs[1] != "web" || report.Findings[0].CheckStatus != "unknown" {
+		t.Fatalf("default address did not produce only a possible overlap: %+v, %v", report.Findings, err)
+	}
+}
+
+func TestOlderSavedVMNICIsNotAnActiveImpact(t *testing.T) {
+	g := model.Graph{
+		Nodes: []model.Node{
+			{ID: "guest", Kind: "vm", Name: "Guest", Attributes: map[string]string{"state": "shut off"}},
+			{ID: "bridge", Kind: "network", Name: "Bridge", Attributes: map[string]string{"manager": "libvirt"}},
+		},
+		Edges: []model.Edge{{From: "guest", To: "bridge", Relation: "attached_to", Confidence: "observed",
+			Evidence: []model.Evidence{{Source: "libvirt domain XML", Detail: "Configured host bridge in the saved definition."}}}},
+		Coverage: []model.Coverage{{Source: "libvirt", Status: "complete"}},
+	}
+	report, err := Analyze(g, "bridge", "network_change")
+	if err != nil || report.ObservedCount != 0 || countRule(report, "IG-NETWORK-001") != 1 {
+		t.Fatalf("legacy saved network appeared as active or lost its configuration finding: %+v, %v", report, err)
+	}
+	g.Nodes[0].Attributes["state"] = "running"
+	g.Edges[0].Evidence[0].Detail = "Configured host bridge in the current definition."
+	report, err = Analyze(g, "bridge", "network_change")
+	if err != nil || report.ObservedCount != 1 || countRule(report, "IG-NETWORK-001") != 0 {
+		t.Fatalf("active VM network impact was lost: %+v, %v", report, err)
+	}
+}
+
 func TestLargeImpactRetainsCountsAndBoundsDetails(t *testing.T) {
 	const dependents = 1200
 	graph := model.Graph{Nodes: []model.Node{{ID: "root", Name: "root", Kind: "service"}}}

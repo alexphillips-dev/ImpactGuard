@@ -13,7 +13,7 @@
     "coverage": {
       "type": "array",
       "items": {"$ref": "#/$defs/coverageRow"},
-      "maxItems": 720
+      "maxItems": 800
     },
     "inventory": {"$ref": "#/$defs/inventory"},
     "discovery": {"$ref": "#/$defs/discovery"},
@@ -70,7 +70,7 @@
       "required": ["source", "status", "stale", "age", "count"],
       "properties": {
         "source": {
-          "enum": ["docker", "libvirt", "libvirt-dependencies", "unraid", "unraid-storage", "unraid-shares", "storage-path-resolution", "other", "unknown"]
+          "enum": ["docker", "docker-dependencies", "libvirt", "libvirt-dependencies", "unraid", "unraid-storage", "unraid-shares", "storage-path-resolution", "other", "unknown"]
         },
         "status": {
           "enum": ["complete", "partial", "unavailable", "demo", "unknown"]

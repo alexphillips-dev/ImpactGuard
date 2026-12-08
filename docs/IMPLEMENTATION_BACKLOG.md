@@ -69,6 +69,7 @@
 ### IG-008 — Scheduling, coverage and snapshot handoff
 - [ ] Collector coordinator, deadlines, jitter, backoff, single-flight, cancellation, partial source status and staleness.
 - [x] Retain complete source snapshots after partial refresh, and mark retained observations stale.
+- [x] Publish generation-matched source caches and retain fresh direct storage evidence during a shares-only failure.
 - [x] One capture request per native page load, manual refresh, server rate limiting, and separate privileged capture and unprivileged analysis processes.
 - **Accept:** simulated collector timeout leaves last-good data intact and flags it stale.
 
@@ -88,6 +89,7 @@
 ### IG-011 — Config lints and blockers
 - [ ] Read-only checks for missing bind path, inconsistent volume permissions evidence (metadata only), port conflicts, missing required devices, missing Docker networks, VM disk absence, duplicate static IP (where authoritative).
 - [x] Findings with rule IDs, severity, component IDs, available timestamped evidence and manual action.
+- [x] Distinguish possible overlap with an unverified default Docker bind address from an observed overlap.
 - **Accept:** false-positive and partial-data cases in test matrix.
 
 ### IG-012 — Risk/freshness/coverage UX
@@ -112,6 +114,7 @@
 ### IG-015 — Semantic diff engine
 - [x] Classify semantic resource and edge changes, ignore transient state, and suppress removals after incomplete captures.
 - [x] Compare saved boot-local captures in the authenticated WebGUI and display coverage-related limits on removal claims.
+- [x] Detect removal of Docker-owned port and mount configuration when Docker coverage is current across both captures.
 - [ ] Detect named-pool migration and Docker image/digest, mount and network changes.
 - **Accept:** deterministic cross-order diff, no spurious change on collector order.
 
@@ -125,6 +128,7 @@
 ### IG-017 — Backup and restore evidence catalog
 - [ ] Passive catalog of manual backup manifests and supported backup tool metadata; status unknown until verified.
 - [x] CLI catalog matches exact artifact SHA-256, dependency scope, location, timestamps, and successful drill results.
+- [x] Require current scoped inventory and bind the versioned recovery scope to recorded mount configuration and start-network prerequisites.
 - **Accept:** backup exists but not tested → `backup_present_unverified`, not `verified_restore`.
 
 ### IG-018 — Guided recovery plans and safe approval model
@@ -144,6 +148,7 @@
 - [x] Register ImpactGuard in the native main navigation and use the same route for the plugin launch link.
 - [ ] `.plg` + package checksum/signature, safe upgrade/uninstall, boot/persistence, offline reinstall, lab verification.
 - [x] Dev manifest uses SHA-256 and has isolated vendor lifecycle coverage. Live host qualification remains pending.
+- [x] Preserve runtime and rollback data when installed package records conflict with the manifest, and verify the packaged manifest and executable against source in CI.
 - **Accept:** fresh install/uninstall and upgrade tested across supported Unraid versions, no public unauthenticated listener.
 
 ### IG-020 — Hardening and distributable beta

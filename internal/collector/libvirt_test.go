@@ -94,6 +94,46 @@ func TestCollectLibvirtKeepsSourceEvidenceAndOmitsSecrets(t *testing.T) {
 	}
 }
 
+func TestVMNetworkAttachmentRequiresCurrentDefinition(t *testing.T) {
+	for _, test := range []struct {
+		name, id, state, relation string
+		unresolved                bool
+	}{
+		{name: "current", id: "3", state: "running", relation: "attached_to"},
+		{name: "saved", state: "shut off", relation: "configured_for"},
+		{name: "stopped between reads", id: "3", state: "shut off", relation: "configured_for", unresolved: true},
+		{name: "started between reads", state: "running", relation: "configured_for", unresolved: true},
+		{name: "invalid domain id", id: "-1", state: "shut off", relation: "configured_for", unresolved: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			run := func(_ context.Context, args ...string) ([]byte, error) {
+				switch args[0] {
+				case "list":
+					return []byte(testVM1), nil
+				case "dominfo":
+					return []byte("State: " + test.state), nil
+				case "dumpxml":
+					id := ""
+					if test.id != "" {
+						id = ` id="` + test.id + `"`
+					}
+					return []byte("<domain" + id + `><name>Guest</name><uuid>` + testVM1 +
+						`</uuid><devices><interface type="bridge"><source bridge="br0"/></interface></devices></domain>`), nil
+				default:
+					return nil, errors.New("unexpected command")
+				}
+			}
+			g, err := collectLibvirt(context.Background(), run, false)
+			if err != nil || len(g.Edges) != 1 || g.Edges[0].Relation != test.relation {
+				t.Fatalf("unexpected network observation: %+v, %v", g, err)
+			}
+			if got := len(g.Coverage) > 1 && g.Coverage[1].Source == "libvirt-dependencies"; got != test.unresolved {
+				t.Fatalf("unexpected dependency coverage: %+v", g.Coverage)
+			}
+		})
+	}
+}
+
 func TestCollectLibvirtUnavailableAndPartial(t *testing.T) {
 	g, err := collectLibvirt(context.Background(), func(context.Context, ...string) ([]byte, error) {
 		return nil, errors.New("sensitive libvirt error")

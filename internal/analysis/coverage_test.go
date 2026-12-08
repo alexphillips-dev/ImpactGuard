@@ -62,6 +62,28 @@ func TestCoverageFollowsScenarioAndTargetSource(t *testing.T) {
 	}
 }
 
+func TestUnresolvedDockerReferenceLimitsOnlyRelevantCoverage(t *testing.T) {
+	limitation := model.Coverage{Source: "docker-dependencies", Status: "partial"}
+	g := model.Graph{
+		Origin: "unraid-host",
+		Nodes: []model.Node{
+			{ID: "container", Kind: "container", Name: "Container"},
+			{ID: "vm-network", Kind: "network", Name: "VM network", Attributes: map[string]string{"manager": "libvirt"}},
+		},
+		Coverage: []model.Coverage{{Source: "docker", Status: "complete"}, limitation, {Source: "libvirt", Status: "complete"}},
+	}
+	report, err := Analyze(g, "container", "failure")
+	if err != nil || report.CoverageState != "partial" || report.Risk != "unknown" ||
+		!slices.Equal(report.CoverageLimits, []model.Coverage{limitation}) {
+		t.Fatalf("explicit Docker dependency gap did not qualify the report: %+v, %v", report, err)
+	}
+	report, err = Analyze(g, "vm-network", "network_change")
+	if err != nil || report.CoverageState != "complete" || len(report.CoverageLimits) != 0 ||
+		!slices.Equal(report.RelevantCoverage, g.Coverage[2:]) {
+		t.Fatalf("Docker dependency gap limited the unrelated VM network: %+v, %v", report, err)
+	}
+}
+
 func TestCoverageIncludesTransitiveVMAndOtherSourceShortages(t *testing.T) {
 	g := model.Graph{
 		Nodes: []model.Node{
