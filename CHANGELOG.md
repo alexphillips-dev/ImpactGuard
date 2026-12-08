@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026.12.08.07 — Container artwork in the dependency diagram
+
+The diagram removes the three column headings and displays the Docker tab’s cached artwork beside container names. See the [release notes](docs/releases/2026.12.08.07.md).
+
 ## 2026.12.08.06 — Pan, drag, and zoom the dependency diagram
 
 Drag cards with live connections, pan the diagram, and zoom around the pointer inside a fixed viewport. See the [release notes](docs/releases/2026.12.08.06.md).

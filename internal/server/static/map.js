@@ -83,10 +83,10 @@ function svgControl(attributes, title, click) {
   return control;
 }
 
-function shortenName(name) {
+function shortenName(name, limit = 21) {
   const characters = Array.from(name);
-  if (characters.length <= 21) return name;
-  return name.startsWith('/') ? `…${characters.slice(-20).join('')}` : `${characters.slice(0, 20).join('')}…`;
+  if (characters.length <= limit) return name;
+  return name.startsWith('/') ? `…${characters.slice(1 - limit).join('')}` : `${characters.slice(0, limit - 1).join('')}…`;
 }
 
 function connection(from, to, offset) {
@@ -122,7 +122,7 @@ function connection(from, to, offset) {
   return {path: `M ${start} ${y1} C ${middle} ${y1}, ${middle} ${y2}, ${end} ${y2}`, badgeX: middle, badgeY: (y1 + y2) / 2};
 }
 
-export function createDependencyMap(root, {selectComponent}) {
+export function createDependencyMap(root, {selectComponent, containerIconURL}) {
   const find = id => root.querySelector(`#${id}`);
   const diagram = find('map-diagram');
   const svg = find('network-svg');
@@ -256,10 +256,30 @@ export function createDependencyMap(root, {selectComponent}) {
       class: 'map-node', 'data-node-id': id, 'data-layer': position.layer, 'data-anchor': id === selection,
       'data-highlighted': highlightedNodes.has(id), 'data-active-path': active, 'data-stale': isStale, 'data-kind': node.kind,
     }, `${node.name} · ${kindLabel(node.kind)}${isStale ? ' · stale evidence' : ''}`, () => inspect('node', id, media.matches));
-    group.append(svgElement('rect', {width: cardWidth, height: cardHeight, rx: 7, class: 'map-node-box', 'aria-hidden': true}),
-      svgElement('circle', {cx: 12, cy: 13.5, r: 3, class: 'map-kind-dot', 'aria-hidden': true}),
-      svgElement('text', {x: 21, y: 17, class: 'map-node-kind', 'aria-hidden': true}, `${kindLabel(node.kind)}${isStale ? ' · stale' : ''}`),
-      svgElement('text', {x: 11, y: 34, class: 'map-node-name', 'aria-hidden': true}, shortenName(node.name)));
+    group.append(svgElement('rect', {width: cardWidth, height: cardHeight, rx: 7, class: 'map-node-box', 'aria-hidden': true}));
+    const kind = `${kindLabel(node.kind)}${isStale ? ' · stale' : ''}`;
+    if (node.kind === 'container') {
+      const fallback = svgElement('path', {
+        class: 'map-node-icon-fallback', transform: 'translate(10 14)',
+        d: 'M10 2l8 4.5v8.5l-8 4.5-8-4.5V6.5z M2 6.5l8 4.5 8-4.5 M10 11v8.5', 'aria-hidden': true,
+      });
+      group.append(fallback);
+      if (containerIconURL && /^[A-Za-z0-9][A-Za-z0-9_.-]{0,245}$/.test(node.name)) {
+        const icon = svgElement('image', {x: 10, y: 14, width: 21, height: 21, class: 'map-node-icon', 'aria-hidden': true});
+        icon.addEventListener('load', () => fallback.setAttribute('visibility', 'hidden'), {once: true});
+        icon.addEventListener('error', () => icon.remove(), {once: true});
+        icon.setAttribute('href', containerIconURL(node.name));
+        group.append(icon);
+      }
+      const label = svgElement('svg', {x: 38, width: cardWidth - 48, height: cardHeight, overflow: 'hidden', 'aria-hidden': true});
+      label.append(svgElement('text', {y: 17, class: 'map-node-kind'}, kind),
+        svgElement('text', {y: 34, class: 'map-node-name'}, shortenName(node.name, 18)));
+      group.append(label);
+    } else {
+      group.append(svgElement('circle', {cx: 12, cy: 13.5, r: 3, class: 'map-kind-dot', 'aria-hidden': true}),
+        svgElement('text', {x: 21, y: 17, class: 'map-node-kind', 'aria-hidden': true}, kind),
+        svgElement('text', {x: 11, y: 34, class: 'map-node-name', 'aria-hidden': true}, shortenName(node.name)));
+    }
     controlsFor('node', id, group);
     diagramCards.set(id, group);
     positionCard(group, position);
@@ -297,10 +317,6 @@ export function createDependencyMap(root, {selectComponent}) {
     diagramCards.clear();
     diagramConnections.clear();
     for (const [id, position] of layout.positions) Object.assign(position, movedCards.get(id));
-    for (const {x, layer} of layout.lanes) {
-      const heading = new Map([[-1, 'Dependents'], [0, 'Selected component'], [1, 'Prerequisites']]).get(layer);
-      if (heading) content.append(svgElement('text', {x, y: 25, 'text-anchor': 'middle', class: 'map-lane-heading', 'aria-hidden': true}, heading));
-    }
     const pairs = new Map();
     for (const pair of projection.edges) {
       const [, edge] = pair;

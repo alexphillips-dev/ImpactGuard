@@ -20,7 +20,10 @@ const diagnostics = createDiagnostics(root, async signal => {
   const {value} = await fetchJSON(apiURL('diagnostics'), {signal}, 'diagnostics');
   return value;
 });
-const dependencyMap = createDependencyMap(root, {selectComponent: chooseFromGraph});
+const dependencyMap = createDependencyMap(root, {
+  selectComponent: chooseFromGraph,
+  containerIconURL: root.dataset.apiGateway ? name => apiURL('container-icon', {name}) : null,
+});
 const comparison = createSnapshotComparison(root, {
   request: async (route, parameters, signal) => (await fetchJSON(apiURL(route, parameters), {signal}, route)).value,
   selectComponent: {

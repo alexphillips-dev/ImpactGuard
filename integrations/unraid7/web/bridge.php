@@ -53,6 +53,41 @@ function ig_query(string $query, array $allowed): ?array
     return $params;
 }
 
+function ig_cached_container_icon(string $name): ?array
+{
+    // Docker Manager checks its WebGUI cache first and persists the same bytes under Docker's data root.
+    $caches = [
+        '/usr/local/emhttp/state/plugins/dynamix.docker.manager/images',
+        '/var/lib/docker/unraid/images',
+    ];
+    $maxBytes = 1024 * 1024;
+    foreach ($caches as $cache) {
+        $directory = realpath($cache);
+        if (!is_string($directory)) {
+            continue;
+        }
+        $path = $directory . '/' . $name . '-icon.png';
+        if (realpath($path) !== $path || !is_file($path)) {
+            continue;
+        }
+        $bytes = @file_get_contents($path, false, null, 0, $maxBytes + 1);
+        if (!is_string($bytes) || $bytes === '' || strlen($bytes) > $maxBytes) {
+            continue;
+        }
+
+        // The .png suffix is shared by all formats in the native cache.
+        $size = @getimagesizefromstring($bytes);
+        if ($size !== false && $size[0] > 0 && $size[1] > 0 && $size[0] <= 4096 && $size[1] <= 4096 &&
+            in_array($size['mime'], ['image/png', 'image/gif', 'image/jpeg', 'image/webp', 'image/avif', 'image/bmp', 'image/vnd.microsoft.icon'], true)) {
+            return [$size['mime'], $bytes];
+        }
+        if ($size === false && class_exists(finfo::class) && (new finfo(FILEINFO_MIME_TYPE))->buffer($bytes) === 'image/svg+xml') {
+            return ['image/svg+xml', $bytes];
+        }
+    }
+    return null;
+}
+
 function ig_run(array $arguments, int $seconds): ?array
 {
     $descriptors = [

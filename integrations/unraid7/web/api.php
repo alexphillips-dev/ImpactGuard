@@ -16,13 +16,33 @@ if ($method !== 'GET' && $method !== 'POST') {
     header('Allow: GET, POST');
     ig_api_error(405, 'Unsupported request method.');
 }
-$params = ig_query($_SERVER['QUERY_STRING'] ?? '', ['route', 'node', 'scenario', 'offset', 'limit', 'kind', 'base', 'target']);
+$params = ig_query($_SERVER['QUERY_STRING'] ?? '', ['route', 'node', 'scenario', 'offset', 'limit', 'kind', 'base', 'target', 'name']);
 if ($params === null || !isset($params['route'])) {
     ig_api_error(400, 'Invalid ImpactGuard request.');
 }
 
 $route = $params['route'];
 unset($params['route']);
+if ($route === 'container-icon' && $method === 'GET') {
+    if (array_keys($params) !== ['name'] || preg_match('/\A[A-Za-z0-9][A-Za-z0-9_.-]{0,245}\z/', $params['name']) !== 1) {
+        ig_api_error(400, 'Invalid container icon request.');
+    }
+    $icon = ig_cached_container_icon($params['name']);
+    if ($icon === null) {
+        http_response_code(204);
+        exit;
+    }
+    [$mime, $bytes] = $icon;
+    header('Content-Type: ' . $mime);
+    header("Content-Security-Policy: sandbox; default-src 'none'");
+    header('Cross-Origin-Resource-Policy: same-origin');
+    echo $bytes;
+    exit;
+}
+if ($route !== 'container-icon' && isset($params['name'])) {
+    ig_api_error(400, 'Invalid ImpactGuard request.');
+}
+
 if ($route === 'refresh' && $method === 'POST') {
     if (!ig_host_checked_csrf()) {
         ig_api_error(403, 'Unraid request verification is required.');

@@ -32,6 +32,8 @@ The WebGUI registers `ImpactGuard.page` in `Tasks:85`, which places it after App
 
 The workspace follows the `Theme--white`, `Theme--black`, `Theme--azure`, or `Theme--gray` class on the stock WebGUI document. The native page also passes through the layout's allowlisted `$theme` value. Standalone mode uses the browser's color preference. [Unraid 7.4.1 theme layout](https://github.com/unraid/webgui/blob/6ed056248a1ffa5d99f1bf4339aab43d50bddd68/emhttp/plugins/dynamix/include/DefaultPageLayout.php#L13-L17)
 
+Diagram cards use the native Docker artwork caches by exact container name. The authenticated adapter reads bounded image files from the WebGUI cache first and the persistent Docker cache second. A generic card icon covers unavailable artwork. These presentation assets stay outside the inventory, history, and diagnostics. [Unraid 7.4.1 Docker icon cache](https://github.com/unraid/webgui/blob/6ed056248a1ffa5d99f1bf4339aab43d50bddd68/emhttp/plugins/dynamix.docker.manager/include/DockerClient.php#L413-L435)
+
 - [Unraid 7.4.1 page format and menu resolution](https://github.com/unraid/webgui/blob/6ed056248a1ffa5d99f1bf4339aab43d50bddd68/emhttp/plugins/dynamix/include/PageBuilder.php#L35-L81)
 - [Unraid 7.4.1 main navigation renderer](https://github.com/unraid/webgui/blob/6ed056248a1ffa5d99f1bf4339aab43d50bddd68/emhttp/plugins/dynamix/include/DefaultPageLayout/Navigation/Main.php#L17-L27)
 - [Unraid 7.3.6 main navigation renderer](https://github.com/unraid/webgui/blob/1926760cbfc7fceffa71c2407a56703acec36440/emhttp/plugins/dynamix/include/DefaultPageLayout/Navigation/Main.php#L17-L27)

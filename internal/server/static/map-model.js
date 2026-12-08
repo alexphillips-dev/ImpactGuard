@@ -154,7 +154,6 @@ export function layoutMap(nodes, slots) {
   const lanes = [...new Set([-1, 0, 1, ...[...positions.values()].map(position => position.layer)])].sort((a, b) => a - b);
   return {
     positions,
-    lanes: lanes.map(layer => ({layer, x: layer * laneWidth})),
     left: lanes[0] * laneWidth - laneWidth / 2,
     width: (lanes.at(-1) - lanes[0] + 1) * laneWidth,
     height: Math.max(266, ...[...positions.values()].map(position => position.y + cardHeight / 2 + 22)),

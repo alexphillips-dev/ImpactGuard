@@ -945,8 +945,10 @@ test('impact explorer works with Chromium and the native gateway contract', {tim
 test('dependency map explores exact scenario paths and compares saved snapshots', {timeout: 35_000}, async t => {
   const pool = {id: 'pool:main', kind: 'pool', name: 'Main pool'};
   const disk = {id: 'disk:member', kind: 'disk', name: 'Member disk'};
-  const workload = {id: 'container:web', kind: 'container', name: 'Example web app'};
-  const peer = {id: 'container:peer', kind: 'container', name: 'Example peer'};
+  const workload = {id: 'container:web', kind: 'container', name: 'Example-Web_App.2',
+    attributes: {image: '/fixture-untrusted-image'}};
+  const peer = {id: 'container:peer', kind: 'container', name: 'Example-Peer'};
+  const brokenIcon = {id: 'container:broken-icon', kind: 'container', name: 'Example-Broken-Icon'};
   const network = {id: 'network:lan', kind: 'network', name: 'Example network'};
   const backingPath = {id: 'path:backing', kind: 'storage_path', name: '/mnt/user/example/web',
     attributes: {storage_resolution: 'virtual_share'}};
@@ -965,10 +967,11 @@ test('dependency map explores exact scenario paths and compares saved snapshots'
   const mapCoverage = [{source: 'docker', status: 'partial', stale: true},
     {source: 'unraid-shares', status: 'complete'}, {source: 'storage-path-resolution', status: 'complete'}];
   const graph = {schema_version: '1.0', origin: 'fixture', collected_at: capture,
-    nodes: [pool, disk, workload, peer, network, backingPath, multiPath, share, ...extra],
+    nodes: [pool, disk, workload, peer, brokenIcon, network, backingPath, multiPath, share, ...extra],
     edges: [bind, possible, parallel, relationship(pool, disk, 'requires'),
       relationship(backingPath, share, 'within_share'), relationship(multiPath, share, 'within_share'),
       relationship(workload, network, 'attached_to'), relationship(peer, network, 'attached_to'),
+      relationship(brokenIcon, network, 'attached_to'),
       ...extra.map(node => relationship(node, pool, 'mounts'))], coverage: mapCoverage};
   const before = 'c'.repeat(64);
   const after = 'd'.repeat(64);
@@ -980,6 +983,8 @@ test('dependency map explores exact scenario paths and compares saved snapshots'
   let refreshes = 0;
   let releaseComparison;
   const comparisons = [];
+  const iconRequests = new Set();
+  let untrustedImageRequested = false;
 
   const server = createServer(async (request, response) => {
     const url = new URL(request.url, 'http://localhost');
@@ -988,6 +993,7 @@ test('dependency map explores exact scenario paths and compares saved snapshots'
         response.writeHead(200, {'Content-Type': 'text/html', 'Content-Security-Policy': "default-src 'self'; object-src 'none'"});
         return response.end(html);
       }
+      if (url.pathname === workload.attributes.image) untrustedImageRequested = true;
       if (await serveBrowserAsset(url.pathname, response)) return;
       if (url.pathname !== '/gateway') return response.writeHead(404).end();
       switch (url.searchParams.get('route')) {
@@ -1001,6 +1007,17 @@ test('dependency map explores exact scenario paths and compares saved snapshots'
         return json(response, {snapshot_id: after, freshness: 'fresh', capture_freshness: 'fresh', coverage: mapCoverage});
       case 'diagnostics':
         return json(response, diagnosticSummary);
+      case 'container-icon': {
+        const name = url.searchParams.get('name');
+        iconRequests.add(name);
+        if (name === workload.name) {
+          return response.writeHead(200, {'Content-Type': 'image/svg+xml'}).end(
+            '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" fill="green"/></svg>',
+          );
+        }
+        if (name === brokenIcon.name) return response.writeHead(200, {'Content-Type': 'image/png'}).end('Invalid image bytes');
+        return response.writeHead(204).end();
+      }
       case 'impact': {
         const selected = graph.nodes.find(node => node.id === url.searchParams.get('node'));
         const impacts = selected === pool ? [{...workload, classification: 'inferred', depth: 2,
@@ -1112,6 +1129,9 @@ test('dependency map explores exact scenario paths and compares saved snapshots'
   await click('#run');
   await waitFor("document.querySelector('#selected-badge')?.textContent === 'Main pool'", 'Scenario did not analyze the selected pool');
   assert.equal(await valueFor('[data-map-mode="diagram"]', 'aria-pressed'), 'true');
+  const sectionHeadings = ['Dependents', 'Selected component', 'Prerequisites'];
+  assert.deepEqual(await state(`[...document.querySelectorAll('#network-plot text')]
+    .map(item => item.textContent).filter(text => ${JSON.stringify(sectionHeadings)}.includes(text))`), []);
   const x = await state(`['${backingPath.id}', '${pool.id}', '${disk.id}'].map(id => document.querySelector('#network-plot [data-node-id="' + id + '"]').getBoundingClientRect().x)`);
   assert.ok(x[0] < x[1] && x[1] < x[2], 'Expected dependents, selected component, and prerequisites in that order');
 
@@ -1208,6 +1228,7 @@ test('dependency map explores exact scenario paths and compares saved snapshots'
   await key('Enter', 13);
   assert.match(await textAt('#map-inspector'), /Member disk/, 'Enter should still inspect the focused card');
   await click('[data-map-mode="list"]');
+  assert.deepEqual(await state("[...document.querySelectorAll('#graph-components h3')].map(heading => heading.textContent)"), sectionHeadings);
   await click('[data-map-mode="diagram"]');
   closeTo((await card(backingPath.id)).x, movedCard.x, 'Changing map modes lost the moved card position');
   closeTo((await card(backingPath.id)).y, movedCard.y, 'Changing map modes lost the moved card position');
@@ -1297,6 +1318,40 @@ test('dependency map explores exact scenario paths and compares saved snapshots'
   assert.equal(await shown(graphNode(workload.id)), true);
   assert.equal(await shown(graphNode(peer.id)), true);
   assert.equal(await state(`document.querySelector('#network-plot [data-edge-from="${workload.id}"][data-edge-to="${peer.id}"]')`), null);
+  const loadedIcon = `${graphNode(workload.id)} .map-node-icon`;
+  const fallback = id => `${graphNode(id)} .map-node-icon-fallback`;
+  await waitFor(`{
+    const icon = document.querySelector(${JSON.stringify(loadedIcon)});
+    const placeholder = document.querySelector(${JSON.stringify(fallback(workload.id))});
+    return icon && (!placeholder || getComputedStyle(placeholder).visibility === 'hidden' || getComputedStyle(placeholder).display === 'none');
+  }`, 'The Docker artwork did not replace the generic icon');
+  const iconURL = new URL(await valueFor(loadedIcon, 'href'), address);
+  assert.equal(iconURL.origin, address);
+  assert.equal(iconURL.pathname, '/gateway');
+  assert.equal(iconURL.searchParams.get('route'), 'container-icon');
+  assert.equal(iconURL.searchParams.get('name'), workload.name);
+  for (const node of [peer, brokenIcon]) {
+    await waitFor(`{
+      const card = document.querySelector(${JSON.stringify(graphNode(node.id))});
+      const placeholder = card?.querySelector('.map-node-icon-fallback');
+      return placeholder && getComputedStyle(placeholder).visibility === 'visible' && !card.querySelector('.map-node-icon');
+    }`, `The generic icon did not appear after ${node.name}'s artwork was unavailable`);
+    assert.ok(iconRequests.has(node.name), `No artwork request was made for ${node.name}`);
+  }
+  assert.equal(await state(`Boolean(document.querySelector(${JSON.stringify(graphNode(network.id))}).querySelector('.map-node-icon, .map-node-icon-fallback'))`), false);
+  assert.equal(untrustedImageRequested, false);
+  await evaluate("document.querySelector('#map-diagram').scrollIntoView({block: 'center'})");
+  await click('#map-fit');
+  const imageBounds = await state(`document.querySelector(${JSON.stringify(loadedIcon)}).getBoundingClientRect().toJSON()`);
+  const nameBounds = await state(`document.querySelector(${JSON.stringify(`${graphNode(workload.id)} .map-node-name`)}).getBoundingClientRect().toJSON()`);
+  assert.ok(imageBounds.width > 0 && imageBounds.right < nameBounds.left, 'Docker artwork must fit to the left of the container name');
+  const iconCenter = {x: imageBounds.x + imageBounds.width / 2, y: imageBounds.y + imageBounds.height / 2};
+  const cardBeforeIconDrag = await card(workload.id);
+  await press(iconCenter.x, iconCenter.y);
+  await move(iconCenter.x + 15, iconCenter.y + 10);
+  await waitFor("document.querySelector('#map-diagram').dataset.dragging === 'node'", 'Dragging from the artwork did not start a card drag');
+  closeTo((await card(workload.id)).x, cardBeforeIconDrag.x + 15, 'Dragging from the artwork did not move the card');
+  await release(iconCenter.x + 15, iconCenter.y + 10);
 
   await click('#comparison-toggle');
   await waitFor("/unavailable|could not/i.test(document.querySelector('#comparison-status').textContent)", 'History error did not render');
@@ -1320,7 +1375,7 @@ test('dependency map explores exact scenario paths and compares saved snapshots'
   const changes = await textAt('#comparison-results');
   assert.match(changes, /added/i);
   assert.match(changes, /removed/i);
-  assert.match(changes, /Example web app/);
+  assert.match(changes, /Example-Web_App\.2/);
   assert.match(changes, /<img src=x> Previous path/);
   assert.equal(await state("document.querySelector('#comparison-results img')"), null);
   await click('#comparison-results .comparison-change-group button');
@@ -1355,7 +1410,7 @@ test('dependency map explores exact scenario paths and compares saved snapshots'
   const comparisonSupport = JSON.parse(comparisonSupportText);
   assert.ok(comparisonSupport.browser.operations.some(event => event.operation === 'history' && event.outcome === 'ok'));
   assert.ok(comparisonSupport.browser.operations.some(event => event.operation === 'compare' && event.http_status === 404));
-  assert.doesNotMatch(comparisonSupportText, /Example web app|Previous path|\/[a-z]+\/example|[cd]{64}|PRIVATE_DIAGNOSTIC_SENTINEL/);
+  assert.doesNotMatch(comparisonSupportText, /Example-Web_App\.2|fixture-untrusted-image|Previous path|\/[a-z]+\/example|[cd]{64}|PRIVATE_DIAGNOSTIC_SENTINEL/);
 
   await responsive(375);
   await cdp('Page.navigate', {url: `${address}/ImpactGuard?layout=mobile`});
