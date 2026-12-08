@@ -10,8 +10,9 @@ The standalone listener binds to loopback and serves read-only requests against 
 | `GET /api/v1/diagnostics` | Allowlisted [diagnostic summary](../../schemas/diagnostics.schema.json) with aggregate inventory, capture health, and recent operational outcomes |
 | `GET /api/v1/components?kind=container&offset=0&limit=50` | `snapshot_id`, `items`, `offset`, `limit`, and matching `total` |
 | `GET /api/v1/impact?node=pool%3Acache_apps&scenario=failure` | Snapshot metadata, scenario mechanics, paths and evidence, typed preflight findings, coverage, and a manual recovery checklist |
+| `GET /api/v1/planner?node=pool%3Acache_apps&action=offline_pool&snapshot=…` | Snapshot metadata, the simulated action, a scenario report, and simulation states keyed to captured components and relationships |
 
-The graph, status, components and impact responses share `X-ImpactGuard-Snapshot-ID`. Status, components and impact also carry the ID as `snapshot_id` in JSON. The ID is the lowercase SHA-256 digest of the canonical graph JSON, excluding its response newline. It identifies a specific capture and changes when normalized content or capture time changes. The standalone process keeps its capture for the lifetime of its handler.
+The graph, status, components, impact and Planner responses share `X-ImpactGuard-Snapshot-ID`. Status, components, impact and Planner also carry the ID as `snapshot_id` in JSON. The ID is the lowercase SHA-256 digest of the canonical graph JSON, excluding its response newline. It identifies a specific capture and changes when normalized content or capture time changes. The standalone process keeps its capture for the lifetime of its handler.
 
 Status and impact include the UTC `collected_at` and nonnegative `age_seconds`. `capture_freshness` describes the age of the capture and changes from `fresh` to `stale` at 15 minutes. The existing `freshness` field also reflects older retained source observations and reports `unknown` for a future source timestamp. Bundled demo data reports `demo`. A future capture timestamp or an empty graph with all coverage unavailable has `age_seconds: null` and reports `unknown` for live input. Each coverage record includes availability, the last observation time when available, and an optional fixed `reason` code. When old data is retained, the observation time describes that evidence and the reason describes the latest attempt.
 
@@ -20,6 +21,12 @@ Components are ordered by ID and filtered by exact, case-sensitive `kind` when s
 Impact requires an existing `node` ID. An omitted or empty `scenario` uses `failure`. A successful response includes `impacts: []` when the graph has zero matching dependencies. Each impact's `hops` identifies the exact directed relationships in the visible portion of its path by endpoints, relation and confidence. An abbreviated path retains the selected prerequisite as its last item and omits the edge that would cross the abbreviation. The full source inventory remains in `coverage`. `coverage_limits` lists source gaps relevant to the selected component and scenario. `coverage_state` is `complete`, `partial` or `unknown` and also accounts for unverified dependencies in the selected scope. Zero matches with material coverage gaps can produce an unknown risk assessment.
 
 Diagnostics takes no query parameters and returns a safe summary when the snapshot is unavailable or rejected. The native read is `GET /plugins/impactguard/api.php?route=diagnostics` and requires the standard WebGUI session. The diagnostic response excludes the stable snapshot identity. The downloadable [support bundle](../testing/DIAGNOSTICS.md) includes separate browser observations composed locally.
+
+## Planner simulation
+
+Planner requires the selected `node`, one applicable `action`, and the active capture's `snapshot` digest. The action is `stop_container` or `remove_container` for a container, `offline_pool` for a pool, or `fail_disk` or `remove_disk` for a disk. The authenticated WebGUI uses `GET /plugins/impactguard/api.php?route=planner` with the same parameters. The worker reads the current inventory capture supplied by the host. A digest mismatch returns `409 snapshot_changed` before analysis and identifies the current capture in the response header. Load the latest capture explicitly before retrying.
+
+The `report` describes the simulated scenario and its coverage. `components` identifies affected or uncertain dependents by captured ID. `relationships` identifies captured edges by their endpoints, relation and confidence and adds a simulation state of `broken`, `affected` or `uncertain`. `storage_outcome_unknown` marks cases where the disk scenario cannot establish the broader storage outcome. The simulation returns an overlay for the supplied capture and writes no changes to the inventory or host. Results too large for the native transport return `503 preview_unavailable`.
 
 ## Native snapshot comparison
 
@@ -48,7 +55,8 @@ Standalone API responses carry `X-ImpactGuard-API-Version: v1`, `X-Request-ID`, 
 | 400 | `invalid_query`, `missing_node`, `invalid_selection`, `invalid_pagination` |
 | 404 | `route_not_found` |
 | 405 | `method_not_allowed` with `Allow: GET, HEAD` |
-| 503 | `snapshot_unavailable` when the handler receives an invalid graph |
+| 409 | `snapshot_changed` when a Planner request names a different capture |
+| 503 | `snapshot_unavailable` when the handler receives an invalid graph, or `preview_unavailable` when the Planner result exceeds the response budget |
 
 The encoded query is limited to 2,048 bytes. The decoded `node` limit is 256 UTF-8 bytes. `scenario` and `kind` allow up to 64 UTF-8 bytes. The API rejects unknown or repeated parameters, malformed encodings, invalid UTF-8, and control characters. Safe errors carry neither request input values nor internal validation details.
 

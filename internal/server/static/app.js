@@ -2,6 +2,7 @@ import {captureStateLabel, componentName, filterNodes, indexGraph, routeURL, sce
 import {element, kindLabel, renderReport} from './presentation.js';
 import {bindWorkspaceTabs, createDiagnostics} from './diagnostics.js';
 import {createDependencyMap} from './map.js';
+import {createPlanner} from './planner.js';
 import {createSnapshotComparison} from './comparison.js';
 import {createResultFilters} from './result-filters.js';
 import {msg, number, p, t} from './i18n.js';
@@ -24,9 +25,15 @@ const state = {
 const diagnostics = createDiagnostics(root, async (route, signal) => {
   return (await fetchJSON(apiURL(route), {signal}, route)).value;
 });
+const containerIconURL = root.dataset.apiGateway ? name => apiURL('container-icon', {name}) : null;
+const planner = createPlanner(root, {
+  request: (parameters, signal) => fetchJSON(apiURL('planner', parameters), {signal}, 'planner'),
+  reloadSnapshot: () => loadSnapshot({keepPreviousReport: true}),
+  containerIconURL,
+});
 const dependencyMap = createDependencyMap(root, {
   selectComponent: chooseFromGraph,
-  containerIconURL: root.dataset.apiGateway ? name => apiURL('container-icon', {name}) : null,
+  containerIconURL,
 });
 const resultFilters = createResultFilters(root.querySelector('#result-filters'), isHidden => {
   dependencyMap.setResultExclusions(isHidden);
@@ -40,7 +47,11 @@ const comparison = createSnapshotComparison(root, {
     open: dependencyMap.focusComponent,
   },
 });
-bindWorkspaceTabs(root, diagnostics.open);
+bindWorkspaceTabs(root, {
+  'explorer-tab': () => dependencyMap.setSelection(state.selected),
+  'planner-tab': () => planner.open(state.selected),
+  'diagnostics-tab': diagnostics.open,
+});
 
 function apiURL(route, parameters) {
   return routeURL(location.href, root.dataset.apiGateway, route, parameters);
@@ -161,6 +172,7 @@ function installGraph(graph, status, snapshotID) {
   summarize(graph);
   showRefreshNotice('');
   dependencyMap.setSnapshot(graph, state.index, facts);
+  planner.setLatest(graph, state.index, facts);
 
   const kindBefore = elements.kind.value;
   const kinds = [...new Set(graph.nodes.map(node => node.kind))].sort();

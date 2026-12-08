@@ -38,6 +38,13 @@ const evidenceSources = new Map([
 const confidenceValues = new Set(['observed', 'inferred']);
 const pathLabels = {observed: t('observed path'), inferred: t('inferred path'), unknown: t('unknown path')};
 const sourceStates = new Set(['complete', 'partial', 'unavailable', 'demo']);
+const simulationStates = {
+  broken: {symbol: '×', label: t('Simulated break')},
+  affected: {symbol: '!', label: t('Potentially affected')},
+  uncertain: {symbol: '?', label: t('Uncertain impact')},
+  removed: {symbol: '⊘', label: t('Simulated removal')},
+  unavailable: {symbol: '⊘', label: t('Simulated unavailability')},
+};
 function evidenceFacts(fields) {
   const facts = element('dl', undefined, 'map-node-facts');
   for (const [label, value] of fields) {
@@ -102,16 +109,41 @@ function svgControl(attributes, title, click) {
   return control;
 }
 
-function connectionPaths(tip, base, curve, badgeX, badgeY) {
-  // Drawing from the arrow base starts every dashed stroke flush against the arrowhead.
-  return {
-    path: `M ${base.join(' ')} ${curve}`,
-    hitPath: `M ${tip.join(' ')} L ${base.join(' ')} ${curve}`,
-    badgeX, badgeY,
-  };
+function cubic(points) {
+  return `M ${points[0].join(' ')} C ${points.slice(1).map(point => point.join(' ')).join(', ')}`;
 }
 
-function connection(from, to, offset) {
+function splitCubic([start, control1, control2, end], fraction) {
+  const mix = ([x, y], [otherX, otherY]) => [x + (otherX - x) * fraction, y + (otherY - y) * fraction];
+  const a = mix(start, control1);
+  const b = mix(control1, control2);
+  const c = mix(control2, end);
+  const d = mix(a, b);
+  const e = mix(b, c);
+  const midpoint = mix(d, e);
+  return [[start, a, d, midpoint], [midpoint, e, c, end]];
+}
+
+function connectionPaths(tip, points, broken) {
+  // Drawing from the arrow base starts every dashed stroke flush against the arrowhead.
+  const [start, control1, control2, end] = points;
+  const path = cubic(points);
+  const geometry = {
+    path,
+    hitPath: `M ${tip.join(' ')} L ${path.slice(2)}`,
+    badgeX: (start[0] + 3 * (control1[0] + control2[0]) + end[0]) / 8,
+    badgeY: (start[1] + 3 * (control1[1] + control2[1]) + end[1]) / 8,
+  };
+  if (broken) {
+    const tangent = 0.75 * Math.hypot(end[0] + control2[0] - start[0] - control1[0], end[1] + control2[1] - start[1] - control1[1]);
+    const gap = Math.min(0.22, 10 / Math.max(1, tangent));
+    geometry.path = cubic(splitCubic(points, 0.5 - gap)[0]);
+    geometry.tail = cubic(splitCubic(points, 0.5 + gap)[1]);
+  }
+  return geometry;
+}
+
+function connection(from, to, offset, broken = false) {
   const fromRight = from.x + from.width;
   const toRight = to.x + to.width;
   const fromCenter = from.x + from.width / 2;
@@ -126,8 +158,7 @@ function connection(from, to, offset) {
     const middle = (start + base) / 2;
     const y1 = from.y + offset;
     const y2 = to.y + offset;
-    return connectionPaths([tip, y2], [base, y2],
-      `C ${middle} ${y2}, ${middle} ${y1}, ${start} ${y1}`, middle, (y1 + y2) / 2);
+    return connectionPaths([tip, y2], [[base, y2], [middle, y2], [middle, y1], [start, y1]], broken);
   }
   if (Math.abs(to.y - from.y) > cardHeight + arrowClearance) {
     const direction = Math.sign(to.y - from.y);
@@ -138,8 +169,7 @@ function connection(from, to, offset) {
     const middle = (start + base) / 2;
     const x1 = fromCenter + offset;
     const x2 = toCenter + offset;
-    return connectionPaths([x2, tip], [x2, base],
-      `C ${x2} ${middle}, ${x1} ${middle}, ${x1} ${start}`, (x1 + x2) / 2, middle);
+    return connectionPaths([x2, tip], [[x2, base], [x2, middle], [x1, middle], [x1, start]], broken);
   }
 
   // When there is no room between the cards, route around their right sides.
@@ -149,13 +179,25 @@ function connection(from, to, offset) {
   const y1 = from.y + (sameRow ? offset / 2 - 8 : offset);
   const y2 = to.y + (sameRow ? offset / 2 + 8 : offset);
   const sourceBend = sameRow ? y1 - 30 : y1;
-  return connectionPaths([toRight + arrowGap, y2], [base, y2],
-    `C ${bend} ${y2}, ${bend} ${sourceBend}, ${fromRight} ${y1}`,
-    (base + 6 * bend + fromRight) / 8, (4 * y2 + 3 * sourceBend + y1) / 8);
+  return connectionPaths([toRight + arrowGap, y2], [[base, y2], [bend, y2], [bend, sourceBend], [fromRight, y1]], broken);
 }
 
-export function createDependencyMap(root, {selectComponent, containerIconURL}) {
-  const find = id => root.querySelector(`#${id}`);
+function simulationGlyph(state, radius = 8) {
+  const badge = svgElement('g', {class: 'map-simulation-glyph', 'aria-hidden': true});
+  badge.append(svgElement('circle', {r: radius}), svgElement('text', {y: 0}, simulationStates[state].symbol));
+  return badge;
+}
+
+function simulationBadge(state) {
+  const badge = element('span', simulationStates[state].label, 'map-status map-simulation-status');
+  badge.dataset.simulationState = state;
+  return badge;
+}
+
+export function createDependencyMap(root, {
+  selectComponent, containerIconURL, idPrefix = '', canFocusComponent = () => true, focusLabel = t('Focus component'),
+}) {
+  const find = id => root.querySelector(`#${idPrefix}${id}`);
   const topology = find('map-topology');
   const diagram = find('map-diagram');
   const svg = find('network-svg');
@@ -202,6 +244,9 @@ export function createDependencyMap(root, {selectComponent, containerIconURL}) {
   let inspection = null;
   let renderedInspection;
   let report = null;
+  let simulation = null;
+  let simulatedNodes = new Map();
+  let simulatedEdges = new Map();
   let trace = null;
   let highlights = new Set();
   let highlightedNodes = new Set();
@@ -286,21 +331,29 @@ export function createDependencyMap(root, {selectComponent, containerIconURL}) {
   function drawEdge(key, edge, offset) {
     const isStale = stale(edgeSources(edge));
     const confidence = confidenceOf(edge);
-    const label = edgeName(edge);
+    const state = simulatedEdges.get(key);
+    const label = state ? [edgeName(edge), simulationStates[state].label].join(' · ') : edgeName(edge);
     const group = svgControl({
       class: 'map-edge', 'data-edge-from': edge.from, 'data-edge-to': edge.to, 'data-edge-relation': edge.relation,
       'data-confidence': confidence, 'data-stale': isStale, 'data-highlighted': highlights.has(key),
       'data-active-path': projection.active.has(key),
     }, isStale ? t('{label} · stale evidence', {label}) : label, () => inspect('edge', key, media.matches));
     const hit = svgElement('path', {class: 'edge-hit', 'aria-hidden': true});
-    const line = svgElement('path', {class: 'edge-line', 'marker-start': `url(#ig-${confidence}-arrow)`, 'aria-hidden': true});
-    const badge = isStale ? svgElement('circle', {r: 4, class: 'map-stale-edge', 'aria-hidden': true}) : null;
+    const line = svgElement('path', {class: 'edge-line', 'marker-start': `url(#${idPrefix}ig-${confidence}-arrow)`, 'aria-hidden': true});
+    const tail = state === 'broken' ? svgElement('path', {class: 'edge-line edge-break-tail', 'aria-hidden': true}) : null;
+    const marker = state === 'broken' || state === 'uncertain' ? simulationGlyph(state) : null;
+    const badge = isStale && !marker ? svgElement('circle', {r: 4, class: 'map-stale-edge', 'aria-hidden': true}) : null;
     group.append(hit, line);
+    if (state) group.dataset.simulationState = state;
+    if (tail) group.append(tail);
+    if (marker) group.append(marker);
     if (badge) group.append(badge);
     const update = () => {
-      const geometry = connection(layout.positions.get(edge.from), layout.positions.get(edge.to), offset);
+      const geometry = connection(layout.positions.get(edge.from), layout.positions.get(edge.to), offset, Boolean(tail));
       hit.setAttribute('d', geometry.hitPath);
       line.setAttribute('d', geometry.path);
+      tail?.setAttribute('d', geometry.tail);
+      marker?.setAttribute('transform', `translate(${geometry.badgeX} ${geometry.badgeY})`);
       badge?.setAttribute('cx', geometry.badgeX);
       badge?.setAttribute('cy', geometry.badgeY);
     };
@@ -317,7 +370,8 @@ export function createDependencyMap(root, {selectComponent, containerIconURL}) {
     const position = layout.positions.get(id);
     const isStale = stale(nodeSources(node));
     const active = trace?.path?.includes(id) === true;
-    const title = nodeName(node);
+    const state = simulatedNodes.get(id);
+    const title = state ? [nodeName(node), simulationStates[state].label].join(' · ') : nodeName(node);
     const group = svgControl({
       class: 'map-node', 'data-node-id': id, 'data-layer': position.layer, 'data-anchor': id === selection,
       'data-highlighted': highlightedNodes.has(id), 'data-active-path': active, 'data-stale': isStale, 'data-kind': node.kind,
@@ -347,6 +401,12 @@ export function createDependencyMap(root, {selectComponent, containerIconURL}) {
     });
     name.append(label.element);
     group.append(name);
+    if (state) {
+      group.dataset.simulationState = state;
+      const marker = simulationGlyph(state, 8);
+      marker.setAttribute('transform', `translate(${position.width - 1} 1)`);
+      group.append(marker);
+    }
     controlsFor('node', id, group);
     diagramCards.set(id, group);
     positionCard(group, position);
@@ -474,6 +534,11 @@ export function createDependencyMap(root, {selectComponent, containerIconURL}) {
     const identity = element('span', undefined, 'map-list-identity');
     identity.append(element('span', t('Selected component'), 'map-list-caption'), listResource(node));
     if (stale(nodeSources(node))) identity.append(element('span', t('Stale evidence'), 'map-status map-status-stale'));
+    const state = simulatedNodes.get(node.id);
+    if (state) {
+      selected.dataset.simulationState = state;
+      identity.append(simulationBadge(state));
+    }
     selected.append(identity);
     const counts = element('dl', undefined, 'map-list-counts');
     for (const [label, {direct, indirect}] of [[t('Prerequisites'), groups.prerequisites], [t('Dependents'), groups.dependents]]) {
@@ -490,7 +555,8 @@ export function createDependencyMap(root, {selectComponent, containerIconURL}) {
 
   function listRelationship([key, edge], direct) {
     const isStale = stale(edgeSources(edge));
-    const label = edgeName(edge);
+    const state = simulatedEdges.get(key);
+    const label = state ? [edgeName(edge), simulationStates[state].label].join(' · ') : edgeName(edge);
     const confidence = confidenceOf(edge);
     const entry = button(undefined, () => inspect('edge', key, compactList.matches), 'component-button map-list-row');
     entry.setAttribute('aria-label', isStale ? t('{label} · stale', {label}) : label);
@@ -512,6 +578,10 @@ export function createDependencyMap(root, {selectComponent, containerIconURL}) {
     entry.append(element('span', kindLabel(edge.relation), 'map-list-relation'));
     const status = element('span', undefined, 'map-list-confidence');
     status.append(element('span', displayLabel(confidence), `map-status confidence-${confidence}`));
+    if (state) {
+      entry.dataset.simulationState = state;
+      status.append(simulationBadge(state));
+    }
     if (confidence === 'inferred' && edge.relation === 'hosted_on' && from.kind === 'storage_path'
       && from.attributes?.storage_resolution === 'virtual_share') status.append(element('span', t('Possible backing'), 'map-list-caption'));
     if (isStale) status.append(element('span', t('Stale evidence'), 'map-status map-status-stale'));
@@ -618,7 +688,15 @@ export function createDependencyMap(root, {selectComponent, containerIconURL}) {
     const sources = edgeSources(edge);
     const badges = [element('span', displayLabel(confidence), `confidence confidence-${confidence}`)];
     if (stale(sources)) badges.push(element('span', t('Stale evidence'), 'map-status map-status-stale'));
+    const state = simulatedEdges.get(edgeKey(edge));
+    if (state) badges.push(simulationBadge(state));
     content.append(evidenceIdentity(kindLabel(edge.relation), null, badges));
+    if (state) {
+      const description = state === 'broken' ? t('The selected action interrupts this connection in the preview.')
+        : state === 'uncertain' ? t('The captured evidence leaves the outcome of this connection uncertain.')
+          : t('This connection carries a dependency on the simulated change.');
+      content.append(evidenceSection('simulation', simulation.label, element('p', description, 'map-evidence-note')));
+    }
     const endpoints = element('dl', undefined, 'map-evidence-endpoints map-inspector-actions');
     for (const [label, id] of [[t('From'), edge.from], [t('To'), edge.to]]) {
       const row = element('div');
@@ -672,21 +750,23 @@ export function createDependencyMap(root, {selectComponent, containerIconURL}) {
     const {badges, fields, notes} = componentEvidenceFacts(node, connected);
     const tags = badges.map(label => element('span', label, 'map-status'));
     if (stale(sources)) tags.push(element('span', t('Stale evidence'), 'map-status map-status-stale'));
+    const state = simulatedNodes.get(node.id);
+    if (state) tags.push(simulationBadge(state));
     content.append(evidenceIdentity(componentName(node), node.kind, tags));
     const actions = element('div', undefined, 'map-inspector-actions');
     if (node.kind === 'container' || node.kind === 'docker_template') {
       const relatedKind = node.kind === 'container' ? 'docker_template' : 'container';
       const matches = overviewNodes.filter(item => item.kind === relatedKind && item.name === node.name);
       const template = node.kind === 'docker_template' ? node : matches[0];
-      if (matches.length === 1 && isComparableDockerTemplate(template.attributes?.template_status)) {
+      if (matches.length === 1 && canFocusComponent(matches[0]) && isComparableDockerTemplate(template.attributes?.template_status)) {
         const label = node.kind === 'container' ? t('View saved template') : t('View installed container');
         const control = button(label, () => focusComponent(matches[0].id), 'component-button');
         control.dataset.focusTarget = matches[0].id;
         actions.append(control);
       }
     }
-    if (node.id !== selection) {
-      const focus = button(t('Focus component'), () => focusComponent(node.id));
+    if (node.id !== selection && canFocusComponent(node)) {
+      const focus = button(focusLabel, () => focusComponent(node.id));
       focus.dataset.focusTarget = node.id;
       actions.append(focus);
     }
@@ -718,7 +798,10 @@ export function createDependencyMap(root, {selectComponent, containerIconURL}) {
     const affected = index.nodes.get(impact.id);
     const name = componentName(impact) ?? componentName(affected) ?? t('Affected component');
     const confidence = confidenceOf({confidence: impact.classification});
-    content.append(evidenceIdentity(name, affected?.kind, [element('span', pathLabels[confidence], `confidence confidence-${confidence}`)]));
+    const badges = [element('span', pathLabels[confidence], `confidence confidence-${confidence}`)];
+    const state = simulatedNodes.get(impact.id);
+    if (state) badges.push(simulationBadge(state));
+    content.append(evidenceIdentity(name, affected?.kind, badges));
     if (impact.mechanism || impact.assumption) {
       const details = evidenceSection('assessment', t('Potential impact'));
       if (impact.mechanism) details.append(element('p', kindLabel(impact.mechanism)));
@@ -787,6 +870,8 @@ export function createDependencyMap(root, {selectComponent, containerIconURL}) {
       const control = button(componentName(index.nodes.get(impact.id)), () => focusImpact(impact.id), 'component-button');
       control.dir = 'auto';
       control.dataset.impactId = impact.id;
+      const state = simulatedNodes.get(impact.id);
+      if (state) control.append(simulationBadge(state));
       control.setAttribute('aria-pressed', String(trace?.id === impact.id));
       actions.append(control);
     }
@@ -804,7 +889,7 @@ export function createDependencyMap(root, {selectComponent, containerIconURL}) {
       [...impactPanel.querySelectorAll('[data-impact-id]')].find(item => item.dataset.impactId === id)?.focus();
     }));
     const count = Number.isSafeInteger(report.observed_count) && Number.isSafeInteger(report.inferred_count) ? report.observed_count + report.inferred_count : impacts.length;
-    impactPanel.append(element('h3', t('Change impact · {count} potentially affected', {count: number(count)})), actions);
+    impactPanel.append(element('h3', simulation ? t('Affected components') : t('Change impact · {count} potentially affected', {count: number(count)})), actions);
     const hidden = impacts.length - shown.length;
     if (hidden) impactPanel.append(element('p', p('{count} component hidden by filters', '{count} components hidden by filters', hidden)));
     if (report.coverage_state) impactPanel.append(element('p', coverageStateLabel(report.coverage_state)));
@@ -968,6 +1053,7 @@ export function createDependencyMap(root, {selectComponent, containerIconURL}) {
   }
 
   function setSnapshot(graph, nextIndex, snapshotFacts) {
+    clearSimulation();
     index = nextIndex;
     facts = snapshotFacts;
     edges = exactEdgeIndex(graph, index);
@@ -994,6 +1080,7 @@ export function createDependencyMap(root, {selectComponent, containerIconURL}) {
   function setSelection(id, restoreFocus) {
     const next = index.nodes.has(id) ? id : '';
     if (next !== selection) {
+      clearSimulation();
       selection = next;
       inspection = next ? {type: 'node', key: next} : null;
       slots.clear();
@@ -1032,6 +1119,35 @@ export function createDependencyMap(root, {selectComponent, containerIconURL}) {
     }
     updateCoverage();
     renderTopology();
+  }
+
+  function clearSimulation() {
+    simulation = null;
+    simulatedNodes.clear();
+    simulatedEdges.clear();
+  }
+
+  function setSimulation(value) {
+    if (!simulation && !value) return;
+    const focused = document.activeElement?.closest('[data-node-id], [data-edge-from]');
+    const focusKey = focused && root.contains(focused) && (focused.dataset.nodeId ? `node:${focused.dataset.nodeId}`
+      : `edge:${edgeKey({from: focused.dataset.edgeFrom, to: focused.dataset.edgeTo,
+        relation: focused.dataset.edgeRelation, confidence: focused.dataset.confidence})}`);
+    clearSimulation();
+    if (value?.report.selected.id === selection) {
+      simulation = value;
+      for (const node of value.components) {
+        if (index.nodes.has(node.id) && ['affected', 'uncertain'].includes(node.state)) simulatedNodes.set(node.id, node.state);
+      }
+      for (const edge of value.relationships) {
+        const key = edgeKey(edge);
+        if (edges.has(key) && ['broken', 'affected', 'uncertain'].includes(edge.state)) simulatedEdges.set(key, edge.state);
+      }
+      const selectedState = {remove_container: 'removed', remove_disk: 'removed', fail_disk: 'uncertain'};
+      simulatedNodes.set(selection, selectedState[value.action] ?? 'unavailable');
+    }
+    setReport(simulation?.report, simulation?.capture_freshness);
+    if (focusKey) controls.get(focusKey)?.[0]?.focus({preventScroll: true});
   }
 
   function focusImpact(id) {
@@ -1083,5 +1199,5 @@ export function createDependencyMap(root, {selectComponent, containerIconURL}) {
   });
   renderTopology();
 
-  return {setSnapshot, setSelection, setReport, setResultExclusions, focusImpact, focusComponent};
+  return {setSnapshot, setSelection, setReport, setSimulation, setResultExclusions, focusImpact, focusComponent};
 }

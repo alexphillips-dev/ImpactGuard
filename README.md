@@ -8,7 +8,8 @@ ImpactGuard shows which Unraid containers, VMs, paths, shares, networks, and ser
 2. Paste `https://raw.githubusercontent.com/alexphillips-dev/ImpactGuard/dev/impactguard.plg`, then select **Install**.
 3. Open **ImpactGuard** in Unraid’s main navigation. ImpactGuard captures inventory once when the page loads.
 4. Select a component and run a scenario. Choose an affected component to trace its path and inspect the evidence. Use **List** for the same relationship controls on a smaller screen.
-5. Open **Diagnostics** to preview or download a sanitized support bundle. [Diagnostics guide](docs/testing/DIAGNOSTICS.md)
+5. Open **Planner** to preview a container stop or removal, a pool outage, or a disk failure or removal. Choose an action to update the diagram and select a marked connection to inspect its evidence.
+6. Open **Diagnostics** to preview or download a sanitized support bundle. [Diagnostics guide](docs/testing/DIAGNOSTICS.md)
 
 The dev installer targets x86-64 Unraid 7.2.9+, 7.3.x, and 7.4.x within those release families. The initial preview is qualified against versioned source and an isolated Unraid 7.4.1 userland. Validate collection and removal on the intended host before relying on it during maintenance. Unraid 8 integration is deferred. See [the dev package notes](docs/integrations/UNRAID_DEV_PACKAGE.md) for the exact test boundary.
 
@@ -17,6 +18,7 @@ The dev installer targets x86-64 Unraid 7.2.9+, 7.3.x, and 7.4.x within those re
 - Capture live and stopped Docker containers, recorded mounts and network assignments, VM definitions, and Unraid storage inventory. Collection runs locally when the page opens and on demand through **Refresh**. Last-known observations survive an incomplete source refresh and are marked stale.
 - Compare locally saved Unraid Docker templates with installed path, port, and network settings. Trace the Docker engine to its active storage and inspect its saved storage setting.
 - Trace direct and indirect impact for failure, removal, update, migration, path changes, and network changes. The map shows all captured dependents and prerequisites of the selected component. Open a link to see its confidence, source, and observation time, or browse the grouped system overview.
+- Preview one action at a time in the read-only **Planner**. The preview uses the capture shown in the Planner. After an inventory refresh, select **Use latest snapshot** to evaluate the action on the new capture. Disk failure remains conditional when the inventory cannot establish slot availability, such as when parity emulation may apply.
 - Inspect a share's primary storage, secondary storage, and Mover policy. Regular user-share paths can show multiple possible backing locations when Unraid lists them and each candidate passes an exact-path check. Recognized external mounts, verified managed aliases, and the existing parent of a missing path appear in Evidence.
 - Add [operator-defined application dependencies](docs/integrations/OPERATOR_DEPENDENCIES.md). Shared network membership alone creates separate container-to-network links.
 - Review evidence-based preflight findings, export reports with identifiers redacted by default, and view a manual recovery checklist. Recovery becomes verified only with operator evidence of a successful drill for the same artifact and scope.

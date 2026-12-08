@@ -87,6 +87,8 @@
 - [x] Separate failure, removal, update, migration, path change and network change.
 - [x] Scenario-specific impact mechanisms, assumptions, and manual checks.
 - [x] Show impact evidence, checks, recovery, warnings, and export controls directly in the report.
+- [x] Preview a container stop or removal, pool outage, or disk failure or removal on a pinned capture. Reuse the diagram and list, show severed and uncertain links, and support Undo, Reset plan, and explicit capture rebasing.
+- [ ] Model proposed replacement paths and evaluate multiple staged changes together.
 - **Accept:** changing port on proxy differs from failing cache pool; tables in phase spec pass.
 
 ### IG-010 — Dependency evidence engine

@@ -162,7 +162,7 @@ function json(response, data, status = 200, headers = {}) {
 
 const browserAssets = new Set([
   '/app.js', '/explorer.js', '/presentation.js', '/diagnostics.js', '/map.js', '/map-model.js', '/map-viewport.js', '/map-evidence-facts.js',
-  '/comparison.js', '/backend-text.js', '/i18n.js', '/result-filters.js', '/styles.css', '/impactguard.png',
+  '/comparison.js', '/backend-text.js', '/i18n.js', '/result-filters.js', '/planner.js', '/styles.css', '/impactguard.png',
 ]);
 const nativeShieldPath = '/plugins/impactguard/images/impactguard.png';
 const localeManifest = JSON.parse(await readFile(new URL('locales/manifest.json', assets), 'utf8'));
@@ -809,6 +809,11 @@ test('impact explorer works with Chromium and the native gateway contract', {tim
     explorer.focus();
     explorer.dispatchEvent(new KeyboardEvent('keydown', {key: 'ArrowRight', bubbles: true, cancelable: true}));
   `);
+  assert.equal(await state("document.activeElement.id"), 'planner-tab');
+  assert.equal(diagnosticReads, 0, 'Planner navigation must not load diagnostics');
+  await evaluate(`
+    document.activeElement.dispatchEvent(new KeyboardEvent('keydown', {key: 'ArrowRight', bubbles: true, cancelable: true}));
+  `);
   await waitFor("document.querySelector('#diagnostic-status').textContent.includes('ready')", 'Diagnostics did not load');
   assert.equal(await state("document.activeElement.id"), 'diagnostics-tab');
   assert.equal(await state("document.querySelector('#explorer-panel').hidden"), true);
@@ -1248,6 +1253,10 @@ test('browser and Unraid locales drive the live workspace while diagnostics JSON
             freshness: 'fresh', capture_freshness: 'fresh', coverage, risk: 'low', risk_score: 0,
           });
         }
+        case 'planner':
+          return json(response, {action: 'stop_container', snapshot_id: snapshotID, report: {selected: workload, impacts: []},
+            components: [{id: dependent.id, state: 'affected'}], relationships: [{...prerequisite, state: 'broken'}]}, 200,
+          {'X-ImpactGuard-Snapshot-ID': snapshotID});
         case 'diagnostics':
           return json(response, summary);
         default:
@@ -1338,6 +1347,22 @@ test('browser and Unraid locales drive the live workspace while diagnostics JSON
         tab.focus();
         tab.dispatchEvent(new KeyboardEvent('keydown', {key: 'ArrowLeft', bubbles: true, cancelable: true}));
       })()`);
+      assert.equal(await evaluate('document.activeElement.id'), 'planner-tab');
+    } else {
+      await click('planner-tab');
+    }
+    assert.equal(await read('planner-tab'), msg('Planner'));
+    assert.equal(await read('planner-heading'), msg('Maintenance Planner'));
+    const stop = 'document.querySelector(\'[data-planner-action="stop_container"]\')';
+    assert.equal(await evaluate(`${stop}.textContent`), msg('Simulate container stop'));
+    await evaluate(`${stop}.click()`);
+    await until(async () => await read('planner-status') === msg('Simulation updated.'), `${locale} did not render the Planner preview`);
+    const affected = '{count} potentially affected components';
+    const affectsOne = catalog.plurals[affected][new Intl.PluralRules(locale).select(1)]
+      .replace('{count}', new Intl.NumberFormat(locale).format(1));
+    assert.ok(clean(await read('planner-summary')).includes(affectsOne), `${locale} did not format the Planner impact count`);
+    if (dir === 'rtl') {
+      await evaluate("document.activeElement.dispatchEvent(new KeyboardEvent('keydown', {key: 'ArrowLeft', bubbles: true, cancelable: true}))");
       assert.equal(await evaluate('document.activeElement.id'), 'diagnostics-tab');
     } else {
       await click('diagnostics-tab');
@@ -1518,6 +1543,177 @@ test('discovery evidence keeps installed workloads, saved templates, share polic
   await click('[data-overview-kind="docker_template"]');
   assert.equal(await evaluate("document.querySelector('#map-overview-count').textContent"), '1 component');
   assert.match(await evaluate("document.querySelector('#map-overview-rows').textContent"), /Example-app.*Configuration differs/);
+  assert.deepEqual(runtimeErrors, []);
+});
+
+test('Planner previews one action on a pinned capture and keeps the evidence and diagram interactive', {timeout: 35_000}, async t => {
+  const container = {id: 'container:app', name: 'Test app', kind: 'container'};
+  const peer = {id: 'service:client', name: 'Test client', kind: 'service'};
+  const path = {id: 'path:config', name: '/mnt/disk1/test/appdata/containers/long-planner-fixture/configuration', kind: 'storage_path'};
+  const disk = {id: 'disk:1', name: 'Test disk', kind: 'disk'};
+  const relationship = (from, to, relation) => ({...edge, from: from.id, to: to.id, relation});
+  const mount = relationship(container, path, 'mounts');
+  const client = relationship(peer, container, 'requires');
+  const backing = relationship(path, disk, 'hosted_on');
+  const graph = {...initialGraph, nodes: [container, peer, path, disk], edges: [mount, client, backing]};
+  const originalSnapshot = 'a'.repeat(64);
+  const updatedSnapshot = 'b'.repeat(64);
+  let captureID = originalSnapshot;
+  let heldAction = 'stop_container';
+  let releasePreview;
+  let refreshes = 0;
+  const requests = [];
+  const html = nativePage(await readFile(new URL('index.html', assets), 'utf8'));
+  const server = createServer(async (request, response) => {
+    const url = new URL(request.url, 'http://localhost');
+    if (await serveBrowserAsset(url.pathname, response)) return;
+    if (url.pathname === '/') {
+      response.writeHead(200, {'Content-Type': 'text/html', 'Content-Security-Policy': "default-src 'self'; object-src 'none'"});
+      return response.end(html);
+    }
+    const headers = {'X-ImpactGuard-Snapshot-ID': captureID};
+    const node = graph.nodes.find(node => node.id === url.searchParams.get('node'));
+    switch (url.searchParams.get('route')) {
+      case 'refresh':
+        refreshes += 1;
+        return json(response, {status: 'ok'});
+      case 'graph':
+        return json(response, {...graph, snapshot_id: captureID}, 200, headers);
+      case 'status':
+        return json(response, {snapshot_id: captureID, freshness: 'fresh', collected_at: capture, coverage}, 200, headers);
+      case 'impact':
+        return json(response, {selected: node, scenario: url.searchParams.get('scenario'), snapshot_id: captureID, impacts: []}, 200, headers);
+      case 'planner': {
+        const snapshot = url.searchParams.get('snapshot');
+        const action = url.searchParams.get('action');
+        requests.push({method: request.method, node: node.id, snapshot, action});
+        if (snapshot !== captureID) return json(response, {error: {code: 'snapshot_changed'}}, 409, headers);
+        const isDisk = node === disk;
+        const removal = action === 'remove_container' || action === 'remove_disk';
+        const state = action === 'fail_disk' ? 'uncertain' : 'affected';
+        const connection = (edge, state) => ({...edge, state});
+        const report = {selected: node, scenario: removal ? 'remove' : 'failure', impacts: [], coverage_state: 'partial'};
+        const components = isDisk ? [path, container, peer] : [peer];
+        const relationships = isDisk
+          ? [connection(backing, state === 'uncertain' ? state : 'broken'), connection(mount, state), connection(client, state)]
+          : [connection(client, 'broken'), ...(removal ? [connection(mount, 'broken')] : [])];
+        const body = {action, snapshot_id: snapshot, report, storage_outcome_unknown: isDisk,
+          components: components.map(({id}) => ({id, state})), relationships};
+        if (action === heldAction) {
+          heldAction = '';
+          await new Promise(resolve => { releasePreview = resolve; });
+        }
+        return json(response, {data: body}, 200, headers);
+      }
+      default:
+        return response.writeHead(404).end();
+    }
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => { releasePreview?.(); server.close(); server.closeAllConnections(); });
+  const {cdp, evaluate, runtimeErrors} = await launchBrowser(t);
+  const query = selector => `document.querySelector(${JSON.stringify(selector)})`;
+  const click = selector => evaluate(`${query(selector)}.dispatchEvent(new MouseEvent('click', {bubbles: true}))`);
+  const available = selector => evaluate(`Boolean(${query(selector)})`);
+  const read = selector => evaluate(`${query(selector)}.textContent`);
+  const attribute = (selector, name) => evaluate(`${query(selector)}.getAttribute(${JSON.stringify(name)})`);
+  const action = key => `[data-planner-action="${key}"]`;
+  const card = id => `#planner-network-plot [data-node-id="${id}"]`;
+  const arrow = edge => `#planner-network-plot [data-edge-from="${edge.from}"][data-edge-to="${edge.to}"]`;
+  const pathWidth = () => evaluate(`${query(`${card(path.id)} .map-node-box`)}.width.baseVal.value`);
+  const waitForPreview = () => until(async () => (await read('#planner-status')) === 'Simulation updated.', 'The Planner preview did not update');
+  const choose = id => evaluate(`{
+    const target = ${query('#planner-target')};
+    target.value = ${JSON.stringify(id)};
+    target.dispatchEvent(new Event('change', {bubbles: true}));
+  }`);
+
+  await cdp('Emulation.setDeviceMetricsOverride', {width: 1440, height: 1000, deviceScaleFactor: 1, mobile: false});
+  await cdp('Page.navigate', {url: `http://127.0.0.1:${server.address().port}/`});
+  await until(async () => (await read('#node-count')) === '4', 'Planner fixture did not load');
+  await click('#planner-tab');
+  await choose(container.id);
+  await until(() => available(card(container.id)), 'Planner did not render a diagram card for the selected component');
+  assert.equal(await evaluate(`{
+    const ids = [...document.querySelectorAll('[id]')].map(element => element.id);
+    new Set(ids).size === ids.length;
+  }`), true, 'The map instances must have independent DOM IDs');
+
+  for (let i = 0; i < 3; i++) await click('#planner-map-zoom-in');
+  const zoom = await read('#planner-map-zoom-status');
+  assert.ok(Number.parseInt(zoom) > 113, 'Manual zoom should work in the Planner map');
+  await evaluate(`${query(card(path.id))}.dispatchEvent(new KeyboardEvent('keydown', {key: 'ArrowDown', bubbles: true, cancelable: true}))`);
+  const moved = await attribute(card(path.id), 'transform');
+  const originalWidth = await pathWidth();
+  assert.ok(originalWidth > 300, 'Fixture should exercise a card wider than the default width');
+
+  await click(action('stop_container'));
+  await until(() => releasePreview, 'A change in action did not request a simulation automatically');
+  await click(action('remove_container'));
+  await waitForPreview();
+  releasePreview();
+  assert.equal(await attribute(card(container.id), 'data-simulation-state'), 'removed');
+  assert.equal(await attribute(card(path.id), 'data-simulation-state'), null, 'Removing a container must keep its bind-mounted path');
+  assert.equal(await attribute(card(path.id), 'transform'), moved, 'Live updates must keep the moved card in place');
+  assert.equal(await read('#planner-map-zoom-status'), zoom, 'Live updates must preserve the zoom level');
+  assert.equal(await attribute(arrow(mount), 'data-simulation-state'), 'broken');
+  assert.equal(await read(`${arrow(mount)} .map-simulation-glyph text`), '×');
+  assert.equal(await attribute(`${arrow(mount)} .edge-line`, 'marker-start'), 'url(#planner-ig-observed-arrow)');
+  assert.ok(await evaluate(`{
+    const connection = ${query(arrow(mount))};
+    const line = connection.querySelector('.edge-line');
+    const end = line.getPointAtLength(line.getTotalLength());
+    const start = connection.querySelector('.edge-break-tail').getPointAtLength(0);
+    Math.hypot(end.x - start.x, end.y - start.y) > 4;
+  }`), 'A broken relationship must have a visible gap');
+  await click(arrow(mount));
+  assert.match(await read('#planner-map-evidence'), /Simulated break.*Simulate container removal.*interrupts this connection.*Recorded evidence/s);
+  assert.equal(await available('#network-plot [data-simulation-state]'), false, 'Planner must leave the dependency map independent');
+
+  releasePreview = undefined;
+  heldAction = 'stop_container';
+  await click('#planner-undo');
+  await until(() => releasePreview, 'Undo did not restore the prior simulation');
+  await click('#explorer-tab');
+  releasePreview();
+  await waitForPreview();
+  await click('#planner-tab');
+  assert.equal(await attribute(card(container.id), 'data-simulation-state'), 'unavailable');
+  assert.equal(await attribute(arrow(mount), 'data-simulation-state'), null);
+  assert.equal(await pathWidth(), originalWidth, 'Reopening Planner must size long cards after a hidden preview finished');
+  assert.equal(await attribute(card(path.id), 'transform'), moved);
+  await click('#planner-reset');
+  assert.equal(await attribute(card(container.id), 'data-simulation-state'), null);
+
+  await choose(disk.id);
+  await click(action('fail_disk'));
+  await waitForPreview();
+  assert.equal(await attribute(card(disk.id), 'data-simulation-state'), 'uncertain');
+  assert.equal(await attribute(arrow(backing), 'data-simulation-state'), 'uncertain');
+  assert.equal(await read(`${arrow(backing)} .map-simulation-glyph text`), '?');
+  assert.match(await read('#planner-summary'), /3 components with uncertain impact.*emulation/s);
+
+  captureID = updatedSnapshot;
+  await click(action('remove_disk'));
+  await until(() => evaluate(`!${query('#planner-latest')}.hidden`), 'The Planner did not ask to use the new snapshot');
+  const beforeRebase = requests.length;
+  assert.equal(await evaluate(`${query(action('remove_disk'))}.disabled`), true);
+  assert.equal(await available('#planner-network-plot .edge-break-tail'), false);
+  await click('#planner-latest');
+  await waitForPreview();
+  assert.equal(await attribute(arrow(backing), 'data-simulation-state'), 'broken');
+  assert.deepEqual(requests.slice(beforeRebase), [{method: 'GET', node: disk.id, snapshot: updatedSnapshot, action: 'remove_disk'}]);
+  assert.ok(requests.slice(0, beforeRebase).every(request => request.method === 'GET' && request.snapshot === originalSnapshot));
+  assert.equal(refreshes, 1, 'Editing or rebasing a plan must not capture the server again');
+
+  await cdp('Emulation.setDeviceMetricsOverride', {width: 320, height: 820, deviceScaleFactor: 1, mobile: false});
+  await click('#planner-map-mode [data-map-mode="list"]');
+  const listedBacking = `#planner-graph-relations [data-edge-from="${backing.from}"][data-edge-to="${backing.to}"]`;
+  assert.match(await read(listedBacking), /Simulated break/);
+  await click(listedBacking);
+  assert.match(await read('#planner-map-evidence'), /Simulated break/);
+  assert.equal(await evaluate('document.documentElement.scrollWidth'), await evaluate('document.documentElement.clientWidth'));
   assert.deepEqual(runtimeErrors, []);
 });
 

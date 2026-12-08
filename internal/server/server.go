@@ -41,6 +41,8 @@ const (
 	maxLimit       = 200
 	maxOffset      = 1<<31 - 1
 	staleAfter     = analysis.CaptureStaleAfter
+	// The native worker wraps the body in a status line and a 64-character snapshot ID line.
+	maxPlannerResponseBytes = 16<<20 - len("200\n") - 64 - len("\n")
 )
 
 type snapshot struct {
@@ -227,6 +229,34 @@ func (s *snapshot) impact(w http.ResponseWriter, query url.Values, id string) {
 	}{result, s.metadata(now), recovery.Build(s.graph, result, recovery.Catalog{}, now)})
 }
 
+func (s *snapshot) planner(w http.ResponseWriter, query url.Values, id string) {
+	capture := query.Get("snapshot")
+	if !history.ValidID(capture) {
+		writeAPIError(w, http.StatusBadRequest, id, "invalid_query", "Choose a valid snapshot for the simulation.")
+		return
+	}
+	if capture != s.id {
+		writeAPIError(w, http.StatusConflict, id, "snapshot_changed", "The inventory snapshot changed. Load the latest snapshot to continue planning.")
+		return
+	}
+	result, err := analysis.Simulate(s.graph, query.Get("node"), query.Get("action"))
+	if err != nil {
+		writeAPIError(w, http.StatusBadRequest, id, "invalid_selection", "Choose a component and supported action for this snapshot.")
+		return
+	}
+	response := struct {
+		analysis.Simulation
+		snapshotMetadata
+	}{result, s.metadata(time.Now())}
+	payload, err := json.Marshal(response)
+	if err != nil || len(payload) > maxPlannerResponseBytes {
+		writeAPIError(w, http.StatusServiceUnavailable, id, "preview_unavailable", "The simulation result could not be displayed.")
+		return
+	}
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(payload)
+}
+
 func (s Server) Handler() http.Handler {
 	staticFS, err := fs.Sub(assets, "static")
 	if err != nil {
@@ -245,6 +275,7 @@ func (s Server) Handler() http.Handler {
 		"/api/v1/status":     {serve: snap.status},
 		"/api/v1/components": {params: map[string]int{"kind": 64, "offset": 10, "limit": 3}, serve: snap.components},
 		"/api/v1/impact":     {params: map[string]int{"node": 256, "scenario": 64}, serve: snap.impact},
+		"/api/v1/planner":    {params: map[string]int{"node": 256, "action": 64, "snapshot": 64}, serve: snap.planner},
 		"/api/v1/diagnostics": {serve: func(w http.ResponseWriter, _ url.Values, _ string) {
 			var g model.Graph
 			size := -1

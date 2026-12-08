@@ -15,7 +15,7 @@ const sources = ['docker', 'docker-dependencies', 'docker-engine', 'docker-templ
 const discoverySources = ['docker', 'docker-engine', 'docker-templates', 'operator-dependencies', 'libvirt', 'unraid-storage'];
 const coverageStates = ['complete', 'partial', 'unavailable', 'demo', 'unknown'];
 const completeness = ['complete', 'partial', 'unknown'];
-const operations = ['graph', 'status', 'impact', 'refresh', 'diagnostics', 'history', 'compare'];
+const operations = ['graph', 'status', 'impact', 'planner', 'refresh', 'diagnostics', 'history', 'compare'];
 const operationOutcomes = ['ok', 'warning', 'http_error', 'network_error', 'invalid_response', 'aborted', 'timed_out', 'snapshot_changed'];
 const scenarios = ['failure', 'remove', 'update', 'migration', 'path_change', 'network_change'];
 
@@ -246,7 +246,7 @@ export function bindWorkspaceTabs(root, opened) {
       root.querySelector('#' + button.getAttribute('aria-controls')).hidden = !active;
     }
     breadcrumb.textContent = tab.textContent;
-    if (changed && tab.id === 'diagnostics-tab') opened();
+    if (changed) opened[tab.id]?.();
   };
   for (const [index, tab] of tabs.entries()) {
     tab.disabled = false;

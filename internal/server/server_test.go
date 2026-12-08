@@ -148,6 +148,78 @@ func TestAPISnapshotContract(t *testing.T) {
 	}
 }
 
+func TestPlannerUsesPinnedSnapshot(t *testing.T) {
+	h := Server{Graph: testGraph()}.Handler()
+	graph := request(t, h, http.MethodGet, "/api/v1/graph", http.StatusOK)
+	capture := graph.Header().Get(snapshotHeader)
+	reply := request(t, h, http.MethodGet, "/api/v1/planner?node=a&action=offline_pool&snapshot="+capture, http.StatusOK)
+	var body struct {
+		snapshotMetadata
+		Action     string          `json:"action"`
+		Report     analysis.Report `json:"report"`
+		Components []struct {
+			ID    string `json:"id"`
+			State string `json:"state"`
+		} `json:"components"`
+		Relationships []struct {
+			From       string `json:"from"`
+			To         string `json:"to"`
+			Relation   string `json:"relation"`
+			Confidence string `json:"confidence"`
+			State      string `json:"state"`
+		} `json:"relationships"`
+	}
+	decodeResponse(t, reply, &body)
+	if body.SnapshotID != capture || reply.Header().Get(snapshotHeader) != capture || body.CollectedAt != testGraph().CollectedAt ||
+		body.Action != "offline_pool" || body.Report.Selected.ID != "a" || body.Report.Scenario != "failure" {
+		t.Fatalf("unexpected Planner capture or action: %s", reply.Body.String())
+	}
+	if len(body.Components) != 1 || body.Components[0].ID != "b" || body.Components[0].State != "affected" || len(body.Relationships) != 1 {
+		t.Fatalf("unexpected Planner overlay: %s", reply.Body.String())
+	}
+	edge := body.Relationships[0]
+	if edge.From != "b" || edge.To != "a" || edge.Relation != "mounts" || edge.Confidence != "observed" || edge.State != "broken" {
+		t.Fatalf("unexpected Planner relationship: %+v", edge)
+	}
+	after := request(t, h, http.MethodGet, "/api/v1/graph", http.StatusOK)
+	if after.Header().Get(snapshotHeader) != capture || after.Body.String() != graph.Body.String() {
+		t.Fatal("Planner modified the captured graph")
+	}
+}
+
+func TestPlannerRejectsStaleAndInvalidRequests(t *testing.T) {
+	h := Server{Graph: testGraph()}.Handler()
+	capture := request(t, h, http.MethodGet, "/api/v1/graph", http.StatusOK).Header().Get(snapshotHeader)
+	for _, tc := range []struct {
+		name   string
+		method string
+		query  string
+		status int
+		code   string
+	}{
+		{"mutation", http.MethodPost, "node=a&action=offline_pool&snapshot=" + capture, http.StatusMethodNotAllowed, "method_not_allowed"},
+		{"missing capture", http.MethodGet, "node=a&action=offline_pool", http.StatusBadRequest, "invalid_query"},
+		{"malformed capture", http.MethodGet, "node=a&action=offline_pool&snapshot=" + strings.ToUpper(capture), http.StatusBadRequest, "invalid_query"},
+		{"superseded capture", http.MethodGet, "node=private-input&action=offline_pool&snapshot=" + strings.Repeat("0", 64), http.StatusConflict, "snapshot_changed"},
+		{"unknown action", http.MethodGet, "node=a&action=private-input&snapshot=" + capture, http.StatusBadRequest, "invalid_selection"},
+		{"unsupported target", http.MethodGet, "node=b&action=offline_pool&snapshot=" + capture, http.StatusBadRequest, "invalid_selection"},
+		{"duplicate action", http.MethodGet, "node=a&action=offline_pool&action=remove_disk&snapshot=" + capture, http.StatusBadRequest, "invalid_query"},
+		{"unknown parameter", http.MethodGet, "node=a&action=offline_pool&snapshot=" + capture + "&path=private-input", http.StatusBadRequest, "invalid_query"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := request(t, h, tc.method, "/api/v1/planner?"+tc.query, tc.status)
+			var body apiError
+			decodeResponse(t, w, &body)
+			if body.Code != tc.code || body.RequestID != w.Header().Get(requestHeader) || strings.Contains(w.Body.String(), "private-input") {
+				t.Fatalf("unexpected Planner error: %s", w.Body.String())
+			}
+			if tc.status == http.StatusConflict && w.Header().Get(snapshotHeader) != capture {
+				t.Fatal("snapshot conflict did not identify the current capture")
+			}
+		})
+	}
+}
+
 func TestAPIRejections(t *testing.T) {
 	h := Server{Graph: testGraph()}.Handler()
 	seen := make(map[string]bool)

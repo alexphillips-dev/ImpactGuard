@@ -27,7 +27,7 @@ func webRoute(args []string) (string, error) {
 		return "", errors.New("invalid WebGUI request")
 	}
 	switch args[0] {
-	case "health", "status", "graph", "components", "impact", "diagnostics", "history", "compare":
+	case "health", "status", "graph", "components", "impact", "planner", "diagnostics", "history", "compare":
 		return "/api/v1/" + args[0], nil
 	default:
 		return "", errors.New("invalid WebGUI route")

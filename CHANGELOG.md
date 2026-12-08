@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026.12.08.29 — Maintenance Planner
+
+Preview how a container stop or removal, pool outage, or disk failure or removal would affect the captured dependency map. See the [release notes](docs/releases/2026.12.08.29.md).
+
 ## 2026.12.08.28 — Even spacing in Evidence details
 
 Evidence fields use full-width rows with labels aligned above their values in Unraid. See the [release notes](docs/releases/2026.12.08.28.md).

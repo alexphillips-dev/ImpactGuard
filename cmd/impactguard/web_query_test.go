@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"encoding/json"
+	"os"
 	"strings"
 	"testing"
 
@@ -26,6 +27,40 @@ func TestWebQueryUsesOnlyFixedRoutesAndInputStream(t *testing.T) {
 	}
 	if err := runWebQuery([]string{"graph", ""}, strings.NewReader(`{"invalid":"snapshot"}`), &output); err == nil || strings.Contains(err.Error(), "invalid") {
 		t.Fatalf("expected redacted snapshot error, got %v", err)
+	}
+}
+
+func TestWebQueryPlannerKeepsSnapshotIdentityOnTheWire(t *testing.T) {
+	fixture, err := os.ReadFile("../../fixtures/homelab.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var output bytes.Buffer
+	if err := runWebQuery([]string{"graph", ""}, bytes.NewReader(fixture), &output); err != nil {
+		t.Fatal(err)
+	}
+	graph := strings.SplitN(output.String(), "\n", 3)
+	if len(graph) != 3 || graph[0] != "200" || len(graph[1]) != 64 {
+		t.Fatal("expected graph status and snapshot ID")
+	}
+	capture := graph[1]
+	for _, tc := range []struct {
+		snapshot string
+		status   string
+		body     string
+	}{
+		{capture, "200", `"action":"offline_pool"`},
+		{strings.Repeat("0", 64), "409", `"code":"snapshot_changed"`},
+	} {
+		output.Reset()
+		query := "node=pool%3Acache_apps&action=offline_pool&snapshot=" + tc.snapshot
+		if err := runWebQuery([]string{"planner", query}, bytes.NewReader(fixture), &output); err != nil {
+			t.Fatal(err)
+		}
+		reply := strings.SplitN(output.String(), "\n", 3)
+		if len(reply) != 3 || reply[0] != tc.status || reply[1] != capture || !strings.Contains(reply[2], tc.body) {
+			t.Fatalf("unexpected Planner response for status %s: %s", tc.status, output.String())
+		}
 	}
 }
 

@@ -1,0 +1,307 @@
+import {captureStateLabel, componentName, coverageStateLabel, dateText} from './explorer.js';
+import {msg, p, t} from './i18n.js';
+import {createDependencyMap} from './map.js';
+import {compareNodes} from './map-model.js';
+import {element, kindLabel} from './presentation.js';
+
+const operations = {
+  stop_container: {kind: 'container', label: msg('Simulate container stop')},
+  remove_container: {kind: 'container', label: msg('Simulate container removal')},
+  offline_pool: {kind: 'pool', label: msg('Simulate pool offline')},
+  fail_disk: {kind: 'disk', label: msg('Simulate disk failure')},
+  remove_disk: {kind: 'disk', label: msg('Simulate disk removal')},
+};
+const supportedKinds = new Set(Object.values(operations).map(operation => operation.kind));
+
+function cloneMap(source) {
+  const map = source.cloneNode(true);
+  map.querySelector('#comparison-toggle').remove();
+  map.querySelector('#snapshot-comparison').remove();
+  map.querySelector('[data-map-mode="overview"]').remove();
+  const prefix = id => 'planner-' + id;
+  for (const node of [map, ...map.querySelectorAll('*')]) {
+    if (node.id) node.id = prefix(node.id);
+    for (const attribute of ['for', 'aria-controls', 'aria-labelledby', 'aria-describedby']) {
+      const value = node.getAttribute(attribute);
+      if (value) node.setAttribute(attribute, value.split(/\s+/).map(prefix).join(' '));
+    }
+  }
+  return map;
+}
+
+export function createPlanner(root, {request, reloadSnapshot, containerIconURL}) {
+  const workspace = cloneMap(root.querySelector('#map-workspace'));
+  const find = id => root.querySelector('#planner-' + id);
+  const target = find('target');
+  const actions = find('actions');
+  const undo = find('undo');
+  const reset = find('reset');
+  const rebase = find('latest');
+  const retry = find('retry');
+  const status = find('status');
+  const capture = find('capture');
+  const summary = find('summary');
+  const actionButtons = new Map();
+  let map;
+  let latest;
+  let baseline;
+  let plan = {node: '', action: ''};
+  let previousPlans = [];
+  let pending;
+  let delay;
+  let conflicted = false;
+  let rebasing = false;
+
+  function availableActions(node) {
+    return Object.entries(operations).filter(([, action]) => action.kind === node?.kind);
+  }
+
+  function hasNewSnapshot() {
+    return conflicted || Boolean(baseline && latest?.id !== baseline.id);
+  }
+
+  function renderControls() {
+    const stale = hasNewSnapshot();
+    const node = baseline?.index.nodes.get(plan.node);
+    const supported = availableActions(node);
+    target.value = plan.node;
+    target.disabled = !node || rebasing;
+    for (const [key, control] of actionButtons) {
+      control.hidden = !supported.some(([action]) => action === key);
+      control.disabled = stale || rebasing;
+      control.setAttribute('aria-pressed', String(plan.action === key));
+    }
+    undo.disabled = !previousPlans.length || rebasing;
+    reset.disabled = (!plan.action && !previousPlans.length) || rebasing;
+    rebase.hidden = !stale;
+    rebase.disabled = rebasing;
+  }
+
+  function stopRequest() {
+    clearTimeout(delay);
+    pending?.abort();
+    pending = undefined;
+  }
+
+  function showCapture(freshness = baseline.facts.captureState) {
+    const time = dateText(baseline.facts.capturedAt);
+    capture.textContent = [captureStateLabel(freshness),
+      time ? t('Captured {time}', {time}) : t('Capture time unavailable')].filter(Boolean).join(' · ');
+  }
+
+  function showSummary(preview) {
+    summary.replaceChildren();
+    summary.hidden = !preview;
+    if (!preview) return;
+    const affected = preview.components.filter(node => node.state === 'affected').length;
+    const uncertain = preview.components.length - affected;
+    const counts = element('div', undefined, 'planner-counts');
+    counts.append(
+      element('span', p('{count} potentially affected component', '{count} potentially affected components', affected)),
+      element('span', p('{count} component with uncertain impact', '{count} components with uncertain impact', uncertain)),
+    );
+    counts.append(element('span', coverageStateLabel(preview.report.coverage_state), 'freshness'));
+    summary.append(counts);
+    const legend = element('div', undefined, 'planner-legend');
+    for (const [symbol, key, label] of [
+      ['×', 'broken', t('Simulated break')], ['!', 'affected', t('Potentially affected')], ['?', 'uncertain', t('Uncertain impact')],
+    ]) {
+      const entry = element('span', undefined, 'planner-legend-item');
+      entry.dataset.simulationState = key;
+      const glyph = element('strong', symbol);
+      glyph.setAttribute('aria-hidden', 'true');
+      entry.append(glyph, element('span', label));
+      legend.append(entry);
+    }
+    summary.append(legend);
+    if (preview.storage_outcome_unknown) {
+      summary.append(element('p', t('Disk redundancy, emulation and pool health are unverified. Review the affected storage paths before acting.'), 'planner-uncertainty'));
+    }
+    if (preview.action === 'remove_disk') {
+      summary.append(element('p', t('Disk removal assumes the array slot is unavailable after removal.'), 'planner-uncertainty'));
+    }
+  }
+
+  function startPreview() {
+    stopRequest();
+    retry.hidden = true;
+    renderControls();
+    map.setSimulation(null);
+    showSummary(null);
+    if (hasNewSnapshot()) {
+      status.textContent = t('A newer snapshot is available. Use it to continue this plan.');
+      return;
+    }
+    if (!plan.node) {
+      status.textContent = t('No captured containers, pools or disks are available to simulate.');
+      return;
+    }
+    if (!plan.action) {
+      status.textContent = t('Choose an action to preview its impact on this snapshot.');
+      return;
+    }
+
+    const controller = new AbortController();
+    pending = controller;
+    const {node, action} = plan;
+    const {id} = baseline;
+    status.textContent = t('Updating simulation…');
+    delay = setTimeout(async () => {
+      const timeout = setTimeout(() => controller.abort(new DOMException('Preview timed out', 'TimeoutError')), 15_000);
+      try {
+        const {value, snapshotID} = await request({node, action, snapshot: id}, controller.signal);
+        if (pending !== controller || controller.signal.aborted) return;
+        if (snapshotID !== id || value?.snapshot_id !== id || value.action !== action || value.report?.selected?.id !== node
+          || !Array.isArray(value.components) || !Array.isArray(value.relationships)) {
+          throw new TypeError('Unexpected simulation response.');
+        }
+        map.setSimulation({...value, label: t(operations[action].label)});
+        showCapture(value.capture_freshness);
+        showSummary(value);
+        status.textContent = t('Simulation updated.');
+      } catch (error) {
+        if (pending !== controller) return;
+        if (error.status === 409) {
+          conflicted = true;
+          status.textContent = t('A newer snapshot is available. Use it to continue this plan.');
+          renderControls();
+        } else if (error.status === 401 || error.status === 403) {
+          status.textContent = t('Your session may have expired. Sign in to Unraid and reload the page.');
+        } else {
+          status.textContent = t('The simulation could not be updated.');
+          retry.hidden = false;
+        }
+      } finally {
+        clearTimeout(timeout);
+        if (pending === controller) pending = undefined;
+      }
+    }, 100);
+  }
+
+  function setPlan(next, restoreFocus) {
+    const nodeChanged = next.node !== plan.node;
+    plan = next;
+    if (nodeChanged) map.setSelection(plan.node, restoreFocus);
+    startPreview();
+  }
+
+  function remember(next, restoreFocus) {
+    if (next.node === plan.node && next.action === plan.action) return;
+    previousPlans.push(plan);
+    if (previousPlans.length > 32) previousPlans.shift();
+    setPlan(next, restoreFocus);
+  }
+
+  function installBaseline(preferred) {
+    if (!latest || rebasing) return;
+    stopRequest();
+    baseline = latest;
+    conflicted = false;
+    previousPlans = [];
+    const nodes = [...baseline.index.nodes.values()].filter(node => supportedKinds.has(node.kind)).sort(compareNodes);
+    const node = nodes.find(({id}) => id === preferred) ?? nodes[0];
+    const action = node?.id === plan.node && operations[plan.action]?.kind === node.kind ? plan.action : '';
+    plan = {node: node?.id ?? '', action};
+    const options = nodes.map(node => {
+      const option = new Option(t('{name} · {kind}', {name: componentName(node), kind: kindLabel(node.kind)}), node.id);
+      option.dir = 'auto';
+      return option;
+    });
+    target.replaceChildren(...options);
+    showCapture();
+    map.setSnapshot(baseline.graph, baseline.index, baseline.facts);
+    map.setSelection(plan.node);
+    startPreview();
+  }
+
+  function chooseTarget(id, restoreFocus) {
+    if (!baseline || !supportedKinds.has(baseline.index.nodes.get(id)?.kind) || id === plan.node) return;
+    remember({node: id, action: ''}, restoreFocus);
+  }
+
+  function restoreControlFocus(control) {
+    if ((control.hidden || control.disabled) && !find('panel').hidden
+      && [control, document.body].includes(document.activeElement)) {
+      const selected = actionButtons.get(plan.action);
+      (selected && !selected.disabled ? selected : target).focus({preventScroll: true});
+    }
+  }
+
+  for (const [key, action] of Object.entries(operations)) {
+    const control = element('button', t(action.label), 'secondary');
+    control.type = 'button';
+    control.dataset.plannerAction = key;
+    control.hidden = true;
+    control.addEventListener('click', () => remember({node: plan.node, action: plan.action === key ? '' : key}));
+    actions.append(control);
+    actionButtons.set(key, control);
+  }
+  target.addEventListener('change', () => chooseTarget(target.value));
+  undo.addEventListener('click', () => {
+    if (!previousPlans.length) return;
+    setPlan(previousPlans.pop());
+    restoreControlFocus(undo);
+  });
+  reset.addEventListener('click', () => {
+    previousPlans = [];
+    setPlan({node: plan.node, action: ''});
+    restoreControlFocus(reset);
+  });
+  retry.addEventListener('click', () => {
+    startPreview();
+    restoreControlFocus(retry);
+  });
+  rebase.addEventListener('click', async () => {
+    if (rebasing) return;
+    if (conflicted && latest?.id === baseline?.id) {
+      rebasing = true;
+      renderControls();
+      const reloaded = await reloadSnapshot();
+      rebasing = false;
+      if (!reloaded || latest?.id === baseline?.id) {
+        renderControls();
+        status.textContent = t('Could not load the latest snapshot for this plan.');
+        return;
+      }
+    }
+    installBaseline(plan.node);
+    restoreControlFocus(rebase);
+  });
+
+  function open(preferred) {
+    if (map) {
+      // A preview can finish while the tab is hidden. Measure labels again when visible.
+      map.setSelection(plan.node);
+      return;
+    }
+    find('map').replaceChildren(workspace);
+    map = createDependencyMap(workspace, {
+      idPrefix: 'planner-', selectComponent: chooseTarget, containerIconURL,
+      canFocusComponent: node => supportedKinds.has(node.kind),
+      focusLabel: t('Choose for simulation'),
+    });
+    if (latest) installBaseline(preferred);
+    else status.textContent = t('Waiting for snapshot');
+  }
+
+  function setLatest(graph, index, facts) {
+    const id = graph.snapshot_id;
+    if (!id || graph.origin === 'unavailable') {
+      if (map && !baseline) status.textContent = t('No captured containers, pools or disks are available to simulate.');
+      return;
+    }
+    latest = {id, graph, index, facts};
+    if (!map) return;
+    if (!baseline) installBaseline();
+    else if (hasNewSnapshot()) {
+      stopRequest();
+      retry.hidden = true;
+      status.textContent = t('A newer snapshot is available. Use it to continue this plan.');
+      renderControls();
+    } else {
+      showCapture(facts.captureState);
+    }
+  }
+
+  return {open, setLatest};
+}

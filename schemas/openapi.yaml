@@ -127,6 +127,44 @@ paths:
               schema: {$ref: '#/components/schemas/Report'}
         '400': {$ref: '#/components/responses/APIError'}
         '503': {$ref: '#/components/responses/APIError'}
+  /api/v1/planner:
+    get:
+      operationId: simulateMaintenance
+      summary: Preview one maintenance action against a pinned capture
+      parameters:
+        - name: node
+          in: query
+          required: true
+          description: An existing component ID, up to 256 UTF-8 bytes.
+          schema: {type: string, minLength: 1, maxLength: 256}
+        - name: action
+          in: query
+          required: true
+          schema: {$ref: '#/components/schemas/PlannerAction'}
+        - name: snapshot
+          in: query
+          required: true
+          description: Digest from the capture displayed in the Planner.
+          schema: {$ref: '#/components/schemas/SnapshotID'}
+      responses:
+        '200':
+          description: Snapshot-scoped analysis and diagram overlay for the simulated action
+          headers:
+            X-Request-ID: {$ref: '#/components/headers/RequestID'}
+            X-ImpactGuard-Snapshot-ID: {$ref: '#/components/headers/SnapshotID'}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PlannerPreview'}
+        '400': {$ref: '#/components/responses/APIError'}
+        '409':
+          description: The active capture differs from the requested snapshot.
+          headers:
+            X-Request-ID: {$ref: '#/components/headers/RequestID'}
+            X-ImpactGuard-Snapshot-ID: {$ref: '#/components/headers/SnapshotID'}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/APIError'}
+        '503': {$ref: '#/components/responses/APIError'}
 components:
   headers:
     RequestID:
@@ -157,7 +195,7 @@ components:
         error: {type: string}
         code:
           type: string
-          enum: [invalid_query, missing_node, invalid_selection, invalid_pagination, route_not_found, method_not_allowed, snapshot_unavailable]
+          enum: [invalid_query, missing_node, invalid_selection, invalid_pagination, route_not_found, method_not_allowed, snapshot_unavailable, snapshot_changed, preview_unavailable]
         message: {type: string}
         request_id: {$ref: '#/components/schemas/RequestID'}
     SnapshotMetadata:
@@ -261,27 +299,63 @@ components:
         external_prerequisites: {$ref: '#/components/schemas/Warnings'}
         checks: {$ref: '#/components/schemas/Warnings'}
         coverage: {$ref: '#/components/schemas/Coverage'}
+    ScenarioReport:
+      type: object
+      required: [selected, scenario, risk, risk_score, risk_explanation, observed_count, inferred_count, by_kind, impacts, coverage, coverage_state, coverage_limits, assessment, findings, disclaimer]
+      properties:
+        selected: {$ref: './graph.schema.json#/$defs/node'}
+        scenario: {type: string, enum: [failure, remove, update, migration, path_change, network_change]}
+        risk: {type: string, enum: [low, moderate, high, critical, unknown]}
+        risk_score: {type: integer, minimum: 0, maximum: 100}
+        risk_explanation: {type: string}
+        observed_count: {type: integer, minimum: 0}
+        inferred_count: {type: integer, minimum: 0}
+        by_kind: {type: object, additionalProperties: {type: integer, minimum: 1}}
+        impacts: {type: array, items: {$ref: '#/components/schemas/Impacted'}}
+        coverage: {$ref: '#/components/schemas/Coverage'}
+        coverage_state: {type: string, enum: [complete, partial, unknown]}
+        coverage_limits: {$ref: '#/components/schemas/Coverage'}
+        warnings: {$ref: '#/components/schemas/Warnings'}
+        assessment: {$ref: '#/components/schemas/Assessment'}
+        findings: {type: array, items: {$ref: '#/components/schemas/Finding'}}
+        details_limited: {type: boolean}
+        disclaimer: {type: string}
     Report:
       allOf:
         - $ref: '#/components/schemas/SnapshotMetadata'
+        - $ref: '#/components/schemas/ScenarioReport'
         - type: object
-          required: [selected, scenario, risk, risk_score, risk_explanation, observed_count, inferred_count, by_kind, impacts, coverage, coverage_state, coverage_limits, assessment, findings, recovery, disclaimer]
+          required: [recovery]
           properties:
-            selected: {$ref: './graph.schema.json#/$defs/node'}
-            scenario: {type: string, enum: [failure, remove, update, migration, path_change, network_change]}
-            risk: {type: string, enum: [low, moderate, high, critical, unknown]}
-            risk_score: {type: integer, minimum: 0, maximum: 100}
-            risk_explanation: {type: string}
-            observed_count: {type: integer, minimum: 0}
-            inferred_count: {type: integer, minimum: 0}
-            by_kind: {type: object, additionalProperties: {type: integer, minimum: 1}}
-            impacts: {type: array, items: {$ref: '#/components/schemas/Impacted'}}
-            coverage: {$ref: '#/components/schemas/Coverage'}
-            coverage_state: {type: string, enum: [complete, partial, unknown]}
-            coverage_limits: {$ref: '#/components/schemas/Coverage'}
-            warnings: {$ref: '#/components/schemas/Warnings'}
-            assessment: {$ref: '#/components/schemas/Assessment'}
-            findings: {type: array, items: {$ref: '#/components/schemas/Finding'}}
-            details_limited: {type: boolean}
             recovery: {$ref: '#/components/schemas/Recovery'}
-            disclaimer: {type: string}
+    PlannerAction:
+      type: string
+      enum: [stop_container, remove_container, offline_pool, fail_disk, remove_disk]
+    PlannerPreview:
+      allOf:
+        - $ref: '#/components/schemas/SnapshotMetadata'
+        - type: object
+          required: [action, report, components, relationships]
+          properties:
+            action: {$ref: '#/components/schemas/PlannerAction'}
+            report: {$ref: '#/components/schemas/ScenarioReport'}
+            components:
+              type: array
+              items:
+                type: object
+                required: [id, state]
+                properties:
+                  id: {type: string}
+                  state: {type: string, enum: [affected, uncertain]}
+            relationships:
+              type: array
+              items:
+                type: object
+                required: [from, to, relation, confidence, state]
+                properties:
+                  from: {type: string}
+                  to: {type: string}
+                  relation: {type: string}
+                  confidence: {type: string, enum: [observed, inferred]}
+                  state: {type: string, enum: [broken, affected, uncertain]}
+            storage_outcome_unknown: {type: boolean}

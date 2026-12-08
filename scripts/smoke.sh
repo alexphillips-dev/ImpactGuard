@@ -16,4 +16,8 @@ done
 curl -fsS "http://127.0.0.1:$PORT/api/v1/health"
 printf '\n'
 curl -fsS "http://127.0.0.1:$PORT/api/v1/impact?node=pool%3Acache_apps&scenario=failure" | python3 -c 'import json,sys; r=json.load(sys.stdin);assert r["observed_count"]>=1;print("Impact smoke passed:",r["observed_count"],"observed")'
+snapshot=$(curl -fsS "http://127.0.0.1:$PORT/api/v1/status" | python3 -c 'import json,sys; print(json.load(sys.stdin)["snapshot_id"])')
+planner="http://127.0.0.1:$PORT/api/v1/planner?node=pool%3Acache_apps&action=offline_pool"
+curl -fsS "$planner&snapshot=$snapshot" | python3 -c 'import json,sys; r=json.load(sys.stdin); assert r["snapshot_id"] == sys.argv[1]; assert any(e["state"] == "broken" for e in r["relationships"]); print("Planner smoke passed")' "$snapshot"
+test "$(curl -sS -o /dev/null -w '%{http_code}' "$planner&snapshot=$(printf '%064d' 0)")" = 409
 printf 'Smoke passed.\n'

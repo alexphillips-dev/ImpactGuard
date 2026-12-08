@@ -113,13 +113,23 @@ type visitKey struct {
 	inferred bool
 }
 
+type dependencyTrace struct {
+	direct   []*model.Edge
+	affected map[string]*pathState
+}
+
 // Analyze calculates potential impact from the supplied immutable snapshot.
 // An observed explanation is preferred to an inferred one, then by depth.
 // Path and evidence details are bounded independently of the total counts.
 func Analyze(g model.Graph, selectedID, scenario string) (Report, error) {
+	report, _, err := analyze(g, selectedID, scenario)
+	return report, err
+}
+
+func analyze(g model.Graph, selectedID, scenario string) (Report, dependencyTrace, error) {
 	definition, supported := scenarios[scenario]
 	if !supported {
-		return Report{}, fmt.Errorf("unsupported scenario %q", scenario)
+		return Report{}, dependencyTrace{}, fmt.Errorf("unsupported scenario %q", scenario)
 	}
 	nodes := make(map[string]model.Node, len(g.Nodes))
 	for _, n := range g.Nodes {
@@ -127,10 +137,10 @@ func Analyze(g model.Graph, selectedID, scenario string) (Report, error) {
 	}
 	selected, exists := nodes[selectedID]
 	if !exists {
-		return Report{}, fmt.Errorf("unknown node %q", selectedID)
+		return Report{}, dependencyTrace{}, fmt.Errorf("unknown node %q", selectedID)
 	}
 	if err := checkScenario(selected.Kind, scenario); err != nil {
-		return Report{}, err
+		return Report{}, dependencyTrace{}, err
 	}
 
 	reverse := make(map[string][]*model.Edge)
@@ -212,7 +222,11 @@ func Analyze(g model.Graph, selectedID, scenario string) (Report, error) {
 	sort.Strings(report.Warnings)
 	report.Warnings = slices.Compact(report.Warnings)
 	scoreRisk(&report, ordered, nodes, definition, report.CoverageState != "complete")
-	return report, nil
+	return report, dependencyTrace{direct: reverse[selected.ID], affected: found}, nil
+}
+
+func hopForEdge(edge *model.Edge) Hop {
+	return Hop{From: edge.From, To: edge.To, Relation: edge.Relation, Confidence: edge.Confidence}
 }
 
 func edgeBefore(a, b *model.Edge) bool {
@@ -314,7 +328,7 @@ func explainImpact(path *pathState, node model.Node, selectedID string) Impacted
 		}
 		impact.Path = append(impact.Path, step.id)
 		if previous != nil {
-			impact.Hops = append(impact.Hops, Hop{From: previous.From, To: previous.To, Relation: previous.Relation, Confidence: previous.Confidence})
+			impact.Hops = append(impact.Hops, hopForEdge(previous))
 		}
 		previous = step.via
 		if step.via == nil {

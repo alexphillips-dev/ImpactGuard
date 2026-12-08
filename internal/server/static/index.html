@@ -16,6 +16,7 @@
       <nav aria-label="ImpactGuard">
         <div class="workspace-tabs" role="tablist" aria-label="Workspace views">
           <button id="explorer-tab" type="button" role="tab" aria-selected="true" aria-controls="explorer-panel">Dependency Map</button>
+          <button id="planner-tab" type="button" role="tab" aria-selected="false" aria-controls="planner-panel" tabindex="-1" disabled>Planner</button>
           <button id="diagnostics-tab" type="button" role="tab" aria-selected="false" aria-controls="diagnostics-panel" tabindex="-1" disabled>Diagnostics</button>
         </div>
       </nav>
@@ -114,7 +115,7 @@
                 </div>
                 <p id="graph-empty" class="graph-empty" role="status">Select a component to view its dependencies.</p>
                 <div id="map-diagram" class="graph-stage" tabindex="0" aria-label="Dependency diagram viewport" hidden>
-                  <svg id="network-svg" role="group" aria-labelledby="network-title network-desc" hidden>
+                  <svg id="network-svg" class="map-svg" role="group" aria-labelledby="network-title network-desc" hidden>
                     <title id="network-title">Dependency diagram</title>
                     <desc id="network-desc">Drag a card to move it, drag the background to pan, or scroll to zoom. Arrow keys pan the viewport or move a focused card. Use Enter or Space to inspect a component or relationship.</desc>
                     <defs>
@@ -133,7 +134,7 @@
                 </div>
                 <section id="graph-alternative" class="graph-alternative" aria-label="Component and relationship list" hidden>
                   <div id="graph-components"></div>
-                  <div id="graph-relations"></div>
+                  <div id="graph-relations" class="map-list-relationships"></div>
                 </section>
                 <div class="graph-footer">
                   <span id="graph-scope" role="status">Waiting for snapshot</span>
@@ -143,7 +144,7 @@
               </div>
               <aside id="map-inspector" class="map-inspector" aria-labelledby="map-evidence-heading">
                 <h3 id="map-evidence-heading" tabindex="-1">Evidence</h3>
-                <div id="map-evidence"><p>Select a component or a relationship.</p></div>
+                <div id="map-evidence" class="map-evidence"><p>Select a component or a relationship.</p></div>
               </aside>
             </div>
             <section id="map-overview" class="map-overview" aria-label="System overview" hidden>
@@ -183,6 +184,29 @@
           <div id="results-content"></div>
         </section>
         <footer>ImpactGuard · Read-only development preview</footer>
+      </div>
+      <div id="planner-panel" class="content" role="tabpanel" aria-labelledby="planner-tab" tabindex="0" hidden>
+        <section class="panel planner-controls" aria-labelledby="planner-heading">
+          <div class="panel-header">
+            <h1 id="planner-heading">Maintenance Planner</h1>
+            <p id="planner-capture" class="freshness">Waiting for snapshot</p>
+          </div>
+          <div class="planner-inputs">
+            <label for="planner-target">Component<select id="planner-target" disabled></select></label>
+            <div class="planner-scenarios" role="group" aria-label="Simulated action" id="planner-actions"></div>
+            <div class="planner-history">
+              <button id="planner-undo" class="secondary" type="button" disabled>Undo</button>
+              <button id="planner-reset" class="secondary" type="button" disabled>Reset plan</button>
+            </div>
+          </div>
+          <div class="planner-feedback">
+            <p id="planner-status" role="status"></p>
+            <button id="planner-latest" class="secondary" type="button" hidden>Use latest snapshot</button>
+            <button id="planner-retry" class="secondary" type="button" hidden>Retry preview</button>
+          </div>
+          <div id="planner-summary" class="planner-summary" hidden></div>
+        </section>
+        <div id="planner-map"></div>
       </div>
       <div id="diagnostics-panel" class="content" role="tabpanel" aria-labelledby="diagnostics-tab" tabindex="0" hidden>
         <div class="title-row">
