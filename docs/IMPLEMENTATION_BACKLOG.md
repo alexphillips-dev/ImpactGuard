@@ -23,6 +23,7 @@
 - [x] Focus the map on one component, expand relationship groups, inspect evidence, highlight scenario paths, and browse categories from the same workspace.
 - [x] Use Unraid's active Black, White, Azure, or Gray theme throughout the WebGUI workspace. Cover native theme selection, neutral surfaces, and standalone light/dark mode in Chromium.
 - [x] Render the SVG on the ImpactGuard entry across the native top bar and sidebar using scoped WebGUI navigation styles.
+- [x] Keep diagram zoom inside a fixed viewport, support mouse and touch dragging with live edge geometry, and support keyboard panning and card movement.
 - **Accept:** no graph element relies on color alone; no user-supplied string enters `innerHTML`.
 
 ### IG-004 — Docker collector hardening

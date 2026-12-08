@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026.12.08.06 — Pan, drag, and zoom the dependency diagram
+
+Drag cards with live connections, pan the diagram, and zoom around the pointer inside a fixed viewport. See the [release notes](docs/releases/2026.12.08.06.md).
+
 ## 2026.12.08.05 — ImpactGuard navigation icon
 
 The ImpactGuard entry in Unraid’s main navigation displays a shield SVG. See the [release notes](docs/releases/2026.12.08.05.md).

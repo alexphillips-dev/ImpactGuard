@@ -91,17 +91,17 @@
                     <select id="map-relation" disabled><option value="">All</option></select>
                   </label>
                   <div id="map-zoom" class="map-segments map-zoom" role="group" aria-label="Diagram zoom">
-                    <button id="map-zoom-out" type="button" aria-label="Zoom out">−</button>
+                    <button id="map-zoom-out" type="button" aria-label="Zoom out" disabled>−</button>
                     <output id="map-zoom-status" aria-label="Zoom level">100%</output>
-                    <button id="map-zoom-in" type="button" aria-label="Zoom in">+</button>
+                    <button id="map-zoom-in" type="button" aria-label="Zoom in" disabled>+</button>
                     <button id="map-fit" type="button">Fit</button>
                   </div>
                 </div>
                 <p id="graph-empty" class="graph-empty" role="status">Select a component to view its dependencies.</p>
                 <div id="map-diagram" class="graph-stage" tabindex="0" aria-label="Dependency diagram viewport" hidden>
-                  <svg id="network-svg" viewBox="0 0 860 340" role="group" aria-labelledby="network-title network-desc" hidden>
+                  <svg id="network-svg" role="group" aria-labelledby="network-title network-desc" hidden>
                     <title id="network-title">Dependency diagram</title>
-                    <desc id="network-desc">Arrows point from a dependent to its prerequisite. Use Enter or Space to inspect a component or relationship.</desc>
+                    <desc id="network-desc">Drag a card to move it, drag the background to pan, or scroll to zoom. Arrow keys pan the viewport or move a focused card. Use Enter or Space to inspect a component or relationship.</desc>
                     <defs>
                       <marker id="ig-observed-arrow" viewBox="0 0 10 10" markerWidth="7" markerHeight="7" refX="9" refY="5" orient="auto">
                         <path d="M 0 0 L 10 5 L 0 10 z" class="arrow-observed"/>

@@ -154,7 +154,7 @@ function json(response, data, status = 200, headers = {}) {
 }
 
 const browserAssets = new Set([
-  '/app.js', '/explorer.js', '/presentation.js', '/diagnostics.js', '/map.js', '/map-model.js',
+  '/app.js', '/explorer.js', '/presentation.js', '/diagnostics.js', '/map.js', '/map-model.js', '/map-viewport.js',
   '/comparison.js', '/styles.css',
 ]);
 
@@ -1082,6 +1082,27 @@ test('dependency map explores exact scenario paths and compares saved snapshots'
   const graphNode = id => `#network-plot ${selector('node-id', id)}`;
   const graphEdge = relation => `#network-plot ${selector('edge-from', backingPath.id)}${selector('edge-to', pool.id)}${selector('edge-relation', relation)}`;
   const trace = `#map-impacts ${selector('impact-id', workload.id)}`;
+  const card = id => state(`document.querySelector(${JSON.stringify(`${graphNode(id)} .map-node-box`)}).getBoundingClientRect().toJSON()`);
+  const viewport = () => evaluate(`(() => {
+    const rect = id => document.getElementById(id).getBoundingClientRect().toJSON();
+    return {
+      frame: rect('map-diagram'), svg: rect('network-svg'), toolbar: rect('map-zoom'), inspector: rect('map-inspector'),
+      page: [scrollX, scrollY, document.documentElement.scrollWidth, document.documentElement.scrollHeight],
+    };
+  })()`);
+  const mouse = (type, x, y, extra) => cdp('Input.dispatchMouseEvent', {type, x, y, ...extra});
+  const press = (x, y) => mouse('mousePressed', x, y, {button: 'left', buttons: 1, clickCount: 1});
+  const move = (x, y) => mouse('mouseMoved', x, y, {button: 'left', buttons: 1});
+  const release = (x, y) => mouse('mouseReleased', x, y, {button: 'left', buttons: 0, clickCount: 1});
+  const wheel = (x, y, deltaY) => mouse('mouseWheel', x, y, {deltaY, deltaX: 0});
+  const key = async (key, code) => {
+    for (const type of ['keyDown', 'keyUp']) {
+      await cdp('Input.dispatchKeyEvent', {type, key, code: key, windowsVirtualKeyCode: code});
+    }
+  };
+  const closeTo = (actual, expected, explanation) => {
+    assert.ok(Math.abs(actual - expected) <= 1.25, `${explanation}: expected ${expected}, got ${actual}`);
+  };
 
   await responsive(1440);
   await cdp('Page.navigate', {url: `${address}/ImpactGuard`});
@@ -1094,6 +1115,107 @@ test('dependency map explores exact scenario paths and compares saved snapshots'
   const x = await state(`['${backingPath.id}', '${pool.id}', '${disk.id}'].map(id => document.querySelector('#network-plot [data-node-id="' + id + '"]').getBoundingClientRect().x)`);
   assert.ok(x[0] < x[1] && x[1] < x[2], 'Expected dependents, selected component, and prerequisites in that order');
 
+  await evaluate("document.querySelector('#map-diagram').scrollIntoView({block: 'center'})");
+  await click('#map-fit');
+  await click('#map-zoom-out');
+  await click('#map-zoom-out');
+  const fixedViewport = await viewport();
+  const startingCard = await card(backingPath.id);
+  const wheelPoint = {x: startingCard.left + startingCard.width * 0.7, y: startingCard.top + startingCard.height * 0.35};
+  await wheel(wheelPoint.x, wheelPoint.y, -120);
+  const closerCard = await until(async () => {
+    const bounds = await card(backingPath.id);
+    return bounds.width > startingCard.width ? bounds : null;
+  }, 'Wheel zoom did not enlarge the diagram content');
+  const wheelRatio = closerCard.width / startingCard.width;
+  closeTo(closerCard.x - wheelPoint.x, (startingCard.x - wheelPoint.x) * wheelRatio, 'Wheel zoom must keep its horizontal anchor');
+  closeTo(closerCard.y - wheelPoint.y, (startingCard.y - wheelPoint.y) * wheelRatio, 'Wheel zoom must keep its vertical anchor');
+  assert.deepEqual(await viewport(), fixedViewport, 'Zoom must leave the viewport, surrounding UI, and document scroll unchanged');
+
+  await wheel(wheelPoint.x, wheelPoint.y, 120);
+  await until(async () => (await card(backingPath.id)).width < closerCard.width, 'Reverse wheel movement did not zoom out');
+  await wheel(wheelPoint.x, wheelPoint.y, -1800);
+  await waitFor("document.querySelector('#map-zoom-status').textContent === '113%'", 'Diagram did not stop at the 113% zoom limit');
+  assert.equal(await state("document.querySelector('#map-zoom-in').disabled"), true);
+  const maxCard = await card(backingPath.id);
+  await wheel(wheelPoint.x, wheelPoint.y, -120);
+  const originalWidth = await state(`document.querySelector(${JSON.stringify(`${graphNode(backingPath.id)} .map-node-box`)}).width.baseVal.value`);
+  closeTo((await card(backingPath.id)).width, originalWidth * 1.13, 'Max zoom changed the reference card size');
+  assert.deepEqual(await card(backingPath.id), maxCard, 'Wheel movement at the zoom limit moved the scene');
+  assert.deepEqual(await viewport(), fixedViewport);
+
+  await click('#map-fit');
+  const beforePan = await card(pool.id);
+  const canvas = (await viewport()).frame;
+  const background = {x: canvas.left + 14, y: canvas.bottom - 16};
+  assert.ok(await evaluate(`(() => {
+    const hit = document.elementFromPoint(${background.x}, ${background.y});
+    return document.querySelector('#network-svg').contains(hit) && !hit.closest('.map-node, .map-edge');
+  })()`), 'The pointer must start on the open diagram background');
+  await mouse('mouseMoved', background.x, background.y, {buttons: 0});
+  await press(background.x, background.y);
+  await move(background.x + 16, background.y - 12);
+  await move(canvas.right + 15, background.y - 45);
+  const duringPan = await until(async () => {
+    const bounds = await card(pool.id);
+    return bounds.x > beforePan.x + canvas.width * 0.9 ? bounds : null;
+  }, 'Dragging the background beyond the viewport did not pan the diagram');
+  closeTo(duringPan.y, beforePan.y - 45, 'Background drag did not pan vertically');
+  await release(canvas.right + 15, background.y - 45);
+  assert.deepEqual(await viewport(), fixedViewport, 'Panning must leave the diagram frame and page scroll unchanged');
+  await click('#map-fit');
+  closeTo((await card(pool.id)).x, beforePan.x, 'Fit did not recover from panning');
+  closeTo((await card(pool.id)).y, beforePan.y, 'Fit did not recover the vertical position');
+
+  await evaluate("document.querySelector('#map-diagram').focus({preventScroll: true})");
+  await key('ArrowRight', 39);
+  assert.ok((await card(pool.id)).x < beforePan.x, 'With focus on the viewport, ArrowRight must pan the diagram');
+  assert.deepEqual(await viewport(), fixedViewport, 'Keyboard panning scrolled the page');
+  await click('#map-fit');
+
+  const beforeDrag = await card(backingPath.id);
+  const unmovedPool = await card(pool.id);
+  const unmovedDisk = await card(disk.id);
+  const oldEvidence = await textAt('#map-inspector');
+  const connections = [graphEdge('hosted_on'), graphEdge('protected_by')];
+  const unrelated = `#network-plot ${selector('edge-from', pool.id)}${selector('edge-to', disk.id)}`;
+  const oldLines = await Promise.all(connections.map(connection => valueFor(`${connection} .edge-line`, 'd')));
+  const unrelatedLine = await valueFor(`${unrelated} .edge-line`, 'd');
+  const center = {x: beforeDrag.x + beforeDrag.width / 2, y: beforeDrag.y + beforeDrag.height / 2};
+  const destination = {x: center.x + 95, y: center.y + 45};
+  await press(center.x, center.y);
+  await move(destination.x, destination.y);
+  await waitFor(`document.querySelector('#map-diagram').dataset.dragging === 'node'`, 'A pointer drag on a card did not start');
+  const movedCard = await card(backingPath.id);
+  closeTo(movedCard.x, beforeDrag.x + 95, 'Dragging the card did not move it horizontally');
+  closeTo(movedCard.y, beforeDrag.y + 45, 'Dragging the card did not move it vertically');
+  for (const [i, connection] of connections.entries()) {
+    const line = await valueFor(`${connection} .edge-line`, 'd');
+    assert.notEqual(line, oldLines[i], 'An incident arrow did not redraw before pointer release');
+    assert.equal(await valueFor(`${connection} .edge-hit`, 'd'), line, 'The arrow and its click target did not move together');
+  }
+  assert.equal(await valueFor(`${unrelated} .edge-line`, 'd'), unrelatedLine);
+  assert.deepEqual(await card(pool.id), unmovedPool);
+  assert.deepEqual(await card(disk.id), unmovedDisk);
+  await release(destination.x, destination.y);
+  assert.equal(await textAt('#map-inspector'), oldEvidence, 'Dragging a card must not inspect it on pointer release');
+  assert.equal(await state("document.querySelector('#component').value"), pool.id);
+
+  await press(destination.x, destination.y);
+  await release(destination.x, destination.y);
+  assert.match(await textAt('#map-inspector'), /\/mnt\/user\/example\/web/, 'A normal click should still inspect the moved card');
+  await evaluate(`document.querySelector(${JSON.stringify(graphNode(disk.id))}).focus({preventScroll: true})`);
+  await key('Enter', 13);
+  assert.match(await textAt('#map-inspector'), /Member disk/, 'Enter should still inspect the focused card');
+  await click('[data-map-mode="list"]');
+  await click('[data-map-mode="diagram"]');
+  closeTo((await card(backingPath.id)).x, movedCard.x, 'Changing map modes lost the moved card position');
+  closeTo((await card(backingPath.id)).y, movedCard.y, 'Changing map modes lost the moved card position');
+  await choose(disk.id);
+  await choose(pool.id);
+  await click('#run');
+  await waitFor("document.querySelector('#selected-badge')?.textContent === 'Main pool'", 'Scenario did not reload after changing focus');
+
   const dependents = '#map-branches [data-expand-direction="dependents"]';
   assert.match(await textAt(dependents), /\d+/);
   const nodesBeforeExpansion = await state("document.querySelectorAll('#network-plot [data-node-id]').length");
@@ -1103,11 +1225,11 @@ test('dependency map explores exact scenario paths and compares saved snapshots'
 
   await click('#map-fit');
   const fittedView = await textAt('#map-zoom-status');
-  await click('#map-zoom-in');
-  assert.notEqual(await textAt('#map-zoom-status'), fittedView);
   await click('#map-zoom-out');
-  assert.equal(await textAt('#map-zoom-status'), fittedView);
+  assert.notEqual(await textAt('#map-zoom-status'), fittedView);
   await click('#map-zoom-in');
+  assert.equal(await textAt('#map-zoom-status'), fittedView);
+  await click('#map-zoom-out');
   await click('#map-fit');
   assert.equal(await textAt('#map-zoom-status'), fittedView);
 
@@ -1245,5 +1367,24 @@ test('dependency map explores exact scenario paths and compares saved snapshots'
   await click('[data-map-mode="diagram"]');
   assert.equal(await shown('#network-svg'), true);
   assert.equal(await state('document.documentElement.scrollWidth'), await state('document.documentElement.clientWidth'));
+
+  await cdp('Emulation.setTouchEmulationEnabled', {enabled: true, maxTouchPoints: 1});
+  await evaluate("document.querySelector('#map-diagram').scrollIntoView({block: 'center'})");
+  const mobileCanvas = (await viewport()).frame;
+  const mobileComponent = await state("document.querySelector('#component').value");
+  const beforeTouch = await card(mobileComponent);
+  const mobileScroll = await state('scrollY');
+  const touch = {x: mobileCanvas.left + 12, y: mobileCanvas.bottom - 12, id: 1};
+  await cdp('Input.dispatchTouchEvent', {type: 'touchStart', touchPoints: [touch]});
+  await cdp('Input.dispatchTouchEvent', {type: 'touchMove', touchPoints: [{...touch, x: touch.x + 36, y: touch.y - 25}]});
+  const afterTouch = await until(async () => {
+    const bounds = await card(mobileComponent);
+    return bounds.x > beforeTouch.x ? bounds : null;
+  }, 'Touch dragging the open diagram did not pan the map');
+  closeTo(afterTouch.x, beforeTouch.x + 36, 'Touch drag did not move the canvas horizontally');
+  closeTo(afterTouch.y, beforeTouch.y - 25, 'Touch drag did not move the canvas vertically');
+  await cdp('Input.dispatchTouchEvent', {type: 'touchEnd', touchPoints: []});
+  assert.equal(await valueFor('#map-diagram', 'data-dragging'), null);
+  assert.equal(await state('scrollY'), mobileScroll, 'Touch panning scrolled the page');
   assert.deepEqual(runtimeErrors, []);
 });

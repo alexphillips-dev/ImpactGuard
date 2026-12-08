@@ -1,6 +1,7 @@
 import {coverageReasonLabel, coverageSourceLabel, coverageStateLabel} from './explorer.js';
 import {element, kindLabel} from './presentation.js';
 import {branchKey, branchPageSize, cardHeight, cardWidth, compareNodes, edgeKey, exactEdgeIndex, layoutMap, projectMap} from './map-model.js';
+import {createMapViewport, maxMapScale, minMapScale} from './map-viewport.js';
 
 const svgNS = 'http://www.w3.org/2000/svg';
 const narrowScreen = '(max-width: 760px)';
@@ -89,11 +90,20 @@ function shortenName(name) {
 }
 
 function connection(from, to, offset) {
-  if (from === to) {
+  if (from.x === to.x && from.y === to.y) {
     const x = from.x + cardWidth / 2;
     const y = from.y;
     const loop = 45 + Math.abs(offset);
     return {path: `M ${x} ${y - 8} C ${x + loop} ${y - loop}, ${x + loop} ${y + loop}, ${x + 3} ${y + 8}`, badgeX: x + loop * 0.7, badgeY: y};
+  }
+  if (Math.abs(to.x - from.x) < cardWidth && Math.abs(to.y - from.y) > cardHeight) {
+    const direction = Math.sign(to.y - from.y);
+    const start = from.y + direction * cardHeight / 2;
+    const end = to.y - direction * (cardHeight / 2 + 3);
+    const middle = (start + end) / 2;
+    const x1 = from.x + offset;
+    const x2 = to.x + offset;
+    return {path: `M ${x1} ${start} C ${x1} ${middle}, ${x2} ${middle}, ${x2} ${end}`, badgeX: (x1 + x2) / 2, badgeY: middle};
   }
   if (from.x === to.x) {
     const x = from.x + cardWidth / 2;
@@ -126,11 +136,15 @@ export function createDependencyMap(root, {selectComponent}) {
   const relation = find('map-relation');
   const zoomOut = find('map-zoom-out');
   const zoomIn = find('map-zoom-in');
+  const zoomStatus = find('map-zoom-status');
   const media = window.matchMedia(narrowScreen);
   const modeButtons = [...find('map-mode').querySelectorAll('[data-map-mode]')];
   const expansions = new Map();
   const slots = new Map();
   const controls = new Map();
+  const movedCards = new Map();
+  const diagramCards = new Map();
+  const diagramConnections = new Map();
   const groupsOpen = new Set(['pool']);
   const groupPages = new Map();
   let index = {nodes: new Map(), connected: new Map()};
@@ -149,7 +163,7 @@ export function createDependencyMap(root, {selectComponent}) {
   let layout;
   let mode;
   let display = media.matches ? 'list' : 'diagram';
-  let scale = 0;
+  const viewport = createMapViewport(diagram, svg, plot, {moveNode, onScale: updateZoomControls});
 
   function edgeSources(edge) {
     const ids = new Set();
@@ -206,9 +220,6 @@ export function createDependencyMap(root, {selectComponent}) {
   }
 
   function drawEdge(key, edge, offset) {
-    const from = layout.positions.get(edge.from);
-    const to = layout.positions.get(edge.to);
-    const geometry = connection(from, to, offset);
     const isStale = stale(edgeSources(edge));
     const confidence = confidenceOf(edge);
     const group = svgControl({
@@ -216,35 +227,76 @@ export function createDependencyMap(root, {selectComponent}) {
       'data-confidence': confidence, 'data-stale': isStale, 'data-highlighted': highlights.has(key),
       'data-active-path': projection.active.has(key),
     }, `${edgeName(edge)}${isStale ? ' · stale evidence' : ''}`, () => inspect('edge', key, media.matches));
-    group.append(
-      svgElement('path', {d: geometry.path, class: 'edge-hit', 'aria-hidden': true}),
-      svgElement('path', {d: geometry.path, class: 'edge-line', 'marker-end': `url(#ig-${confidence}-arrow)`, 'aria-hidden': true}),
-    );
-    if (isStale) group.append(svgElement('circle', {cx: geometry.badgeX, cy: geometry.badgeY, r: 4, class: 'map-stale-edge', 'aria-hidden': true}));
+    const hit = svgElement('path', {class: 'edge-hit', 'aria-hidden': true});
+    const line = svgElement('path', {class: 'edge-line', 'marker-end': `url(#ig-${confidence}-arrow)`, 'aria-hidden': true});
+    const badge = isStale ? svgElement('circle', {r: 4, class: 'map-stale-edge', 'aria-hidden': true}) : null;
+    group.append(hit, line);
+    if (badge) group.append(badge);
+    const update = () => {
+      const geometry = connection(layout.positions.get(edge.from), layout.positions.get(edge.to), offset);
+      hit.setAttribute('d', geometry.path);
+      line.setAttribute('d', geometry.path);
+      badge?.setAttribute('cx', geometry.badgeX);
+      badge?.setAttribute('cy', geometry.badgeY);
+    };
+    for (const id of new Set([edge.from, edge.to])) {
+      if (!diagramConnections.has(id)) diagramConnections.set(id, []);
+      diagramConnections.get(id).push(update);
+    }
+    update();
     controlsFor('edge', key, group);
     return group;
   }
 
   function drawNode(id, node) {
-    const {x, y, layer} = layout.positions.get(id);
+    const position = layout.positions.get(id);
     const isStale = stale(nodeSources(node));
     const active = trace?.path?.includes(id) === true;
     const group = svgControl({
-      class: 'map-node', 'data-node-id': id, 'data-layer': layer, 'data-anchor': id === selection,
+      class: 'map-node', 'data-node-id': id, 'data-layer': position.layer, 'data-anchor': id === selection,
       'data-highlighted': highlightedNodes.has(id), 'data-active-path': active, 'data-stale': isStale, 'data-kind': node.kind,
-      transform: `translate(${x - cardWidth / 2} ${y - cardHeight / 2})`,
     }, `${node.name} · ${kindLabel(node.kind)}${isStale ? ' · stale evidence' : ''}`, () => inspect('node', id, media.matches));
     group.append(svgElement('rect', {width: cardWidth, height: cardHeight, rx: 7, class: 'map-node-box', 'aria-hidden': true}),
       svgElement('circle', {cx: 12, cy: 13.5, r: 3, class: 'map-kind-dot', 'aria-hidden': true}),
       svgElement('text', {x: 21, y: 17, class: 'map-node-kind', 'aria-hidden': true}, `${kindLabel(node.kind)}${isStale ? ' · stale' : ''}`),
       svgElement('text', {x: 11, y: 34, class: 'map-node-name', 'aria-hidden': true}, shortenName(node.name)));
     controlsFor('node', id, group);
+    diagramCards.set(id, group);
+    positionCard(group, position);
     return group;
   }
 
-  function drawDiagram(previousCenter) {
+  function positionCard(card, {x, y}) {
+    card.setAttribute('transform', `translate(${x - cardWidth / 2} ${y - cardHeight / 2})`);
+  }
+
+  function moveNode(id, dx, dy) {
+    const position = layout?.positions.get(id);
+    if (!position) return;
+    position.x += dx;
+    position.y += dy;
+    movedCards.set(id, {x: position.x, y: position.y});
+    positionCard(diagramCards.get(id), position);
+    for (const update of diagramConnections.get(id) ?? []) update();
+  }
+
+  function diagramBounds() {
+    const bounds = {left: layout.left, top: 0, right: layout.left + layout.width, bottom: layout.height};
+    for (const {x, y} of layout.positions.values()) {
+      bounds.left = Math.min(bounds.left, x - cardWidth / 2);
+      bounds.right = Math.max(bounds.right, x + cardWidth / 2);
+      bounds.top = Math.min(bounds.top, y - cardHeight / 2);
+      bounds.bottom = Math.max(bounds.bottom, y + cardHeight / 2);
+    }
+    return bounds;
+  }
+
+  function drawDiagram() {
     const content = document.createDocumentFragment();
     layout = layoutMap(projection.nodes, slots);
+    diagramCards.clear();
+    diagramConnections.clear();
+    for (const [id, position] of layout.positions) Object.assign(position, movedCards.get(id));
     for (const {x, layer} of layout.lanes) {
       const heading = new Map([[-1, 'Dependents'], [0, 'Selected component'], [1, 'Prerequisites']]).get(layer);
       if (heading) content.append(svgElement('text', {x, y: 25, 'text-anchor': 'middle', class: 'map-lane-heading', 'aria-hidden': true}, heading));
@@ -264,8 +316,7 @@ export function createDependencyMap(root, {selectComponent}) {
     for (const [id, {node}] of projection.nodes) content.append(drawNode(id, node));
     plot.replaceChildren(content);
     plot.classList.toggle('map-links-muted', Boolean(trace));
-    svg.setAttribute('viewBox', `${layout.left} 0 ${layout.width} ${layout.height}`);
-    setZoom(scale || initialZoom(), previousCenter);
+    if (layout.positions.size) viewport.setBounds(diagramBounds());
   }
 
   function renderList() {
@@ -523,40 +574,23 @@ export function createDependencyMap(root, {selectComponent}) {
     svg.toggleAttribute('hidden', diagram.hidden);
     find('graph-alternative').hidden = !hasSelection || view !== 'list';
     find('graph-empty').hidden = hasSelection;
-    find('map-zoom').hidden = view !== 'diagram';
+    find('map-zoom').hidden = !hasSelection || view !== 'diagram';
     for (const button of modeButtons) button.setAttribute('aria-pressed', String(button.dataset.mapMode === view));
   }
 
-  function initialZoom() {
-    const widthRatio = (diagram.clientWidth || 690) / 690;
-    const heightRatio = Math.min(window.innerHeight * 0.51, 450) / layout.height;
-    return Math.min(1.13, Math.max(0.76, Math.min(widthRatio, heightRatio)));
-  }
-
-  function viewCenter() {
-    if (!layout || !scale || diagram.hidden) return 0;
-    const inset = Math.max(0, (diagram.clientWidth - layout.width * scale) / 2);
-    return layout.left + (diagram.scrollLeft + diagram.clientWidth / 2 - inset) / scale;
-  }
-
-  function setZoom(request, center = viewCenter()) {
-    if (!layout) return;
-    scale = Math.min(2, Math.max(0.16, request));
-    svg.setAttribute('width', String(Math.round(layout.width * scale)));
-    svg.setAttribute('height', String(Math.round(layout.height * scale)));
-    diagram.scrollLeft = (center - layout.left) * scale - diagram.clientWidth / 2;
-    find('map-zoom-status').textContent = `${Math.round(scale * 100)}%`;
-    zoomOut.disabled = !selection || scale <= 0.16;
-    zoomIn.disabled = !selection || scale >= 2;
+  function updateZoomControls(scale) {
+    zoomStatus.textContent = `${Math.round(scale * 100)}%`;
+    zoomOut.disabled = !selection || scale <= minMapScale;
+    zoomIn.disabled = !selection || scale >= maxMapScale;
   }
 
   function renderTopology() {
-    const center = viewCenter();
+    viewport.cancelDrag();
     setVisibility();
     const filter = {confidence: confidence.value, relation: relation.value};
     projection = projectMap(index, edges, selection, filter, expansions, trace, highlights);
     controls.clear();
-    drawDiagram(center);
+    drawDiagram();
     renderList();
     const branches = find('map-branches');
     branches.replaceChildren();
@@ -602,6 +636,9 @@ export function createDependencyMap(root, {selectComponent}) {
     expansions.clear();
     slots.clear();
     groupPages.clear();
+    for (const id of movedCards.keys()) {
+      if (!index.nodes.has(id)) movedCards.delete(id);
+    }
     renderOverview();
     setReport(null);
   }
@@ -613,9 +650,8 @@ export function createDependencyMap(root, {selectComponent}) {
       inspection = next ? {type: 'node', key: next} : null;
       expansions.clear();
       slots.clear();
-      layout = null;
-      scale = 0;
-      diagram.scrollTop = 0;
+      movedCards.clear();
+      viewport.reset();
       setReport(null);
     } else {
       renderTopology();
@@ -669,17 +705,15 @@ export function createDependencyMap(root, {selectComponent}) {
   media.addEventListener('change', () => {
     if (mode) return;
     display = media.matches ? 'list' : 'diagram';
-    scale = 0;
     renderTopology();
   });
   for (const input of [confidence, relation]) input.addEventListener('change', renderTopology);
-  zoomOut.addEventListener('click', () => setZoom(scale / 1.25));
-  zoomIn.addEventListener('click', () => setZoom(scale * 1.25));
+  zoomOut.addEventListener('click', () => viewport.zoomBy(0.8));
+  zoomIn.addEventListener('click', () => viewport.zoomBy(1.25));
   find('map-fit').addEventListener('click', () => {
-    if (!layout) return;
-    const scale = Math.min(1.13, diagram.clientWidth / layout.width, diagram.clientHeight / layout.height);
-    diagram.scrollTop = 0;
-    setZoom(scale, layout.left + layout.width / 2);
+    if (!layout?.positions.size) return;
+    viewport.setBounds(diagramBounds());
+    viewport.fit();
   });
   renderTopology();
 
