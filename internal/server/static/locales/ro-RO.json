@@ -439,8 +439,6 @@
     "Verify target storage and network mappings before cutover.": "Verificați stocarea țintă și mapările rețelei înainte de trecere.",
     "Verify the new path, backing storage, and access after changing the mapping.": "Verificați noua cale, stocarea de rezervă și accesul după modificarea maparii.",
     "Verify these external prerequisites before restoration. {components}.": "Verificați aceste precondiții externe înainte de restaurare. {components}.",
-    "View evidence": "Vedeți dovezi",
-    "View evidence · {rule}": "Vedeți dovezi · {rule}",
     "Virtual machines": "Mașini virtuale",
     "Virtual user-share views do not identify where a file is physically stored.": "Vizualizările virtuale de partajare de utilizator nu identifică locul în care este stocat fizic un fișier.",
     "Waiting for snapshot": "Se așteaptă instantaneul",

@@ -439,8 +439,6 @@
     "Verify target storage and network mappings before cutover.": "Xác minh lưu trữ mục tiêu và ánh xạ mạng trước khi chuyển đổi.",
     "Verify the new path, backing storage, and access after changing the mapping.": "Xác minh đường dẫn mới, bộ nhớ sao lưu và quyền truy cập sau khi thay đổi ánh xạ.",
     "Verify these external prerequisites before restoration. {components}.": "Xác minh các điều kiện tiên quyết bên ngoài này trước khi khôi phục. {components}.",
-    "View evidence": "Xem bằng chứng",
-    "View evidence · {rule}": "Xem bằng chứng · {rule}",
     "Virtual machines": "Máy ảo",
     "Virtual user-share views do not identify where a file is physically stored.": "Chế độ xem chia sẻ người dùng ảo không xác định nơi tệp được lưu trữ vật lý.",
     "Waiting for snapshot": "Đang chờ ảnh chụp nhanh",

@@ -439,8 +439,6 @@
     "Verify target storage and network mappings before cutover.": "Verifiqueu l'emmagatzematge de destinació i els mapes de xarxa abans del tall.",
     "Verify the new path, backing storage, and access after changing the mapping.": "Verifiqueu el camí nou, l'emmagatzematge de seguretat i l'accés després de canviar el mapa.",
     "Verify these external prerequisites before restoration. {components}.": "Verifiqueu aquests requisits previs externs abans de la restauració. {components}.",
-    "View evidence": "Veure proves",
-    "View evidence · {rule}": "Veure proves · {rule}",
     "Virtual machines": "Màquines virtuals",
     "Virtual user-share views do not identify where a file is physically stored.": "Les vistes virtuals d'usuari compartit no identifiquen on s'emmagatzema físicament un fitxer.",
     "Waiting for snapshot": "Esperant la instantània",

@@ -439,8 +439,6 @@
     "Verify target storage and network mappings before cutover.": "אמת את אחסון היעד ואת מיפויי הרשת לפני חיתוך.",
     "Verify the new path, backing storage, and access after changing the mapping.": "אמת את הנתיב החדש, אחסון גיבוי וגישה לאחר שינוי המיפוי.",
     "Verify these external prerequisites before restoration. {components}.": "אמת את התנאים המוקדמים החיצוניים האלה לפני השחזור. {components}.",
-    "View evidence": "ראה ראיות",
-    "View evidence · {rule}": "צפה בראיות · {rule}",
     "Virtual machines": "מכונות וירטואליות",
     "Virtual user-share views do not identify where a file is physically stored.": "תצוגות שיתוף וירטואליות של משתמש אינן מזהות היכן קובץ מאוחסן פיזית.",
     "Waiting for snapshot": "מחכה לתמונת מצב",

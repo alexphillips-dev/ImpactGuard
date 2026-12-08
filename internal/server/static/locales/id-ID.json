@@ -439,8 +439,6 @@
     "Verify target storage and network mappings before cutover.": "Verifikasi penyimpanan target dan pemetaan jaringan sebelum peralihan.",
     "Verify the new path, backing storage, and access after changing the mapping.": "Verifikasi jalur baru, penyimpanan cadangan, dan akses setelah mengubah pemetaan.",
     "Verify these external prerequisites before restoration. {components}.": "Verifikasi prasyarat eksternal ini sebelum restorasi. {components}.",
-    "View evidence": "Lihat bukti",
-    "View evidence · {rule}": "Lihat bukti · {rule}",
     "Virtual machines": "Mesin virtual",
     "Virtual user-share views do not identify where a file is physically stored.": "Tampilan berbagi pengguna virtual tidak mengidentifikasi di mana file disimpan secara fisik.",
     "Waiting for snapshot": "Menunggu cuplikan",

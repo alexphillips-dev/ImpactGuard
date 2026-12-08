@@ -439,8 +439,6 @@
     "Verify target storage and network mappings before cutover.": "A levágás előtt ellenőrizze a céltárhelyet és a hálózati leképezéseket.",
     "Verify the new path, backing storage, and access after changing the mapping.": "A leképezés módosítása után ellenőrizze az új elérési utat, a háttértárat és a hozzáférést.",
     "Verify these external prerequisites before restoration. {components}.": "A helyreállítás előtt ellenőrizze ezeket a külső előfeltételeket. {components}.",
-    "View evidence": "Nézze meg a bizonyítékokat",
-    "View evidence · {rule}": "Bizonyítékok megtekintése · {rule}",
     "Virtual machines": "Virtuális gépek",
     "Virtual user-share views do not identify where a file is physically stored.": "A virtuális felhasználói megosztási nézetek nem azonosítják a fájl fizikai tárolási helyét.",
     "Waiting for snapshot": "Pillanatképre várva",

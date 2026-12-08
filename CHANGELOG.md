@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026.12.08.20 — Impact reports with all sections visible
+
+Potential impact shows its counts, evidence, preflight checks, recovery checklist, warnings, and download controls directly in the report. See the [release notes](docs/releases/2026.12.08.20.md).
+
 ## 2026.12.08.19 — Redesigned support file panel
 
 Diagnostics shows the sanitized JSON filename, size, preview, and download together. Refresh and browser activity are included in the support file. See the [release notes](docs/releases/2026.12.08.19.md).

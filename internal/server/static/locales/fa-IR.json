@@ -439,8 +439,6 @@
     "Verify target storage and network mappings before cutover.": "قبل از قطع، ذخیره‌سازی هدف و نگاشت شبکه را بررسی کنید.",
     "Verify the new path, backing storage, and access after changing the mapping.": "پس از تغییر نقشه، مسیر جدید، ذخیره سازی پشتیبان و دسترسی را تأیید کنید.",
     "Verify these external prerequisites before restoration. {components}.": "این پیش نیازهای خارجی را قبل از ترمیم بررسی کنید. {components}.",
-    "View evidence": "مشاهده شواهد",
-    "View evidence · {rule}": "مشاهده شواهد · {rule}",
     "Virtual machines": "ماشین های مجازی",
     "Virtual user-share views do not identify where a file is physically stored.": "نماهای اشتراک گذاری کاربر مجازی محل ذخیره فیزیکی فایل را مشخص نمی کند.",
     "Waiting for snapshot": "در انتظار عکس فوری",

@@ -439,8 +439,6 @@
     "Verify target storage and network mappings before cutover.": "Επαληθεύστε την αποθήκευση στόχων και τις αντιστοιχίσεις δικτύου πριν από την αποκοπή.",
     "Verify the new path, backing storage, and access after changing the mapping.": "Επαληθεύστε τη νέα διαδρομή, τον χώρο αποθήκευσης υποστήριξης και την πρόσβαση μετά την αλλαγή της αντιστοίχισης.",
     "Verify these external prerequisites before restoration. {components}.": "Επαληθεύστε αυτές τις εξωτερικές προϋποθέσεις πριν από την αποκατάσταση. {components}.",
-    "View evidence": "Προβολή αποδεικτικών στοιχείων",
-    "View evidence · {rule}": "Προβολή αποδεικτικών στοιχείων · {rule}",
     "Virtual machines": "Εικονικές μηχανές",
     "Virtual user-share views do not identify where a file is physically stored.": "Οι εικονικές προβολές κοινής χρήσης χρήστη δεν προσδιορίζουν πού αποθηκεύεται φυσικά ένα αρχείο.",
     "Waiting for snapshot": "Αναμονή για στιγμιότυπο",

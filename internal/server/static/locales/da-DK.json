@@ -439,8 +439,6 @@
     "Verify target storage and network mappings before cutover.": "Bekræft mållagring og netværkskortlægninger før cutover.",
     "Verify the new path, backing storage, and access after changing the mapping.": "Bekræft den nye sti, backuplager og adgang efter ændring af kortlægningen.",
     "Verify these external prerequisites before restoration. {components}.": "Bekræft disse eksterne forudsætninger før restaurering. {components}.",
-    "View evidence": "Se beviser",
-    "View evidence · {rule}": "Se beviser · {rule}",
     "Virtual machines": "Virtuelle maskiner",
     "Virtual user-share views do not identify where a file is physically stored.": "Virtuelle brugerdelingsvisninger identificerer ikke, hvor en fil fysisk er gemt.",
     "Waiting for snapshot": "Venter på snapshot",

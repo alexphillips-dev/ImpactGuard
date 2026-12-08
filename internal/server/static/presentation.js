@@ -64,10 +64,28 @@ function coverageItem(source) {
   return item;
 }
 
-function summaryLine(label, value) {
-  const line = element('div');
-  line.append(document.createTextNode(`${label} · `), element('strong', Number.isFinite(value) ? number(value) : t('Unavailable')));
-  return line;
+function impactMetric(label, value) {
+  const metric = element('div', undefined, 'metric');
+  metric.append(element('dt', label), element('dd', Number.isFinite(value) ? number(value) : t('Unavailable')));
+  return metric;
+}
+
+function impactSection(id, title) {
+  const section = element('section', undefined, 'impact-section');
+  const heading = element('h3', title);
+  heading.id = id;
+  section.setAttribute('aria-labelledby', id);
+  section.append(heading);
+  return section;
+}
+
+function reportEvidence(entries, abbreviated = false) {
+  const evidence = element('div', undefined, 'impact-evidence');
+  const list = element('ul');
+  for (const item of entries) list.append(element('li', evidenceText(item)));
+  evidence.append(element('strong', t('Evidence')), list);
+  if (abbreviated) evidence.append(element('p', t('Some evidence is abbreviated.')));
+  return evidence;
 }
 
 export function renderReport(elements, report, names, legacyIncomplete, focusImpact) {
@@ -82,62 +100,80 @@ export function renderReport(elements, report, names, legacyIncomplete, focusImp
     ? t('Risk undetermined')
     : t('{risk} · {score}/{maximum} heuristic', {risk: displayLabel(risk), score: number(report.risk_score), maximum: number(100)});
 
-  const row = element('div', undefined, 'assessment');
-  const summary = element('div');
+  const content = document.createDocumentFragment();
+  if (scopeState) content.append(scopedCoverage(scopeState, report.coverage_limits));
+
+  const metrics = element('dl', undefined, 'impact-metrics');
   const total = Number.isInteger(report.observed_count) && Number.isInteger(report.inferred_count)
     ? report.observed_count + report.inferred_count
     : impacts.length;
-  summary.append(element('div', number(total), 'impact-number'), element('div', t('Potentially affected components'), 'impact-caption'));
-  const split = element('div', undefined, 'impact-split');
-  split.append(summaryLine(t('Observed paths'), report.observed_count), summaryLine(t('Inferred paths'), report.inferred_count));
-  summary.append(split);
-  if (report.assessment?.assumption) summary.append(element('p', backendText(report.assessment.assumption), 'impact-note'));
-  if (report.risk_explanation) summary.append(element('p', backendText(report.risk_explanation), 'impact-note'));
-  row.append(summary);
+  metrics.append(
+    impactMetric(t('Potentially affected components'), total),
+    impactMetric(t('Observed paths'), report.observed_count),
+    impactMetric(t('Inferred paths'), report.inferred_count),
+  );
+  content.append(metrics);
+  if (report.assessment?.assumption || report.risk_explanation) {
+    const context = element('div', undefined, 'impact-context');
+    if (report.assessment?.assumption) context.append(element('p', backendText(report.assessment.assumption)));
+    if (report.risk_explanation) context.append(element('p', backendText(report.risk_explanation)));
+    content.append(context);
+  }
+  content.append(exportSection(report));
+  if (report.details_limited) content.append(element('p', t('Some detail is abbreviated. The totals include all discovered impacts.'), 'state-notice'));
 
+  const affected = impactSection('impact-affected-heading', t('Affected components'));
   const list = element('ul', undefined, 'impact-list');
+  list.setAttribute('role', 'list');
   if (!impacts.length) list.append(element('li', scopeState === 'complete'
     ? t('No dependent components were found for this scenario in this snapshot.')
     : t('No dependent components were found in this snapshot. Review source coverage before making a change.'), 'impact-note'));
   for (const impact of impacts) {
     const item = element('li', undefined, 'impact-row');
-    const detail = element('div');
+    const header = element('div', undefined, 'impact-row-header');
+    const title = element('div');
+    const name = element('strong', impact.name);
+    name.dir = 'auto';
+    const hops = p('{count} hop', '{count} hops', impact.depth);
+    title.append(name, element('p', [kindLabel(impact.kind), hops].join(' · '), 'sub'));
+    const actions = element('div', undefined, 'impact-actions');
+    const confidence = impact.classification === 'observed' ? 'observed' : 'inferred';
+    actions.append(element('span', displayLabel(confidence), `confidence confidence-${confidence}`));
+    header.append(title, actions);
+    item.append(header);
     const path = (impact.path ?? []).map(id => names.get(id)?.name ?? id);
     if (impact.path_truncated) path.splice(-1, 0, '…');
-    const hops = p('{count} hop', '{count} hops', impact.depth);
-    detail.append(element('strong', impact.name), element('p', [kindLabel(impact.kind), hops, path.join(' → ')].join(' · '), 'sub'));
-    if (impact.mechanism) detail.append(element('p', kindLabel(impact.mechanism), 'sub'));
-    if (impact.assumption) detail.append(element('p', backendText(impact.assumption), 'sub'));
+    if (path.length) {
+      const pathText = element('p', path.join(' → '), 'sub');
+      pathText.dir = 'auto';
+      item.append(pathText);
+    }
+    if (impact.mechanism) item.append(element('p', kindLabel(impact.mechanism), 'sub'));
+    if (impact.assumption) item.append(element('p', backendText(impact.assumption), 'sub'));
     if (impact.evidence?.length) {
-      const evidence = element('details');
-      evidence.append(element('summary', t('View evidence')));
-      for (const observed of impact.evidence) {
-        evidence.append(element('p', evidenceText(observed), 'evidence'));
-      }
-      if (impact.evidence_truncated) evidence.append(element('p', t('Some evidence is abbreviated.'), 'evidence'));
-      detail.append(evidence);
+      item.append(reportEvidence(impact.evidence, impact.evidence_truncated));
     }
     if (focusImpact) {
       const trace = element('button', t('Trace on map'), 'secondary');
       trace.type = 'button';
       trace.setAttribute('aria-label', t('Trace {name} on map', {name: impact.name}));
       trace.addEventListener('click', () => focusImpact(impact.id));
-      detail.append(trace);
+      actions.append(trace);
     }
-    const confidence = impact.classification === 'observed' ? 'observed' : 'inferred';
-    item.append(detail, element('span', displayLabel(confidence), `confidence confidence-${confidence}`));
     list.append(item);
   }
-  row.append(list);
-  elements.resultsContent.replaceChildren();
-  if (scopeState) elements.resultsContent.append(scopedCoverage(scopeState, report.coverage_limits));
-  elements.resultsContent.append(row);
-  if (report.details_limited) elements.resultsContent.append(element('p', t('Some detail is abbreviated. The totals include all discovered impacts.'), 'state-notice'));
-  if (report.disclaimer) elements.resultsContent.append(element('p', backendText(report.disclaimer), 'disclaimer'));
-  if (report.assessment || report.findings?.length) elements.resultsContent.append(preflightDetails(report, names));
-  if (report.recovery) elements.resultsContent.append(recoveryDetails(report.recovery, names));
-  if (Array.isArray(report.warnings) && report.warnings.length) elements.resultsContent.append(reportWarnings(report.warnings));
-  elements.resultsContent.append(exportDetails(report));
+  affected.append(list);
+  content.append(affected);
+
+  if (report.assessment || report.findings?.length || report.recovery) {
+    const guidance = element('div', undefined, 'impact-guidance');
+    if (report.assessment || report.findings?.length) guidance.append(preflightSection(report, names));
+    if (report.recovery) guidance.append(recoverySection(report.recovery, names));
+    content.append(guidance);
+  }
+  if (Array.isArray(report.warnings) && report.warnings.length) content.append(reportWarnings(report.warnings));
+  if (report.disclaimer) content.append(element('p', backendText(report.disclaimer), 'disclaimer'));
+  elements.resultsContent.replaceChildren(content);
 }
 
 function scopedCoverage(state, limits) {
@@ -156,122 +192,116 @@ function scopedCoverage(state, limits) {
 
 function reportWarnings(entries) {
   const grouped = new Map();
-  const coverage = [];
   for (const warning of entries) {
     if (typeof warning !== 'string') continue;
     grouped.set(warning, (grouped.get(warning) ?? 0) + 1);
   }
-  const warnings = element('details');
-  warnings.append(element('summary', t('Limitations and warnings ({count})', {count: number(grouped.size)})));
+  const warnings = impactSection('impact-warnings-heading', t('Limitations and warnings ({count})', {count: number(grouped.size)}));
+  const general = element('ul');
+  const coverage = element('ul');
   for (const [warning, count] of grouped) {
     const localizedWarning = backendText(warning);
-    const paragraph = element('p', count > 1
+    const item = element('li', count > 1
       ? p('{warning} ({count} occurrence)', '{warning} ({count} occurrences)', count, {warning: localizedWarning})
       : localizedWarning);
-    if (warning.startsWith('Coverage incomplete: ')) coverage.push(paragraph);
-    else warnings.append(paragraph);
+    (warning.startsWith('Coverage incomplete: ') ? coverage : general).append(item);
   }
-  if (coverage.length) {
-    const sourceWarnings = element('details');
-    sourceWarnings.append(element('summary', t('Source coverage warnings ({count})', {count: number(coverage.length)})), ...coverage);
-    warnings.append(sourceWarnings);
+  if (general.childElementCount) warnings.append(general);
+  if (coverage.childElementCount) {
+    warnings.append(element('h4', t('Source coverage warnings ({count})', {count: number(coverage.childElementCount)})), coverage);
   }
   return warnings;
 }
 
-function preflightDetails(report, names) {
-  const details = element('details');
+function preflightSection(report, names) {
   const findings = report.findings ?? [];
-  details.open = findings.some(finding => finding.severity === 'blocker');
-  details.append(element('summary', p('Preflight checks ({count} finding)', 'Preflight checks ({count} findings)', findings.length)));
+  const preflight = impactSection('impact-preflight-heading', p('Preflight checks ({count} finding)', 'Preflight checks ({count} findings)', findings.length));
   if (report.assessment?.manual_checks?.length) {
     const checks = element('ul');
     for (const item of report.assessment.manual_checks) checks.append(element('li', backendText(item)));
-    details.append(checks);
+    preflight.append(checks);
   }
   const groups = new Map([
     ['IG-COVERAGE-001', {label: t('Scenario source coverage warnings'), entries: []}],
     ['IG-STORAGE-002', {label: t('Storage path verification warnings'), entries: []}],
   ]);
   for (const finding of findings) {
-    const section = element('div', undefined, 'state-notice');
-    section.append(element('strong', [kindLabel(finding.kind), displayLabel(finding.severity), displayLabel(finding.check_status)].join(' · ')));
+    const section = element('div', undefined, 'impact-finding');
+    section.dataset.severity = finding.severity;
+    const heading = element('div', undefined, 'impact-row-header');
+    heading.append(element('strong', [kindLabel(finding.kind), displayLabel(finding.severity), displayLabel(finding.check_status)].join(' · ')));
+    if (finding.rule_id) heading.append(element('span', finding.rule_id, 'impact-rule'));
+    section.append(heading);
     if (finding.component_ids?.length) {
       section.append(element('p', componentList(finding.component_ids, names)));
     }
     section.append(element('p', backendText(finding.manual_action)));
-    if (finding.evidence?.length) {
-      const evidence = element('details');
-      evidence.append(element('summary', t('View evidence · {rule}', {rule: finding.rule_id})));
-      for (const item of finding.evidence) {
-        evidence.append(element('p', evidenceText(item), 'evidence'));
-      }
-      section.append(evidence);
-    }
+    if (finding.evidence?.length) section.append(reportEvidence(finding.evidence));
     const group = groups.get(finding.rule_id);
     if (group) group.entries.push(section);
-    else details.append(section);
+    else preflight.append(section);
   }
   for (const {label, entries} of groups.values()) {
-    if (entries.length === 1) details.append(entries[0]);
     if (entries.length > 1) {
-      const group = element('details');
-      group.append(element('summary', t('{label} ({count})', {label, count: number(entries.length)})), ...entries);
-      details.append(group);
+      preflight.append(element('h4', t('{label} ({count})', {label, count: number(entries.length)})));
     }
+    preflight.append(...entries);
   }
-  return details;
+  return preflight;
 }
 
 function componentList(ids, names) {
   return listFormatter.format(ids.map(id => names.get(id)?.name ?? id));
 }
 
-function recoveryDetails(plan, names) {
-  const details = element('details');
-  details.append(element('summary', t('Recovery checklist')));
-  details.append(element('strong', readinessLabel(plan.readiness)));
-  if (plan.basis) details.append(element('p', backendText(plan.basis)));
+function recoverySection(plan, names) {
+  const recovery = impactSection('impact-recovery-heading', t('Recovery checklist'));
+  recovery.append(element('strong', readinessLabel(plan.readiness), 'impact-readiness'));
+  if (plan.basis) recovery.append(element('p', backendText(plan.basis)));
   if (plan.unresolved_order?.length) {
-    details.append(element('p', t('Resolve the dependency order manually for {components}.', {
+    recovery.append(element('p', t('Resolve the dependency order manually for {components}.', {
       components: componentList(plan.unresolved_order, names),
     }), 'state-notice'));
   }
   if (plan.external_prerequisites?.length) {
-    details.append(element('p', t('Verify these external prerequisites before restoration. {components}.', {
+    recovery.append(element('p', t('Verify these external prerequisites before restoration. {components}.', {
       components: componentList(plan.external_prerequisites, names),
     })));
   }
   if (plan.restore_order?.length) {
-    details.append(element('p', t('Suggested order for the resolved prerequisites')));
+    recovery.append(element('h4', t('Suggested order for the resolved prerequisites')));
     const order = element('ol');
     for (const id of plan.restore_order) order.append(element('li', names.get(id)?.name ?? id));
-    details.append(order);
+    recovery.append(order);
   }
   if (plan.checks?.length) {
     const checks = element('ul');
     for (const check of plan.checks) checks.append(element('li', backendText(check)));
-    details.append(checks);
+    recovery.append(checks);
   }
-  return details;
+  return recovery;
 }
 
-function exportDetails(report) {
-  const details = element('details');
-  details.append(element('summary', t('Download impact report')));
+function exportSection(report) {
+  const section = impactSection('impact-export-heading', t('Download impact report'));
+  const layout = element('div', undefined, 'impact-export');
+  const privacy = element('div');
   const full = element('input');
   full.type = 'checkbox';
   const label = element('label');
-  label.append(full, document.createTextNode(` ${t('Include component names, paths, and raw evidence')}`));
-  details.append(label, element('p', t('Downloads are anonymized by default.')));
+  label.append(full, element('span', t('Include component names, paths, and raw evidence')));
+  privacy.append(label, element('p', t('Downloads are anonymized by default.'), 'impact-note'));
+  const actions = element('div', undefined, 'impact-actions');
   for (const format of ['json', 'md']) {
     const label = format === 'json' ? t('Download JSON') : t('Download Markdown');
     const button = element('button', label, 'secondary');
     button.type = 'button';
     button.addEventListener('click', () => downloadReport(report, full.checked, format));
-    details.append(button, document.createTextNode(' '));
+    actions.append(button);
   }
-  return details;
+  layout.append(privacy, actions);
+  section.append(layout);
+  return section;
 }
 
 function downloadReport(report, includeDetails, format) {

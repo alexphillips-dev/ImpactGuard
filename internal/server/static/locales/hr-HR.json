@@ -439,8 +439,6 @@
     "Verify target storage and network mappings before cutover.": "Provjerite ciljnu pohranu i mrežna mapiranja prije prekidanja.",
     "Verify the new path, backing storage, and access after changing the mapping.": "Nakon promjene mapiranja provjerite novi put, sigurnosnu pohranu i pristup.",
     "Verify these external prerequisites before restoration. {components}.": "Prije restauracije provjerite ove vanjske preduvjete. {components}.",
-    "View evidence": "Pogledajte dokaze",
-    "View evidence · {rule}": "Pogledajte dokaz · {rule}",
     "Virtual machines": "Virtualni strojevi",
     "Virtual user-share views do not identify where a file is physically stored.": "Pogledi virtualnog korisničkog dijeljenja ne identificiraju gdje je datoteka fizički pohranjena.",
     "Waiting for snapshot": "Čekam snimku",

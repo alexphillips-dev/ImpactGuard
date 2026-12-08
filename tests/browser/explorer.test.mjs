@@ -356,14 +356,14 @@ function readTheme() {
   const surfaces = Object.fromEntries([
     '#impactguard-app', '.sidebar', '.main', '.topbar', '.metric', '.controls', '#node-search', '#component',
     '#map-workspace', '#map-diagram', '#graph-alternative', '#map-inspector', '#snapshot-comparison', '#comparison-base',
-    '#impact-results', '.impact-row', '.diagnostic-card', '#diagnostic-preview',
+    '#impact-results', '.impact-row', '.impact-section', '.diagnostic-card', '#diagnostic-preview',
   ].map(selector => [selector, background(document.querySelector(selector))]));
   const list = !document.querySelector('#graph-alternative').hidden;
   const kinds = {};
   const checks = Object.fromEntries([
     ['.metric strong', '.metric'], ['#node-search', '#node-search'], ['#component', '#component'],
     ['#map-evidence-heading', '#map-inspector'], ['#comparison-heading', '#snapshot-comparison'],
-    ['#results-heading', '#impact-results'], ['#diagnostic-summary-heading', '.diagnostic-card'],
+    ['#results-heading', '#impact-results'], ['#impact-export-heading', '.impact-section'], ['#diagnostic-summary-heading', '.diagnostic-card'],
   ].map(([foreground, surface]) => [foreground, contrast(rgb(getComputedStyle(document.querySelector(foreground)).color), surfaces[surface])]));
   for (const selector of ['.diagnostic-group', '.coverage-source', '.diagnostic-preview']) {
     surfaces[selector] = background(document.querySelector(selector));
@@ -725,6 +725,16 @@ test('impact explorer works with Chromium and the native gateway contract', {tim
   assert.match(await state("document.querySelector('#results-content').textContent"), /Preflight checks.*Verify path and backing storage/i);
   assert.match(await state("document.querySelector('#results-content').textContent"), /Recovery checklist.*Restore readiness unknown/i);
   assert.match(await state("document.querySelector('#results-content').textContent"), /Resolve the dependency order manually .*Literal service name/);
+  assert.equal(await state("document.querySelectorAll('#results-content :is(details, summary)').length"), 0);
+  assert.deepEqual(await state(`[
+    'impact-export-heading', 'impact-affected-heading', 'impact-preflight-heading', 'impact-recovery-heading', 'impact-warnings-heading',
+  ].map(id => document.getElementById(id)?.getClientRects().length)`), [1, 1, 1, 1, 1]);
+  assert.equal(await state("document.querySelector('.impact-row .impact-evidence').getClientRects().length"), 1);
+  assert.match(await state("document.querySelector('.impact-row .impact-evidence').textContent"), /literal evidence/);
+  assert.equal(await state("document.querySelector('.impact-finding .impact-evidence').getClientRects().length"), 1);
+  assert.equal(await state("document.querySelector('.impact-export input').checked"), false);
+  assert.deepEqual(await state("[...document.querySelectorAll('.impact-export button')].filter(button => button.getClientRects().length).map(button => button.textContent)"),
+    ['Download JSON', 'Download Markdown']);
 
   await evaluate(`
     const create = URL.createObjectURL.bind(URL);
@@ -737,9 +747,7 @@ test('impact explorer works with Chromium and the native gateway contract', {tim
       }
       click.call(this);
     };
-    const download = Array.from(document.querySelectorAll('#results-content details')).find(detail => detail.firstChild.textContent === 'Download impact report');
-    download.open = true;
-    Array.from(download.querySelectorAll('button')).find(button => button.textContent === 'Download JSON').click();
+    Array.from(document.querySelectorAll('.impact-export button')).find(button => button.textContent === 'Download JSON').click();
   `);
   const exportedJSON = await evaluate('window.downloadedReport.text()');
   const exported = JSON.parse(exportedJSON);
@@ -1000,6 +1008,8 @@ test('impact explorer works with Chromium and the native gateway contract', {tim
   await waitFor("document.querySelector('.scope-coverage')?.textContent.includes('Complete coverage')", 'Scoped completeness did not render with unavailable VM inventory');
   assert.equal(await state("document.querySelector('#risk').textContent"), 'low · 0/100 heuristic');
   assert.match(await state("document.querySelector('#results-content').textContent"), /No dependent components were found for this scenario/);
+  assert.equal(await state("document.querySelector('.impact-export input').checked"), false, 'A new analysis must default to anonymized downloads');
+  assert.deepEqual(await state("[...document.querySelectorAll('.impact-metrics dd')].map(item => item.textContent)"), ['0', '0', '0']);
 
   scopedCoverageMode = 'blocker';
   await evaluate("document.querySelector('#run').click()");
@@ -1052,17 +1062,23 @@ test('impact explorer works with Chromium and the native gateway contract', {tim
   })()`);
   assert.deepEqual(fallbackFreshness, ['unknown', 'fresh', 'stale']);
   await cdp('Emulation.setDeviceMetricsOverride', {width: 320, height: 900, deviceScaleFactor: 1, mobile: false});
-  await evaluate(`
-    const summaries = [...document.querySelectorAll('#results-content summary')];
-    summaries.find(item => item.textContent.startsWith('Preflight checks')).parentElement.open = true;
-    summaries.find(item => item.textContent === 'Storage path verification warnings (2)').focus();
-  `);
-  assert.equal(await state('document.activeElement.textContent'), 'Storage path verification warnings (2)');
-  await cdp('Input.dispatchKeyEvent', {type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, text: '\r', unmodifiedText: '\r'});
-  await cdp('Input.dispatchKeyEvent', {type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13});
-  assert.equal(await state('document.activeElement.parentElement.open'), true);
-  assert.match(await state('document.activeElement.parentElement.textContent'), /Second path verification evidence/);
-  assert.equal(await state("document.activeElement.parentElement.querySelectorAll('details').length"), 2);
+  const preflight = "document.querySelector('[aria-labelledby=impact-preflight-heading]')";
+  assert.match(await state(`${preflight}.querySelector('h4').textContent`), /Storage path verification warnings \(2\)/);
+  const visibleEvidence = await state(`[...${preflight}.querySelectorAll('.impact-evidence')].filter(item => item.getClientRects().length).map(item => item.textContent)`);
+  assert.equal(visibleEvidence.length, 2);
+  assert.match(visibleEvidence.join(' '), /Second path verification evidence/);
+  const warnings = "document.querySelector('[aria-labelledby=impact-warnings-heading]')";
+  assert.match(await state(`${warnings}.innerText`), /Source coverage warnings.*\n.*Coverage incomplete/s);
+  assert.match(await state(`${warnings}.innerText`), /2 occurrences/);
+  await evaluate("document.querySelector('.impact-export input').focus()");
+  await cdp('Input.dispatchKeyEvent', {type: 'keyDown', key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9});
+  await cdp('Input.dispatchKeyEvent', {type: 'keyUp', key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9});
+  assert.equal(await state('document.activeElement.textContent'), 'Download JSON');
+  assert.equal(await state("document.querySelectorAll('#results-content :is(details, summary)').length"), 0);
+  assert.equal(await state(`{
+    const [total, observed, inferred] = [...document.querySelectorAll('.impact-metrics > div')].map(item => item.getBoundingClientRect());
+    return total.bottom < observed.top && observed.top === inferred.top;
+  }`), true);
   assert.equal(await state("document.documentElement.scrollWidth"), await state("document.documentElement.clientWidth"));
   await evaluate(`
     document.querySelector('#kind-filter').value = 'pool';
@@ -1253,6 +1269,9 @@ test('browser and Unraid locales drive the live workspace while diagnostics JSON
       assert.notEqual(sidebarLabel, 'About ImpactGuard');
     }
     await analysis(2);
+    assert.equal(await read('impact-affected-heading'), msg('Affected components'));
+    assert.equal(await read('impact-export-heading'), msg('Download impact report'));
+    assert.equal(await evaluate("document.querySelector('#results-content details')"), null);
 
     if (locale === 'fr-FR') {
       assert.ok((await read('refresh-status')).includes(msg(historyWarning)));

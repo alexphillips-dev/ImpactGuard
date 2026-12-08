@@ -439,8 +439,6 @@
     "Verify target storage and network mappings before cutover.": "Controleer doelopslag en netwerktoewijzingen vóór de overstap.",
     "Verify the new path, backing storage, and access after changing the mapping.": "Controleer het nieuwe pad, de back-upopslag en de toegang nadat u de toewijzing hebt gewijzigd.",
     "Verify these external prerequisites before restoration. {components}.": "Controleer deze externe vereisten vóór herstel. {components}.",
-    "View evidence": "Bekijk bewijsmateriaal",
-    "View evidence · {rule}": "Bewijsmateriaal bekijken · {rule}",
     "Virtual machines": "Virtuele machines",
     "Virtual user-share views do not identify where a file is physically stored.": "Virtuele gebruikersshare-weergaven geven niet aan waar een bestand fysiek is opgeslagen.",
     "Waiting for snapshot": "Wachten op momentopname",

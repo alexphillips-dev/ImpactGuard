@@ -439,8 +439,6 @@
     "Verify target storage and network mappings before cutover.": "Pirms pārslēgšanas pārbaudiet mērķa krātuvi un tīkla kartējumus.",
     "Verify the new path, backing storage, and access after changing the mapping.": "Pēc kartēšanas maiņas pārbaudiet jauno ceļu, rezerves krātuvi un piekļuvi.",
     "Verify these external prerequisites before restoration. {components}.": "Pirms atjaunošanas pārbaudiet šos ārējos priekšnoteikumus. {components}.",
-    "View evidence": "Skatīt pierādījumus",
-    "View evidence · {rule}": "Skatīt pierādījumus · {rule}",
     "Virtual machines": "Virtuālās mašīnas",
     "Virtual user-share views do not identify where a file is physically stored.": "Virtuālie lietotāju koplietošanas skati nenosaka, kur fails tiek fiziski saglabāts.",
     "Waiting for snapshot": "Gaida momentuzņēmumu",

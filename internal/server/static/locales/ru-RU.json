@@ -439,8 +439,6 @@
     "Verify target storage and network mappings before cutover.": "Перед переключением проверьте целевое хранилище и сопоставление сети.",
     "Verify the new path, backing storage, and access after changing the mapping.": "Проверьте новый путь, резервное хранилище и доступ после изменения сопоставления.",
     "Verify these external prerequisites before restoration. {components}.": "Перед восстановлением проверьте эти внешние предварительные условия. {components}.",
-    "View evidence": "Посмотреть доказательства",
-    "View evidence · {rule}": "Посмотреть доказательства · {rule}",
     "Virtual machines": "Виртуальные машины",
     "Virtual user-share views do not identify where a file is physically stored.": "Представления виртуальных общих ресурсов пользователей не определяют, где физически хранится файл.",
     "Waiting for snapshot": "Ожидание снимка",

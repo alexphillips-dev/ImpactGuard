@@ -439,8 +439,6 @@
     "Verify target storage and network mappings before cutover.": "تحقق من التخزين المستهدف وتعيينات الشبكة قبل الاستبدال.",
     "Verify the new path, backing storage, and access after changing the mapping.": "تحقق من المسار الجديد والتخزين الاحتياطي والوصول بعد تغيير التعيين.",
     "Verify these external prerequisites before restoration. {components}.": "تحقق من هذه المتطلبات الخارجية قبل الاستعادة. {components}.",
-    "View evidence": "عرض الأدلة",
-    "View evidence · {rule}": "شاهد الأدلة · {rule}",
     "Virtual machines": "الآلات الافتراضية",
     "Virtual user-share views do not identify where a file is physically stored.": "لا تحدد طرق عرض مشاركة المستخدم الافتراضية مكان تخزين الملف فعليًا.",
     "Waiting for snapshot": "في انتظار لقطة",

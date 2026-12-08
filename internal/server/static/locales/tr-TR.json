@@ -439,8 +439,6 @@
     "Verify target storage and network mappings before cutover.": "Geçişten önce hedef depolamayı ve ağ eşlemelerini doğrulayın.",
     "Verify the new path, backing storage, and access after changing the mapping.": "Eşlemeyi değiştirdikten sonra yeni yolu, yedekleme depolama alanını ve erişimi doğrulayın.",
     "Verify these external prerequisites before restoration. {components}.": "Geri yüklemeden önce bu dış önkoşulları doğrulayın. {components}.",
-    "View evidence": "Kanıtı görüntüle",
-    "View evidence · {rule}": "Kanıtı görüntüle · {rule}",
     "Virtual machines": "Sanal makineler",
     "Virtual user-share views do not identify where a file is physically stored.": "Sanal kullanıcı paylaşımı görünümleri, bir dosyanın fiziksel olarak nerede depolandığını tanımlamaz.",
     "Waiting for snapshot": "Anlık görüntü bekleniyor",

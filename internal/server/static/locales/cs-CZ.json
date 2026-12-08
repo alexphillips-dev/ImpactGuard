@@ -439,8 +439,6 @@
     "Verify target storage and network mappings before cutover.": "Před přerušením ověřte cílové úložiště a mapování sítě.",
     "Verify the new path, backing storage, and access after changing the mapping.": "Po změně mapování ověřte novou cestu, záložní úložiště a přístup.",
     "Verify these external prerequisites before restoration. {components}.": "Před obnovením ověřte tyto externí předpoklady. {components}.",
-    "View evidence": "Zobrazit důkazy",
-    "View evidence · {rule}": "Zobrazit důkazy · {rule}",
     "Virtual machines": "Virtuální stroje",
     "Virtual user-share views do not identify where a file is physically stored.": "Virtuální uživatelské pohledy neidentifikují, kde je soubor fyzicky uložen.",
     "Waiting for snapshot": "Čekání na snímek",

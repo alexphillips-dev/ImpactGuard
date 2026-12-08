@@ -439,8 +439,6 @@
     "Verify target storage and network mappings before cutover.": "Enne katkestamist kontrollige sihtmälu ja võrgu kaardistamist.",
     "Verify the new path, backing storage, and access after changing the mapping.": "Pärast kaardistuse muutmist kontrollige uut teed, varumälu ja juurdepääsu.",
     "Verify these external prerequisites before restoration. {components}.": "Enne taastamist kontrollige neid väliseid eeldusi. {components}.",
-    "View evidence": "Vaata tõendeid",
-    "View evidence · {rule}": "Vaata tõendeid · {rule}",
     "Virtual machines": "Virtuaalsed masinad",
     "Virtual user-share views do not identify where a file is physically stored.": "Virtuaalsed kasutajate jagamise vaated ei tuvasta, kus fail füüsiliselt salvestatakse.",
     "Waiting for snapshot": "Ootab hetkepilti",

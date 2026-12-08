@@ -439,8 +439,6 @@
     "Verify target storage and network mappings before cutover.": "Fíoraigh stóráil sprice agus mapálacha líonra roimh ré.",
     "Verify the new path, backing storage, and access after changing the mapping.": "Fíoraigh an cosán nua, an stór tacaíochta agus an rochtain tar éis an léarscáiliú a athrú.",
     "Verify these external prerequisites before restoration. {components}.": "Fíoraigh na réamhriachtanais sheachtracha seo roimh athchóiriú. {components}.",
-    "View evidence": "Féach ar fhianaise",
-    "View evidence · {rule}": "Féach ar fhianaise · {rule}",
     "Virtual machines": "Meaisíní fíorúil",
     "Virtual user-share views do not identify where a file is physically stored.": "Ní shainaithníonn tuairimí comhroinnte úsáideora fíorúla cá bhfuil comhad stóráilte go fisiciúil.",
     "Waiting for snapshot": "Ag fanacht le pictiúr",

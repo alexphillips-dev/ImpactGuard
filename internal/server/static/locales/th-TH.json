@@ -439,8 +439,6 @@
     "Verify target storage and network mappings before cutover.": "ตรวจสอบพื้นที่เก็บข้อมูลเป้าหมายและการแมปเครือข่ายก่อนตัด",
     "Verify the new path, backing storage, and access after changing the mapping.": "ตรวจสอบเส้นทางใหม่ พื้นที่เก็บข้อมูลสำรอง และการเข้าถึงหลังจากเปลี่ยนการแมป",
     "Verify these external prerequisites before restoration. {components}.": "ตรวจสอบข้อกำหนดเบื้องต้นภายนอกเหล่านี้ก่อนที่จะกู้คืน {components}.",
-    "View evidence": "ดูหลักฐาน",
-    "View evidence · {rule}": "ดูหลักฐาน · {rule}",
     "Virtual machines": "เครื่องเสมือน",
     "Virtual user-share views do not identify where a file is physically stored.": "มุมมองการแบ่งปันผู้ใช้เสมือนไม่ได้ระบุว่าไฟล์ถูกจัดเก็บไว้ที่ใด",
     "Waiting for snapshot": "กำลังรอภาพรวม",

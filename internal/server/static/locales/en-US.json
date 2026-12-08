@@ -439,8 +439,6 @@
     "Verify target storage and network mappings before cutover.": "Verify target storage and network mappings before cutover.",
     "Verify the new path, backing storage, and access after changing the mapping.": "Verify the new path, backing storage, and access after changing the mapping.",
     "Verify these external prerequisites before restoration. {components}.": "Verify these external prerequisites before restoration. {components}.",
-    "View evidence": "View evidence",
-    "View evidence · {rule}": "View evidence · {rule}",
     "Virtual machines": "Virtual machines",
     "Virtual user-share views do not identify where a file is physically stored.": "Virtual user-share views do not identify where a file is physically stored.",
     "Waiting for snapshot": "Waiting for snapshot",

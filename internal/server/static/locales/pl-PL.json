@@ -439,8 +439,6 @@
     "Verify target storage and network mappings before cutover.": "Przed przełączeniem sprawdź docelową pamięć masową i mapowania sieci.",
     "Verify the new path, backing storage, and access after changing the mapping.": "Sprawdź nową ścieżkę, pamięć zapasową i dostęp po zmianie mapowania.",
     "Verify these external prerequisites before restoration. {components}.": "Przed przywróceniem sprawdź te zewnętrzne wymagania wstępne. {components}.",
-    "View evidence": "Zobacz dowody",
-    "View evidence · {rule}": "Zobacz dowody · {rule}",
     "Virtual machines": "Maszyny wirtualne",
     "Virtual user-share views do not identify where a file is physically stored.": "Widoki udostępniane przez wirtualnego użytkownika nie pozwalają określić, gdzie plik jest fizycznie przechowywany.",
     "Waiting for snapshot": "Czekam na migawkę",

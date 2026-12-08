@@ -439,8 +439,6 @@
     "Verify target storage and network mappings before cutover.": "在切换之前验证目标存储和网络映射。",
     "Verify the new path, backing storage, and access after changing the mapping.": "更改映射后验证新路径、后备存储和访问。",
     "Verify these external prerequisites before restoration. {components}.": "在恢复之前验证这些外部先决条件。 {components}。",
-    "View evidence": "查看证据",
-    "View evidence · {rule}": "查看证据·{rule}",
     "Virtual machines": "虚拟机",
     "Virtual user-share views do not identify where a file is physically stored.": "虚拟用户共享视图不识别文件的物理存储位置。",
     "Waiting for snapshot": "等待快照",
