@@ -125,7 +125,7 @@ export function createPlanner(root, {request, reloadSnapshot, containerIconURL})
     summary.replaceChildren();
     summary.hidden = !preview;
     if (!preview) return;
-    const affected = preview.components.filter(node => node.state === 'affected').length;
+    const affected = preview.components.filter(node => ['affected', 'partial'].includes(node.state)).length;
     const uncertain = preview.components.filter(node => node.state === 'uncertain').length;
     const verified = preview.storage_verification?.filter(path => path.files_on_pool > 0).length ?? 0;
     const counts = element('div', undefined, 'planner-counts');

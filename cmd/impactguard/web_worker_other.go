@@ -12,9 +12,13 @@ func captureHost(_ []string) error {
 	return errors.New("native inventory capture is only available on Linux")
 }
 
+func hostCaptureWorker(args []string) error { return captureHost(args) }
+
 func hostWatch(_ []string) error {
 	return errors.New("native activity is only available on Linux")
 }
+
+func hostWatchStart(args []string) error { return hostWatch(args) }
 
 func hostWatchStop(_ []string) error {
 	return errors.New("native activity is only available on Linux")

@@ -2,13 +2,18 @@
 set -euo pipefail
 
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
+scan_vulnerabilities=false
+if [[ ${1:-} == --scan-vulnerabilities ]]; then
+    scan_vulnerabilities=true
+    shift
+fi
 if (( $# > 1 )); then
-    printf '%s\n' 'Usage: bash scripts/test-unraid-package.sh [output directory]' >&2
+    printf '%s\n' 'Usage: bash scripts/test-unraid-package.sh [--scan-vulnerabilities] [output directory]' >&2
     exit 2
 fi
 output=${1:-$root}
 
-python3 - "$output" "$root" <<'PY'
+python3 - "$output" "$root" "$scan_vulnerabilities" <<'PY'
 import hashlib
 import json
 import re
@@ -21,7 +26,8 @@ import xml.etree.ElementTree as xml
 from configparser import ConfigParser
 from pathlib import Path
 
-output, root = map(Path, sys.argv[1:])
+output, root = map(Path, sys.argv[1:3])
+scan_vulnerabilities = sys.argv[3] == "true"
 base = "https://raw.githubusercontent.com/alexphillips-dev/ImpactGuard/dev"
 web = "usr/local/emhttp/plugins/impactguard"
 libexec = "usr/local/libexec/impactguard"
@@ -191,9 +197,14 @@ with tarfile.open(archive, "r:xz") as package:
 
 with tempfile.TemporaryDirectory(prefix="impactguard-package-check-") as work:
     rebuilt = Path(work) / "impactguard"
-    subprocess.run(["bash", str(root / "scripts/build-unraid-binary.sh"), str(rebuilt)], check=True)
+    builder = ["bash", str(root / "scripts/build-unraid-binary.sh")]
+    subprocess.run([*builder, str(rebuilt)], check=True)
     if binary != rebuilt.read_bytes():
         raise SystemExit("Packaged binary differs from the reviewed Go source build")
+    if scan_vulnerabilities:
+        packaged = Path(work) / "packaged-impactguard"
+        packaged.write_bytes(binary)
+        subprocess.run([*builder, "--scan-vulnerabilities", str(packaged)], check=True)
 
 print(f"Verified {archive_name}, SHA-256 {digest}, manifest lifecycle, and packaged source")
 PY

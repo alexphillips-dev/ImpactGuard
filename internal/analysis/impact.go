@@ -6,6 +6,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/alexphillips-dev/ImpactGuard/internal/model"
 )
@@ -122,11 +123,17 @@ type dependencyTrace struct {
 // An observed explanation is preferred to an inferred one, then by depth.
 // Path and evidence details are bounded independently of the total counts.
 func Analyze(g model.Graph, selectedID, scenario string) (Report, error) {
-	report, _, err := analyze(g, selectedID, scenario)
+	return AnalyzeAt(g, selectedID, scenario, time.Time{})
+}
+
+// AnalyzeAt assesses freshness at the requested time while preserving the captured relationships.
+// A zero time evaluates the graph as of capture.
+func AnalyzeAt(g model.Graph, selectedID, scenario string, now time.Time) (Report, error) {
+	report, _, err := analyze(g, selectedID, scenario, coverageBySource(g, assessmentReference(g, now)))
 	return report, err
 }
 
-func analyze(g model.Graph, selectedID, scenario string) (Report, dependencyTrace, error) {
+func analyze(g model.Graph, selectedID, scenario string, coverage map[string]model.Coverage) (Report, dependencyTrace, error) {
 	definition, supported := scenarios[scenario]
 	if !supported {
 		return Report{}, dependencyTrace{}, fmt.Errorf("unsupported scenario %q", scenario)
@@ -195,7 +202,7 @@ func analyze(g model.Graph, selectedID, scenario string) (Report, dependencyTrac
 		}
 	}
 
-	checks := preflight(g, nodes, selected, scenario, found, unclassified)
+	checks := preflight(g, coverage, nodes, selected, scenario, found, unclassified)
 	report.Findings, report.CoverageState, report.CoverageLimits = checks.findings, checks.coverageState, checks.coverageLimits
 	report.RelevantCoverage = checks.relevantCoverage
 	for _, warning := range g.Warnings {

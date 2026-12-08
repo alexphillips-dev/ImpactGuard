@@ -46,9 +46,17 @@ if ($route === 'refresh-task' && $method === 'GET') {
     if (array_keys($params) !== ['task'] || !ig_native_task_id($params['task'])) {
         ig_api_error(400, 'Invalid ImpactGuard task.');
     }
-    $task = ig_load_task_queue() ? ig_native_task_result(task_read($params['task']), $params['task']) : null;
+    $nativeTask = ig_load_task_queue() ? task_read($params['task']) : null;
+    $task = ig_native_task_result($nativeTask, $params['task']);
     if ($task === null) {
         ig_api_error(404, 'ImpactGuard task was not found.');
+    }
+    $outcome = ig_read_capture_task_outcome($nativeTask);
+    if ($outcome === 'rate-limited') {
+        ig_api_error(429, 'Inventory refresh is busy or rate-limited. Try again shortly.');
+    }
+    if ($outcome === 'history-warning') {
+        $task['warning'] = IG_CAPTURE_HISTORY_WARNING;
     }
     echo json_encode($task);
     exit;

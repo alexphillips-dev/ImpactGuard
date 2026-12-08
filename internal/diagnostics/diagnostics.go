@@ -452,7 +452,7 @@ func describeInventory(g model.Graph, now time.Time) Inventory {
 	}
 	for _, edge := range g.Edges {
 		relation := group(edge.Relation, "mounts", "disk_on", "hosted_on", "within_share", "attached_to", "configured_for",
-			"shares_network_namespace", "requires", "routes_to", "protected_by", "reads_from")
+			"shares_network_namespace", "requires", "routes_to", "protected_by", "reads_from", "pool_member")
 		summary.Relations[relation]++
 		if relation == "unknown" || relation == "other" {
 			summary.Quality.UnknownRelations++

@@ -51,7 +51,7 @@ jobs:
         run: node --test tests/browser/explorer.test.mjs tests/browser/native-dashboard.test.mjs
       - name: HTTP smoke
         run: bash scripts/smoke.sh
-      - name: Native syntax and package integrity
+      - name: Native syntax, package integrity, and Go vulnerability scans
         run: |
           php -l integrations/unraid7/web/ImpactGuard.page
           php -l integrations/unraid7/web/ImpactGuardNavigation.page
@@ -65,4 +65,4 @@ jobs:
           php -l integrations/unraid7/web/scripts/impactguard-signal
           php scripts/test-unraid-native.php
           python3 scripts/test-unraid-removal.py
-          bash scripts/test-unraid-package.sh
+          bash scripts/test-unraid-package.sh --scan-vulnerabilities

@@ -1,3 +1,4 @@
+import fcntl
 import hashlib
 import os
 import shlex
@@ -57,7 +58,8 @@ class RemovalTest(unittest.TestCase):
                   .replace("/var/lib/pkgtools/packages", shlex.quote(str(self.records)))
                   .replace("/sbin/removepkg", shlex.quote(str(self.stub)))
                   .replace("/usr/local/emhttp/plugins/impactguard/scripts/impactguard-watch", shlex.quote(str(self.watch)))
-                  .replace("0:0:700", f"{os.geteuid()}:{os.getegid()}:700"))
+                  .replace("0:0:700", f"{os.geteuid()}:{os.getegid()}:700")
+                  .replace("flock -x -w 30 9", "flock -x -w 0.1 9"))
         return subprocess.run(["bash"], input=script, text=True, capture_output=True,
                               env={**os.environ, "IMPACTGUARD_REMOVAL_LOG": str(self.called),
                                    "IMPACTGUARD_WATCH_LOG": str(self.watcher_log)})
@@ -120,6 +122,19 @@ class RemovalTest(unittest.TestCase):
         self.assertFalse(self.called.exists())
         self.assertTrue(all(file.exists() for file in self.owned))
 
+    def test_active_capture_does_not_stop_the_installed_watcher(self):
+        (self.records / package_name(version)).touch()
+        self.watch.write_text('#!/bin/bash\nprintf "called\n" > "$IMPACTGUARD_WATCH_LOG"\n')
+        self.watch.chmod(0o700)
+        with (self.runtime / "capture.lock").open("w") as lock:
+            fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+            result = self.run_removal()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("active ImpactGuard collection", result.stderr)
+        self.assertFalse(self.watcher_log.exists())
+        self.assertFalse(self.called.exists())
+        self.assertTrue(all(file.exists() for file in self.owned))
+
 
 class ActivationTest(unittest.TestCase):
     def setUp(self):
@@ -128,8 +143,12 @@ class ActivationTest(unittest.TestCase):
         self.root = Path(work.name)
         self.cache = self.root / "cache"
         self.records = self.root / "records"
+        self.runtime = self.root / "runtime"
         self.cache.mkdir()
         self.records.mkdir()
+        self.runtime.mkdir(mode=0o700)
+        self.lock = self.runtime / "capture.lock"
+        self.lock.touch(mode=0o600)
         self.current = self.cache / (package_name(version) + ".txz")
         self.current.write_text("new package fixture")
         self.previous = self.cache / (package_name(prior_version) + ".txz")
@@ -142,29 +161,40 @@ class ActivationTest(unittest.TestCase):
         self.page = self.root / "ImpactGuard.page"
         self.page.touch()
         self.log = self.root / "steps"
+        self.active = self.root / "active"
+        self.active.write_text(str(self.previous))
         self.watch = self.root / "impactguard-watch"
         self.watch.write_text('#!/bin/bash\nprintf "%s\n" "$1" >> "$IG_FIXTURE_LOG"\n'
-                              '[[ "$1" != "stop" || "$IG_FAIL_STOP" != "1" ]]\n')
+                              'if flock -n "$IG_CAPTURE_LOCK" true; then exit 2; fi\n'
+                              'if [[ "$1" == stop ]]; then [[ "$IG_FAIL_STOP" != 1 ]]; exit; fi\n'
+                              '[[ $(cat "$IG_ACTIVE") != "$IG_CURRENT" || "$IG_FAIL_START" != 1 ]]\n')
         self.watch.chmod(0o700)
         self.upgrade = self.root / "upgradepkg"
         self.upgrade.write_text('#!/bin/bash\narchive=${@: -1}\n'
                                 'printf "%s\n" "${archive##*/}" >> "$IG_FIXTURE_LOG"\n'
-                                '[[ "$archive" != "$IG_CURRENT" || "$IG_FAIL_INSTALL" != "1" ]]\n')
+                                'if [[ "$archive" == "$IG_CURRENT" && "$IG_FAIL_INSTALL" == 1 ]]; then exit 1; fi\n'
+                                'printf "%s" "$archive" > "$IG_ACTIVE"\n')
         self.upgrade.chmod(0o700)
 
-    def run_activation(self, fail_stop=False, fail_install=False):
+    def run_activation(self, fail_stop=False, fail_install=False, fail_start=False):
         script = (activation.replace("@@VERSION@@", version)
                   .replace("@@SHA256@@", hashlib.sha256(self.current.read_bytes()).hexdigest())
                   .replace("/boot/config/plugins/impactguard", shlex.quote(str(self.cache)))
+                  .replace("/run/impactguard", shlex.quote(str(self.runtime)))
                   .replace("/var/lib/pkgtools/packages", shlex.quote(str(self.records)))
                   .replace("/usr/local/emhttp/plugins/impactguard/scripts/impactguard-watch", shlex.quote(str(self.watch)))
                   .replace("/usr/local/emhttp/plugins/impactguard/ImpactGuard.page", shlex.quote(str(self.page)))
                   .replace("/usr/local/libexec/impactguard/impactguard", shlex.quote(str(self.binary)))
                   .replace("/sbin/upgradepkg", shlex.quote(str(self.upgrade)))
-                  .replace("/sbin/removepkg", "false"))
+                  .replace("/sbin/removepkg", "false")
+                  .replace("0:0:700", f"{os.geteuid()}:{os.getegid()}:700")
+                  .replace("0:600:0", f"{os.geteuid()}:600:0")
+                  .replace("flock -x -w 5 9", "flock -x -w 0.1 9"))
         return subprocess.run(["bash"], input=script, text=True, capture_output=True, env={
             **os.environ, "IG_FIXTURE_LOG": str(self.log), "IG_CURRENT": str(self.current),
             "IG_FAIL_STOP": str(int(fail_stop)), "IG_FAIL_INSTALL": str(int(fail_install)),
+            "IG_FAIL_START": str(int(fail_start)), "IG_ACTIVE": str(self.active),
+            "IG_CAPTURE_LOCK": str(self.lock),
         })
 
     def test_upgrade_restarts_only_after_installation(self):
@@ -177,6 +207,25 @@ class ActivationTest(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("Restored the previous ImpactGuard package", result.stdout)
         self.assertEqual(self.log.read_text().splitlines(), ["stop", self.current.name, self.previous.name, "start"])
+
+    def test_failed_readiness_rolls_back_before_committing_new_checksum(self):
+        result = self.run_activation(fail_start=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Restored the previous ImpactGuard package", result.stdout)
+        self.assertEqual(self.log.read_text().splitlines(),
+                         ["stop", self.current.name, "start", "stop", self.previous.name, "start"])
+        self.assertEqual(self.active.read_text(), str(self.previous))
+        self.assertFalse(self.current.with_suffix(".txz.sha256").exists())
+
+    def test_active_capture_prevents_replacement_and_preserves_current_watcher(self):
+        with self.lock.open("r") as lock:
+            fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+            result = self.run_activation()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("active ImpactGuard collection", result.stderr)
+        self.assertEqual(self.active.read_text(), str(self.previous))
+        self.assertFalse(self.log.exists())
+        self.assertEqual(self.run_activation().returncode, 0)
 
     def test_failed_stop_prevents_installation(self):
         result = self.run_activation(fail_stop=True)

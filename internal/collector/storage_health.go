@@ -158,7 +158,11 @@ func enrichStorageHealth(ctx context.Context, graph *model.Graph, nodes map[stri
 		node.Attributes["storage_redundancy"] = topology.profile
 		node.Attributes["storage_members"] = strconv.Itoa(topology.expected)
 		matched, totalMatched := matchPoolTopology(topology, slots)
-		completeMembership := totalMatched == topology.expected && len(topology.members) == topology.expected
+		completeMembership := totalMatched == topology.expected && len(topology.members) == topology.expected &&
+			topology.expected > 0 && probeCtx.Err() == nil
+		if completeMembership && (volume.filesystem != "btrfs" || topology.health != "degraded") {
+			node.Attributes[model.PoolMembershipObservedAtAttribute] = graph.CollectedAt
+		}
 		for i, member := range topology.members {
 			slot := matched[i]
 			if slot.name == "" {
@@ -184,7 +188,7 @@ func enrichStorageHealth(ctx context.Context, graph *model.Graph, nodes map[stri
 			topologyEdges = append(topologyEdges, model.Edge{
 				From: node.ID, To: memberID, Relation: "pool_member", Confidence: "observed",
 				Evidence: []model.Evidence{{
-					Source: "Native filesystem topology", ObservedAt: graph.CollectedAt,
+					Source: model.NativePoolTopologyEvidenceSource, ObservedAt: graph.CollectedAt,
 					Detail: "Native filesystem membership matched the Unraid pool slot.",
 				}},
 			})

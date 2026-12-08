@@ -158,7 +158,7 @@ const vmEvidence = new Map([
 
 const coverageStatus = {
   complete: msg('complete'), partial: msg('partial'), unavailable: msg('unavailable'),
-  demo: msg('demo'), unknown: msg('unknown'),
+  demo: msg('demo'), stale: msg('stale'), unknown: msg('unknown'),
 };
 
 const coverageSubject = {

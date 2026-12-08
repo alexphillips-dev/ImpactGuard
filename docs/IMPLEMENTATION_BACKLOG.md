@@ -85,6 +85,7 @@
 - [x] Publish generation-matched source caches and retain fresh direct storage evidence during a shares-only failure.
 - [x] One capture request per native page load, manual refresh, server rate limiting, and separate privileged capture and unprivileged analysis processes.
 - [x] Coalesce native lifecycle, Mover, workload, configuration, device and network events, reuse unaffected verified sources, and expose updated captures through an authenticated activity feed.
+- [x] Supervise foreground and background captures with a process deadline and preserve history warnings and rate limiting through the native task queue.
 - **Accept:** simulated collector timeout leaves last-good data intact and flags it stale.
 
 ## Phase 2: preflight / scenario engine
@@ -117,6 +118,7 @@
 - [ ] Calibrate severity with user-selected criticality and scenario; keep transparent non-probability language.
 - [ ] Always show unknown coverage and changed-since-capture badge.
 - [x] Display capture freshness and collection coverage independently. Scope preflight coverage and unknown risk to the selected component and scenario.
+- [x] Require current scoped evidence for live conclusions and treat optional GraphQL enrichment independently of dependency coverage.
 - **Accept:** no 'safe' verdict when critical collector source unavailable.
 
 ### IG-013 — Export/share offline plan (read-only)
@@ -136,6 +138,7 @@
 - [x] Classify semantic resource and edge changes, ignore transient state, and suppress removals after incomplete captures.
 - [x] Compare saved boot-local captures in the authenticated WebGUI and display coverage-related limits on removal claims.
 - [x] Detect removal of Docker-owned port and mount configuration when Docker coverage is current across both captures.
+- [x] Compare pool members using a complete census for the same pool and exclude runtime path verification from configuration changes.
 - [ ] Detect named-pool migration and Docker image/digest, mount and network changes.
 - **Accept:** deterministic cross-order diff, no spurious change on collector order.
 
@@ -186,6 +189,7 @@
 - [x] Dedicated Diagnostics tab with preview, local JSON download, and a browser-only fallback.
 - [x] Group the support file preview, metadata, and download. Keep refresh and browser activity in the sanitized export.
 - [x] Invalidate the cached Diagnostics summary after a capture and reload it when Diagnostics is next opened.
+- [x] Bind Diagnostics to the accepted capture, include pool members in sanitized counts, and preserve keyboard focus through map and inspector redraws.
 - [x] Show detailed data coverage in Diagnostics with a grouped system summary and a local snapshot status fallback.
 - [x] Allowlisted runtime and inventory summaries, bounded refresh evidence, and recent browser operation outcomes.
 - [x] Validate hostile inputs, empty and partial inventories, authentication boundaries, and real download redaction.

@@ -2,8 +2,13 @@ package main
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
@@ -104,6 +109,102 @@ func TestRuntimeRefreshRejectsSymlinkSnapshot(t *testing.T) {
 	}
 	if raw, err := os.ReadFile(target); err != nil || string(raw) != "unchanged" {
 		t.Fatalf("symlink target changed: %v", err)
+	}
+}
+
+func TestCaptureWorkerScopeFrame(t *testing.T) {
+	scope := inventory.Scope{Storage: true, DockerIDs: []string{strings.Repeat("a", 64)}, LibvirtNames: []string{"fixture VM"}}
+	wire, err := json.Marshal(scope)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := readCaptureScope(strings.NewReader(string(wire)))
+	if err != nil || !reflect.DeepEqual(got, scope) {
+		t.Fatalf("scope did not round-trip: %+v, %v", got, err)
+	}
+	for _, raw := range []string{`null`, `{"Path":"/tmp"}`, `{} {}`, `{"LibvirtNames":[""]}`, strings.Repeat(" ", captureScopeLimit+1)} {
+		if _, err := readCaptureScope(strings.NewReader(raw)); err == nil {
+			t.Fatal("accepted an invalid scope frame")
+		}
+	}
+}
+
+func writeProcessFixture(t *testing.T, script string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "fixture")
+	if err := os.WriteFile(path, []byte("#!/bin/bash\nset -eu\n"+script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func TestCaptureWorkerPreservesFixedResponse(t *testing.T) {
+	for _, tc := range []struct {
+		wire   string
+		status int
+		body   string
+	}{
+		{"200\n\n{\"status\":\"ok\",\"warning\":\"history fixture\"}\n", 200, `{"status":"ok","warning":"history fixture"}`},
+		{"429\n\n{\"error\":\"fixture busy\"}\n", 429, `{"error":"fixture busy"}`},
+		{"202\n\n{}\n", 503, captureUnavailable},
+		{"200\n\ninvalid\n", 503, captureUnavailable},
+	} {
+		path := writeProcessFixture(t, "cat >/dev/null\nprintf '%b' "+fmt.Sprintf("%q", tc.wire))
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		status, body := runCaptureProcess(ctx, path, fullCaptureScope())
+		cancel()
+		if status != tc.status || body != tc.body {
+			t.Errorf("capture response = %d %s, want %d %s", status, body, tc.status, tc.body)
+		}
+	}
+}
+
+func TestCaptureProcessCancellationReleasesWorkerLock(t *testing.T) {
+	dir := t.TempDir()
+	lockPath, ready := filepath.Join(dir, "capture.lock"), filepath.Join(dir, "worker-ready")
+	script := fmt.Sprintf("exec 9>>%q\nflock -xn 9\ntouch %q\nsleep 30\n", lockPath, ready)
+	path := writeProcessFixture(t, script)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	done := make(chan int, 1)
+	go func() {
+		status, _ := runCaptureProcess(ctx, path, fullCaptureScope())
+		done <- status
+	}()
+	waitForCaptureProcess(t, func() bool {
+		_, err := os.Stat(ready)
+		return err == nil
+	})
+	lock, err := os.OpenFile(lockPath, os.O_RDWR, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Close()
+	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); !errors.Is(err, syscall.EWOULDBLOCK) {
+		t.Fatalf("fixture did not hold the worker lock: %v", err)
+	}
+	cancel()
+	select {
+	case status := <-done:
+		if status != 503 {
+			t.Fatalf("cancelled worker returned %d", status)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("supervisor waited on a stalled capture")
+	}
+	waitForCaptureProcess(t, func() bool {
+		return syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) == nil
+	})
+}
+
+func waitForCaptureProcess(t *testing.T, ready func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(3 * time.Second)
+	for !ready() {
+		if time.Now().After(deadline) {
+			t.Fatal("capture process did not reach fixture state")
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 }
 

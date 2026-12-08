@@ -113,9 +113,8 @@ func scopeLinks(graph model.Graph, wanted map[string]bool) []scopeLink {
 			continue
 		}
 		relation := edge.Relation
-		workloadNetwork := (kinds[edge.From] == "container" || kinds[edge.From] == "vm") && kinds[edge.To] == "network"
-		if workloadNetwork && (relation == "attached_to" || relation == "configured_for") {
-			relation = "network_membership"
+		if model.IsWorkloadNetworkMembership(relation, kinds[edge.From], kinds[edge.To]) {
+			relation = model.WorkloadNetworkMembershipRelation
 		} else if relation == "configured_for" {
 			continue
 		}
@@ -242,11 +241,11 @@ func assessCurrentScope(scopeID string, graph model.Graph, report analysis.Repor
 	if graph.Origin == "synthetic-demo" && len(catalog.Records) == 0 {
 		return assess(scopeID, catalog, now)
 	}
-	if !freshObservation(graph.CollectedAt, now) {
+	if !analysis.ObservationCurrent(graph.CollectedAt, now) {
 		return "unknown", "Refresh stale inventory before comparing restore evidence with configuration."
 	}
 	for _, source := range report.RelevantCoverage {
-		if source.Stale || source.ObservedAt != "" && !freshObservation(source.ObservedAt, now) {
+		if source.Stale || source.ObservedAt != "" && !analysis.ObservationCurrent(source.ObservedAt, now) {
 			return "unknown", "Refresh stale inventory before comparing restore evidence with configuration."
 		}
 	}
@@ -254,11 +253,6 @@ func assessCurrentScope(scopeID string, graph model.Graph, report analysis.Repor
 		return "unknown", "This report contains only part of the affected inventory. Confirm the full recovery scope before validating a backup."
 	}
 	return assess(scopeID, catalog, now)
-}
-
-func freshObservation(when string, now time.Time) bool {
-	at, err := time.Parse(time.RFC3339, when)
-	return err == nil && !at.After(now) && now.Sub(at) < analysis.CaptureStaleAfter
 }
 
 func assess(scope string, catalog Catalog, now time.Time) (string, string) {

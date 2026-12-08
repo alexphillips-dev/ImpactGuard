@@ -203,7 +203,7 @@ test('native activity refreshes new captures without changing a pinned plan and 
   const backing = {...edge, from: files.id, to: pool.id, relation: 'hosted_on', confidence: 'inferred'};
   const membership = {...edge, from: pool.id, to: disk.id, relation: 'pool_member'};
   const mount = {...edge, from: app.id, to: files.id, relation: 'mounts'};
-  const graph = {...initialGraph, nodes: [pool, files, disk, app], edges: [backing, membership, mount]};
+  let graph = {...initialGraph, nodes: [pool, files, disk, app], edges: [backing, membership, mount]};
   const firstID = 'a'.repeat(64);
   let snapshotID = firstID;
   let mover = 'idle';
@@ -214,6 +214,9 @@ test('native activity refreshes new captures without changing a pinned plan and 
   let initialCaptures = 0;
   let queuedCaptures = 0;
   let taskPolls = 0;
+  let diagnosticReads = 0;
+  let historySnapshots = 1;
+  let rateLimited = false;
   const taskID = '123456789abcd';
   const html = nativePage(await readFile(new URL('index.html', assets), 'utf8'))
     .replace('data-activity-enabled=""', 'data-activity-enabled="true"')
@@ -248,15 +251,22 @@ test('native activity refreshes new captures without changing a pinned plan and 
         }
         if (url.searchParams.get('task') !== taskID) return json(response, {}, 404);
         taskPolls++;
-        if (taskPolls === 1) return json(response, {status: 'running'});
+        if (rateLimited) return json(response, {error: 'Inventory refresh is busy or rate-limited.'}, 429);
+        if (taskPolls === 1) return json(response, {status: 'running', task_id: taskID});
         snapshotID = 'c'.repeat(64);
-        return json(response, {status: 'done'});
+        return json(response, {status: 'done', task_id: taskID, warning: 'Inventory refreshed. The history copy could not be saved.'});
       case 'activity':
         return json(response, {snapshot_id: snapshotID, mover, pending_storage: pending, refreshing: pending});
       case 'graph':
         return json(response, {...graph, snapshot_id: snapshotID}, 200, headers);
       case 'status':
         return json(response, {snapshot_id: snapshotID, freshness: 'fresh', collected_at: capture, coverage}, 200, headers);
+      case 'diagnostics':
+        diagnosticReads++;
+        return json(response, {...diagnosticSummary,
+          inventory: {...diagnosticSummary.inventory, relations: {pool_member: 1}},
+          history: {state: 'available', snapshots: historySnapshots, unavailable: 0},
+        });
       case 'impact':
         return json(response, {selected: pool, scenario: 'failure', snapshot_id: snapshotID, impacts: []}, 200, headers);
       case 'planner': {
@@ -297,6 +307,10 @@ test('native activity refreshes new captures without changing a pinned plan and 
   await cdp('Emulation.setDeviceMetricsOverride', {width: 1440, height: 1000, deviceScaleFactor: 1, mobile: false});
   await cdp('Page.navigate', {url: `http://127.0.0.1:${server.address().port}/`});
   await until(async () => streams.size > 0 && initialCaptures === 1 && (await text('node-count')) === '4', 'Native workspace did not start');
+  await click('#diagnostics-tab');
+  await until(async () => (await text('diagnostic-status')).includes('ready'), 'Initial diagnostics did not load');
+  assert.match(await text('diagnostic-history'), /1 snapshot/);
+  assert.deepEqual(JSON.parse(await text('diagnostic-preview')).server.inventory.relations, {pool_member: 1});
   await click('#planner-tab');
   await click('[data-planner-action=offline_pool]');
   await until(async () => (await text('planner-summary')).includes('1 path with verified file impact'), 'Initial storage proof missing');
@@ -308,14 +322,21 @@ test('native activity refreshes new captures without changing a pinned plan and 
   assert.match(await text('native-activity-status'), /Mover is active/);
   mover = 'idle';
   pending = false;
+  historySnapshots = 2;
   snapshotID = 'b'.repeat(64);
   signal();
   await until(async () => (await text('planner-status')).includes('A newer snapshot is available'), 'New capture displaced or failed to reach the pinned plan');
+  const previousDiagnostics = diagnosticReads;
+  await click('#diagnostics-tab');
+  await until(async () => (await text('diagnostic-history')).includes('2 snapshots'), 'Diagnostics did not reload after the native capture changed');
+  assert.equal(diagnosticReads, previousDiagnostics + 1);
+  await click('#planner-tab');
   await click('#planner-latest');
   await until(async () => (await text('planner-status')).includes('Simulation updated'), 'Planner did not rebase');
   await click('#refresh');
   await until(async () => (await text('refresh-status')).includes('queued in the Unraid task tray'), 'Native queue status was not displayed');
   await until(async () => taskPolls >= 2 && (await text('planner-status')).includes('A newer snapshot is available'), 'Completed tray task did not offer the updated capture');
+  await until(async () => (await text('refresh-status')).includes('history copy could not be saved'), 'Native task lost the capture warning');
   await click('#planner-latest');
   await until(async () => (await text('planner-status')).includes('Simulation updated'), 'Planner did not accept the tray capture');
   await evaluate(`{
@@ -330,12 +351,50 @@ test('native activity refreshes new captures without changing a pinned plan and 
   await click('#planner-reset');
   await click('[data-planner-action=fail_disk]');
   await until(async () => (await text('planner-summary')).includes('expected to make the pool unavailable'), 'Planner omitted the pool-loss forecast');
+  assert.match(await text('planner-summary'), /3 potentially affected components/);
   assert.match(await text('planner-summary'), /1 path with verified file impact/);
   const appCard = '#planner-network-plot [data-node-id="container:app"]';
   assert.equal(await evaluate(`document.querySelector(${JSON.stringify(appCard)}).dataset.simulationState`), 'partial');
   await evaluate(`document.querySelector(${JSON.stringify(appCard)}).dispatchEvent(new MouseEvent('click', {bubbles: true}))`);
   assert.match(await text('planner-map-evidence'), /Storage file verification.*\/mnt\/user\/example\/files.*Files found only on this pool2/s);
-  assert.equal(queuedCaptures, 1);
+  rateLimited = true;
+  await click('#refresh');
+  await until(async () => (await text('refresh-status')).includes('busy or rate-limited. Showing the latest saved capture'), 'Native task lost the rate-limit outcome');
+  assert.equal(queuedCaptures, 2);
+  await click('#diagnostics-tab');
+  await until(async () => (await text('diagnostic-status')).includes('ready'), 'Diagnostics did not reload after refresh');
+  const refreshOperations = JSON.parse(await text('diagnostic-preview')).browser.operations.filter(item => item.operation === 'refresh');
+  assert.deepEqual(refreshOperations.map(({outcome, http_status: status}) => [outcome, status]), [['ok', 200], ['warning', 200], ['http_error', 429]]);
+
+  await click('#explorer-tab');
+  const focusOn = (selector) => evaluate(`{
+    const control = document.querySelector(${JSON.stringify(selector)});
+    control.focus();
+    window.originalMapControl = control;
+  }`);
+  async function verifyMapFocus(id, expected) {
+    snapshotID = id.repeat(64);
+    signal();
+    await until(async () => evaluate(`!window.originalMapControl.isConnected && document.activeElement.matches(${JSON.stringify(expected)})`),
+      'The asynchronous capture replaced a focused control without restoring its focus');
+  }
+  const poolCard = '#network-plot [data-node-id="pool:cache"]';
+  const backingArrow = '#network-plot [data-edge-from="path:files"][data-edge-to="pool:cache"]';
+  await focusOn(backingArrow);
+  await verifyMapFocus('d', backingArrow);
+  await evaluate(`document.querySelector(${JSON.stringify(poolCard)}).dispatchEvent(new MouseEvent('click', {bubbles: true}))`);
+  const inspectorLink = '#map-evidence [data-evidence-peer="path:files"]';
+  await focusOn(inspectorLink);
+  await verifyMapFocus('e', inspectorLink);
+  await click('[data-map-mode=overview]');
+  const overviewRow = '#map-overview-rows [data-overview-node="path:files"]';
+  await focusOn(overviewRow);
+  await verifyMapFocus('f', overviewRow);
+  await click('[data-map-mode=diagram]');
+  await focusOn(backingArrow);
+  graph = {...graph, edges: graph.edges.filter(item => item !== backing)};
+  await verifyMapFocus('1', poolCard);
+
   assert.equal(initialCaptures, 1, 'Change events should not initiate browser captures');
   assert.deepEqual(runtimeErrors, []);
 });
@@ -1824,7 +1883,7 @@ test('Planner previews one action on a pinned capture and keeps the evidence and
   assert.equal(await read(`${arrow(poolBacking)} .map-simulation-glyph text`), '◐');
   assert.equal(await available(`${arrow(poolBacking)} .edge-break-tail`), false);
   assert.equal(await attribute(card(container.id), 'data-simulation-state'), 'partial');
-  assert.match(await read('#planner-summary'), /1 component with uncertain impact.*1 path with verified file impact/s);
+  assert.match(await read('#planner-summary'), /2 potentially affected components.*1 component with uncertain impact.*1 path with verified file impact/s);
   await click(arrow(poolBacking));
   const expectedCounts = [
     ['Files found only on this pool', '3'],

@@ -10,6 +10,38 @@ import (
 
 const CaptureStaleAfter = 15 * time.Minute
 
+// ObservationCurrent uses the same age and clock bounds for current assessments.
+func ObservationCurrent(when string, now time.Time) bool {
+	at, err := time.Parse(time.RFC3339, when)
+	return err == nil && !at.After(now) && now.Sub(at) < CaptureStaleAfter
+}
+
+func snapshotReference(g model.Graph) time.Time {
+	captured, err := time.Parse(time.RFC3339, g.CollectedAt)
+	if err != nil {
+		return time.Time{}
+	}
+	reference := captured
+	for _, row := range g.Coverage {
+		if row.Stale || row.Source == "unraid-api" || (row.Status != "complete" && row.Status != "partial") {
+			continue
+		}
+		// Source collection can finish after the generation's start time.
+		if observed, err := time.Parse(time.RFC3339, row.ObservedAt); err == nil &&
+			observed.After(reference) && observed.Sub(captured) < CaptureStaleAfter {
+			reference = observed
+		}
+	}
+	return reference
+}
+
+func assessmentReference(g model.Graph, now time.Time) time.Time {
+	if now.IsZero() || g.Origin == "synthetic-demo" {
+		return snapshotReference(g)
+	}
+	return now
+}
+
 type coverageScope struct {
 	sources               map[string]bool // true for sources expected in a native host capture
 	all                   bool
@@ -65,7 +97,11 @@ func (s *coverageScope) includeNode(node model.Node) {
 
 func (s coverageScope) includes(source string) bool {
 	_, inScope := s.sources[source]
-	if source == "docker-templates" {
+	switch source {
+	case "unraid-api":
+		// These observations enrich status; they do not discover dependencies.
+		return false
+	case "docker-templates":
 		// Template-only coverage is relevant to saved configuration.
 		return inScope
 	}
@@ -104,9 +140,14 @@ func coverageQuality(coverage model.Coverage, origin string) int {
 	return coverageCurrent
 }
 
-func coverageBySource(graph model.Graph) map[string]model.Coverage {
+func coverageBySource(graph model.Graph, reference time.Time) map[string]model.Coverage {
 	bySource := make(map[string]model.Coverage, len(graph.Coverage))
+	captureExpired := !reference.IsZero() && !ObservationCurrent(graph.CollectedAt, reference)
 	for _, source := range graph.Coverage {
+		if !reference.IsZero() && coverageQuality(source, graph.Origin) <= coveragePartial &&
+			(captureExpired || source.ObservedAt != "" && !ObservationCurrent(source.ObservedAt, reference)) {
+			source.Stale = true
+		}
 		existing, exists := bySource[source.Source]
 		if !exists || compareSourceCoverage(source, existing, graph.Origin) > 0 {
 			bySource[source.Source] = source

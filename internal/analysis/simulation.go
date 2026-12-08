@@ -62,14 +62,23 @@ func Simulate(g model.Graph, selectedID, action string) (Simulation, error) {
 // SimulateWithStorageVerification allows the caller to omit file checks when
 // the capture is too old to use its recorded observations.
 func SimulateWithStorageVerification(g model.Graph, selectedID, action string, includeStorageVerification bool) (Simulation, error) {
+	return SimulateAt(g, selectedID, action, time.Time{}, includeStorageVerification)
+}
+
+// SimulateAt applies the current freshness limits to a simulation over a pinned graph.
+// A zero time evaluates the graph as of capture.
+func SimulateAt(g model.Graph, selectedID, action string, now time.Time, includeStorageVerification bool) (Simulation, error) {
 	definition, supported := simulationActions[action]
 	if !supported {
 		return Simulation{}, fmt.Errorf("unsupported simulation action %q", action)
 	}
+	reference := assessmentReference(g, now)
+	coverage := coverageBySource(g, reference)
+	includeStorageVerification = includeStorageVerification && ObservationCurrent(g.CollectedAt, reference)
 	assessment := ""
 	var assessedPool string
 	if definition.kind == "disk" {
-		assessment, assessedPool = assessSimulationStorage(g, selectedID, action, includeStorageVerification)
+		assessment, assessedPool = assessSimulationStorage(g, coverage, selectedID, action, includeStorageVerification)
 	}
 	if assessment == "pool_expected_available" {
 		// A supported redundant layout can tolerate the selected member
@@ -79,7 +88,7 @@ func SimulateWithStorageVerification(g model.Graph, selectedID, action string, i
 			return edge.From == assessedPool && edge.To == selectedID && edge.Relation == "pool_member"
 		})
 	}
-	report, trace, err := analyze(g, selectedID, definition.scenario)
+	report, trace, err := analyze(g, selectedID, definition.scenario, coverage)
 	if err != nil {
 		return Simulation{}, err
 	}
@@ -100,7 +109,7 @@ func SimulateWithStorageVerification(g model.Graph, selectedID, action string, i
 		lostPool = assessedPool
 	}
 	if includeStorageVerification && lostPool != "" {
-		verifiedPaths = poolPathVerifications(g, trace.incoming[lostPool], lostPool)
+		verifiedPaths = poolPathVerifications(g, coverage["storage-path-resolution"], trace.incoming[lostPool], lostPool)
 		for _, path := range verifiedPaths {
 			simulation.StorageVerification = append(simulation.StorageVerification, path)
 		}
@@ -190,18 +199,15 @@ func isInferredPoolBacking(edge *model.Edge) bool {
 	return edge.Relation == "hosted_on" && edge.Confidence == "inferred"
 }
 
-func freshStorageObservation(g model.Graph, sourceName string) (time.Time, bool) {
-	source := coverageBySource(g)[sourceName]
-	capturedAt, captureErr := time.Parse(time.RFC3339, g.CollectedAt)
+func freshStorageObservation(source model.Coverage) (time.Time, bool) {
 	observedAt, err := time.Parse(time.RFC3339, source.ObservedAt)
-	if captureErr != nil || err != nil || capturedAt.Sub(observedAt) >= CaptureStaleAfter || observedAt.Sub(capturedAt) >= CaptureStaleAfter ||
-		source.Stale || (source.Status != "complete" && source.Status != "partial") {
+	if err != nil || source.Stale || (source.Status != "complete" && source.Status != "partial") {
 		return time.Time{}, false
 	}
 	return observedAt, true
 }
 
-func assessSimulationStorage(g model.Graph, selectedID, action string, include bool) (string, string) {
+func assessSimulationStorage(g model.Graph, coverage map[string]model.Coverage, selectedID, action string, include bool) (string, string) {
 	var selected model.Node
 	for _, node := range g.Nodes {
 		if node.ID == selectedID {
@@ -220,8 +226,8 @@ func assessSimulationStorage(g model.Graph, selectedID, action string, include b
 	if !include || action != "fail_disk" {
 		return unknownAssessment, ""
 	}
-	storageTime, current := freshStorageObservation(g, "unraid-storage")
-	pathTime, pathCurrent := freshStorageObservation(g, "storage-path-resolution")
+	storageTime, current := freshStorageObservation(coverage["unraid-storage"])
+	pathTime, pathCurrent := freshStorageObservation(coverage["storage-path-resolution"])
 	observed, err := time.Parse(time.RFC3339, selected.Attributes["storage_topology_observed_at"])
 	if !current || !pathCurrent || err != nil || !observed.Equal(storageTime) || !observed.Equal(pathTime) {
 		return unknownAssessment, ""
@@ -268,11 +274,11 @@ func assessSimulationStorage(g model.Graph, selectedID, action string, include b
 	return unknownAssessment, ""
 }
 
-func poolPathVerifications(g model.Graph, connections []*model.Edge, poolID string) map[string]PoolPathVerification {
+func poolPathVerifications(g model.Graph, pathCoverage model.Coverage, connections []*model.Edge, poolID string) map[string]PoolPathVerification {
 	if len(connections) == 0 {
 		return nil
 	}
-	sourceObservedAt, current := freshStorageObservation(g, "storage-path-resolution")
+	sourceObservedAt, current := freshStorageObservation(pathCoverage)
 	if !current {
 		return nil
 	}

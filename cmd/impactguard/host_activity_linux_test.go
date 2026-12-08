@@ -5,9 +5,12 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
+	"path/filepath"
 	"slices"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -71,10 +74,11 @@ func TestSyntheticActivityPublishesScopedMoverAndManualTransitions(t *testing.T)
 	listener := make(chan func(hostevents.Event), 1)
 	captures := make(chan inventory.Scope, 3)
 	surfaces := make(chan string, 8)
+	readyStatus := make(chan activityFile, 1)
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		observeHostActivity(ctx, dir, inventory.Providers{}, activityRuntime{
+		_ = observeHostActivity(ctx, dir, activityRuntime{
 			observe: func(_ context.Context, emit func(hostevents.Event)) func() {
 				listener <- emit
 				return func() {}
@@ -86,12 +90,16 @@ func TestSyntheticActivityPublishesScopedMoverAndManualTransitions(t *testing.T)
 				return hostevents.Mover{State: "idle", Phase: "idle"}
 			},
 			mount: func() ([32]byte, bool) { return [32]byte{1}, true },
-			refresh: func(_ context.Context, _ string, _ inventory.Providers, scope inventory.Scope) (int, string) {
+			ready: func() error {
+				readyStatus <- readActivity(dir)
+				return nil
+			},
+			refresh: func(_ context.Context, scope inventory.Scope) int {
 				captures <- scope
 				if publish(start, "healthy") != nil {
-					return 503, ""
+					return 503
 				}
-				return 200, ""
+				return 200
 			},
 			surface: func(_ context.Context, name string, args ...string) {
 				event := name
@@ -104,6 +112,14 @@ func TestSyntheticActivityPublishesScopedMoverAndManualTransitions(t *testing.T)
 		})
 	}()
 	emit := <-listener
+	select {
+	case status := <-readyStatus:
+		if status.Watcher != "active" || status.UpdatedAt == "" {
+			t.Fatalf("watcher signalled before publishing its initial heartbeat: %+v", status)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("watcher did not acknowledge readiness")
+	}
 	waitFor := func(check func(activityFile) bool) activityFile {
 		t.Helper()
 		deadline := time.Now().Add(2 * time.Second)
@@ -166,4 +182,63 @@ func TestSyntheticActivityPublishesScopedMoverAndManualTransitions(t *testing.T)
 	case <-time.After(time.Second):
 		t.Fatal("activity watcher did not stop")
 	}
+}
+
+func TestWatcherLaunchRequiresReadiness(t *testing.T) {
+	for _, tc := range []struct {
+		name, script string
+		timeout      time.Duration
+		ready        bool
+	}{
+		{"ready", "printf R >&3", time.Second, true},
+		{"early exit", "exit 1", time.Second, false},
+		{"unexpected acknowledgement", "printf X >&3", time.Second, false},
+		{"timeout", "exec sleep 10", 100 * time.Millisecond, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			started := time.Now()
+			err := startWatcherProcess(writeProcessFixture(t, tc.script), tc.timeout)
+			if (err == nil) != tc.ready || time.Since(started) > tc.timeout+time.Second {
+				t.Fatalf("launcher returned %v after %s", err, time.Since(started))
+			}
+		})
+	}
+}
+
+func TestWatcherDoesNotSignalReadinessWhenInitialStatusCannotPublish(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "missing")
+	err := observeHostActivity(context.Background(), dir, activityRuntime{
+		observe: func(context.Context, func(hostevents.Event)) func() { return func() {} },
+		mover:   func() hostevents.Mover { return hostevents.Mover{State: "idle"} },
+		mount:   func() ([32]byte, bool) { return [32]byte{}, false },
+		ready: func() error {
+			t.Fatal("watcher acknowledged readiness without a valid status file")
+			return nil
+		},
+		interval: time.Second,
+	})
+	if err == nil {
+		t.Fatal("watcher launch succeeded without a status file")
+	}
+}
+
+func TestWatcherReadinessFailureStopsSubprocesses(t *testing.T) {
+	dir := t.TempDir()
+	lockPath := filepath.Join(dir, "event-stream.lock")
+	started := filepath.Join(dir, "subprocess-started")
+	script := fmt.Sprintf("(exec 9>>%q; flock -xn 9; touch %q; exec sleep 30) &\nwait\n", lockPath, started)
+	if err := startWatcherProcess(writeProcessFixture(t, script), 750*time.Millisecond); err == nil {
+		t.Fatal("watcher started without acknowledgement")
+	}
+	if _, err := os.Stat(started); err != nil {
+		t.Fatalf("fixture subprocess did not start: %v", err)
+	}
+	lock, err := os.Open(lockPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Close()
+	waitForCaptureProcess(t, func() bool {
+		return syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) == nil
+	})
 }

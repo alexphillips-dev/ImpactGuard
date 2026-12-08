@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<PLUGIN name="impactguard" author="alexphillips-dev" version="2026.12.08.34" launch="ImpactGuard" icon="impactguard.png" min="7.2.9" pluginURL="https://raw.githubusercontent.com/alexphillips-dev/ImpactGuard/dev/impactguard.plg" support="https://github.com/alexphillips-dev/ImpactGuard">
+<PLUGIN name="impactguard" author="alexphillips-dev" version="2026.12.08.35" launch="ImpactGuard" icon="impactguard.png" min="7.2.9" pluginURL="https://raw.githubusercontent.com/alexphillips-dev/ImpactGuard/dev/impactguard.plg" support="https://github.com/alexphillips-dev/ImpactGuard">
   <CHANGES>
-### 2026.12.08.34
+### 2026.12.08.35
 - Development preview of the read-only ImpactGuard WebGUI plugin.
   </CHANGES>
 
@@ -23,7 +23,7 @@ for path in /boot/config/plugins/impactguard /usr/local/libexec/impactguard "$we
         exit 1
     fi
 done
-archive=/boot/config/plugins/impactguard/impactguard-2026.12.08.34-x86_64-1.txz
+archive=/boot/config/plugins/impactguard/impactguard-2026.12.08.35-x86_64-1.txz
 if [[ -L $archive || ( -e $archive && ! -f $archive ) ]]; then
     printf '%s\n' 'ImpactGuard archive cache path is not an ordinary file.' >&2
     exit 1
@@ -31,9 +31,9 @@ fi
     ]]></INLINE>
   </FILE>
 
-  <FILE Name="/boot/config/plugins/impactguard/impactguard-2026.12.08.34-x86_64-1.txz">
-    <URL>https://raw.githubusercontent.com/alexphillips-dev/ImpactGuard/dev/archive/impactguard-2026.12.08.34-x86_64-1.txz</URL>
-    <SHA256>5e28fd0700a065e32bfa0d497c385f3a747005f1e1483372484eccaf4a18f679</SHA256>
+  <FILE Name="/boot/config/plugins/impactguard/impactguard-2026.12.08.35-x86_64-1.txz">
+    <URL>https://raw.githubusercontent.com/alexphillips-dev/ImpactGuard/dev/archive/impactguard-2026.12.08.35-x86_64-1.txz</URL>
+    <SHA256>7c9bbd7369b53255b0fdb3d76e130713b9c1d4fa032d4f58a4cc143f3277e104</SHA256>
   </FILE>
 
   <FILE Run="/bin/bash">
@@ -43,9 +43,10 @@ export PATH=/usr/bin:/usr/sbin:/bin:/sbin
 unset ROOT
 umask 077
 cache=/boot/config/plugins/impactguard
-package=impactguard-2026.12.08.34-x86_64-1
+runtime=/run/impactguard
+package=impactguard-2026.12.08.35-x86_64-1
 archive=$cache/$package.txz
-expected=5e28fd0700a065e32bfa0d497c385f3a747005f1e1483372484eccaf4a18f679
+expected=7c9bbd7369b53255b0fdb3d76e130713b9c1d4fa032d4f58a4cc143f3277e104
 package_pattern='^impactguard-[0-9]{4}\.[0-9]{2}\.[0-9]{2}\.[0-9]{2}-x86_64-1$'
 exec 8<"$cache"
 if ! flock -x -w 30 8; then
@@ -90,31 +91,59 @@ pending=$(mktemp "$cache/.checksum.XXXXXXXX")
 trap 'rm -f -- "$pending"' EXIT
 printf '%s\n' "$expected" > "$pending"
 
+# Capture uses a non-blocking flock. Hold its lock through activation and
+# rollback, including when a timed-out worker remains blocked in the kernel.
+if [[ ! -e $runtime && ! -L $runtime ]]; then
+    mkdir -m 0700 -- "$runtime" || [[ -d $runtime && ! -L $runtime ]]
+fi
+lock=$runtime/capture.lock
+if [[ ! -d $runtime || -L $runtime || $(stat -c '%u:%g:%a' -- "$runtime") != '0:0:700' ||
+    -L $lock || ( -e $lock && ( ! -f $lock || $(stat -c '%u:%a:%s' -- "$lock") != '0:600:0' ) ) ]]; then
+    printf '%s\n' 'ImpactGuard inventory lock or runtime directory is unsafe.' >&2
+    exit 1
+fi
+exec 9>>"$lock"
+if ! flock -x -w 5 9; then
+    printf '%s\n' 'Wait for the active ImpactGuard collection to finish before updating.' >&2
+    exit 1
+fi
+
 watch=/usr/local/emhttp/plugins/impactguard/scripts/impactguard-watch
 if [[ -e $watch || -L $watch ]]; then
-    if [[ ! -x $watch || -L $watch || $(realpath -- "$watch") != "$watch" ]] || ! "$watch" stop 8>&-; then
+    if [[ ! -x $watch || -L $watch || $(realpath -- "$watch") != "$watch" ]] || ! "$watch" stop 8>&- 9>&-; then
         printf '%s\n' 'ImpactGuard could not stop the previous inventory watcher.' >&2
         exit 1
     fi
 fi
-if ! /sbin/upgradepkg --install-new --reinstall "$archive" 8>&- ||
-    [[ ! -x /usr/local/libexec/impactguard/impactguard || ! -f /usr/local/emhttp/plugins/impactguard/ImpactGuard.page ]] ||
-    [[ ! -x $watch || -L $watch ]] ||
-    ! mv -fT -- "$pending" "$archive.sha256"; then
+watch_attempted=false
+activate() {
+    /sbin/upgradepkg --install-new --reinstall "$archive" 8>&- 9>&- &&
+        [[ -x /usr/local/libexec/impactguard/impactguard && -f /usr/local/emhttp/plugins/impactguard/ImpactGuard.page ]] &&
+        [[ -x $watch && ! -L $watch ]] &&
+        { watch_attempted=true; "$watch" start 8>&- 9>&-; } &&
+        mv -fT -- "$pending" "$archive.sha256"
+}
+if ! activate; then
     printf '%s\n' 'ImpactGuard package activation failed.' >&2
+    if [[ $watch_attempted == true ]] && ! "$watch" stop 8>&- 9>&-; then
+        printf '%s\n' 'ImpactGuard could not stop the new watcher before rollback.' >&2
+        exit 1
+    fi
     if [[ -n ${previous_archive:-} ]]; then
-        if /sbin/upgradepkg --install-new --reinstall "$previous_archive" 8>&-; then
+        if /sbin/upgradepkg --install-new --reinstall "$previous_archive" 8>&- 9>&-; then
             printf '%s\n' 'Restored the previous ImpactGuard package.'
-            if [[ -x $watch && ! -L $watch ]]; then "$watch" start 8>&-; fi
+            if [[ -e $watch || -L $watch ]] && { [[ ! -x $watch || -L $watch ]] || ! "$watch" start 8>&- 9>&-; }; then
+                printf '%s\n' 'ImpactGuard restored the package but could not restart its watcher.' >&2
+            fi
         else
             printf '%s\n' 'ImpactGuard rollback failed. See the Plugins tab for the installation log.' >&2
         fi
     elif [[ -z $previous && -f /var/lib/pkgtools/packages/$package ]]; then
-        /sbin/removepkg "$package" 8>&- || true
+        /sbin/removepkg "$package" 8>&- 9>&- || true
     fi
     exit 1
 fi
-"$watch" start 8>&-
+exec 9>&-
 
 # Use the most recent valid previous cache on a boot reinstall, when there is no previous package record.
 retained=$previous
@@ -149,7 +178,7 @@ set -euo pipefail
 export PATH=/usr/bin:/usr/sbin:/bin:/sbin
 unset ROOT
 umask 077
-package=impactguard-2026.12.08.34-x86_64-1
+package=impactguard-2026.12.08.35-x86_64-1
 cache=/boot/config/plugins/impactguard
 runtime=/run/impactguard
 record=/var/lib/pkgtools/packages/$package
@@ -175,13 +204,6 @@ verify_package_records() {
 }
 verify_package_records
 
-watch=/usr/local/emhttp/plugins/impactguard/scripts/impactguard-watch
-if [[ -f $record && ( -e $watch || -L $watch ) ]]; then
-    if [[ ! -x $watch || -L $watch || $(realpath -- "$watch") != "$watch" ]] || ! "$watch" stop 8>&-; then
-        printf '%s\n' 'ImpactGuard could not stop the inventory watcher before removal.' >&2
-        exit 1
-    fi
-fi
 if [[ -d $runtime && ! -L $runtime && $(stat -c '%u:%g:%a' -- "$runtime") == '0:0:700' ]]; then
     lock=$runtime/capture.lock
     if [[ ! -L $lock && ( ! -e $lock || -f $lock ) ]]; then
@@ -193,6 +215,14 @@ if [[ -d $runtime && ! -L $runtime && $(stat -c '%u:%g:%a' -- "$runtime") == '0:
         clean_runtime=true
         # Recheck after waiting for an active capture, before removing anything.
         verify_package_records
+    fi
+fi
+
+watch=/usr/local/emhttp/plugins/impactguard/scripts/impactguard-watch
+if [[ -f $record && ( -e $watch || -L $watch ) ]]; then
+    if [[ ! -x $watch || -L $watch || $(realpath -- "$watch") != "$watch" ]] || ! "$watch" stop 8>&- 9>&-; then
+        printf '%s\n' 'ImpactGuard could not stop the inventory watcher before removal.' >&2
+        exit 1
     fi
 fi
 

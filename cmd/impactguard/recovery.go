@@ -24,7 +24,8 @@ func analyzeRecovery(args []string) error {
 	if err != nil {
 		return err
 	}
-	impact, err := analysis.Analyze(snapshot, *node, *scenario)
+	now := time.Now()
+	impact, err := analysis.AnalyzeAt(snapshot, *node, *scenario, now)
 	if err != nil {
 		return err
 	}
@@ -40,5 +41,5 @@ func analyzeRecovery(args []string) error {
 			return err
 		}
 	}
-	return json.NewEncoder(os.Stdout).Encode(recovery.Build(snapshot, impact, catalog, time.Now()))
+	return json.NewEncoder(os.Stdout).Encode(recovery.Build(snapshot, impact, catalog, now))
 }

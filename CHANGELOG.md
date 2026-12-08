@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026.12.08.35 — Capture, evidence, and WebGUI reliability
+
+Capture workers have a bounded lifetime, upgrades verify watcher readiness, and the package gate scans the shipped Go executable. History, Planner, and recovery use the available evidence at the correct scope. The WebGUI preserves keyboard focus, refreshes Diagnostics with inventory changes, and relays native task outcomes. See the [release notes](docs/releases/2026.12.08.35.md).
+
 ## 2026.12.08.34 — Trace cache disk loss to Docker mounts
 
 Planner carries verified file placement through a cache disk failure that would take its pool offline. One-device Btrfs pools can establish the loss of their only member even when health counters are unavailable. See the [release notes](docs/releases/2026.12.08.34.md).

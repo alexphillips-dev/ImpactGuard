@@ -75,7 +75,10 @@ export async function finishNativeCapture(result, fetchTask, signal) {
   while (!signal.aborted) {
     const task = await fetchTask(result.task_id, signal);
     signal.throwIfAborted();
-    if (task?.status === 'done') return {status: 'ok'};
+    if (task?.task_id !== result.task_id) throw new TypeError('Unexpected native capture task.');
+    if (task.status === 'done') {
+      return {status: 'ok', ...(typeof task.warning === 'string' ? {warning: task.warning} : {})};
+    }
     if (!['queued', 'running'].includes(task?.status)) throw new Error('Native capture did not complete.');
     await new Promise(resolve => setTimeout(resolve, 1000));
   }

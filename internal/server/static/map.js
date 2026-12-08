@@ -324,6 +324,44 @@ export function createDependencyMap(root, {
     controls.get(id).push(control);
   }
 
+  function focusedMapControl() {
+    const focused = document.activeElement;
+    if (!focused || focused.closest('[hidden]')) return;
+    const {nodeId, edgeFrom, edgeTo, edgeRelation, confidence, inspectorFocus, overviewKind, overviewNode, impactId} = focused.dataset;
+    if (inspector.contains(focused)) return {surface: 'inspector', key: inspectorFocus};
+    if (overview.contains(focused)) {
+      if (overviewKind !== undefined) return {surface: 'overview', attribute: 'overviewKind', key: overviewKind};
+      if (overviewNode !== undefined) return {surface: 'overview', attribute: 'overviewNode', key: overviewNode};
+    }
+    if (impactPanel.contains(focused) && impactId !== undefined) return {surface: 'impact', key: impactId};
+    if (plot.contains(focused) || peerList.contains(focused) || relationshipList.contains(focused)) {
+      const key = nodeId ? `node:${nodeId}` : `edge:${edgeKey({from: edgeFrom, to: edgeTo, relation: edgeRelation, confidence})}`;
+      return {surface: 'topology', key};
+    }
+  }
+
+  function restoreMapControl(focus) {
+    if (!focus || document.activeElement !== document.body) return;
+    const match = (container, selector, attribute) => [...container.querySelectorAll(selector)]
+      .find(control => control.dataset[attribute] === focus.key);
+    let candidates;
+    switch (focus.surface) {
+    case 'inspector':
+      candidates = [match(evidence, '[data-inspector-focus]', 'inspectorFocus'), evidenceHeading];
+      break;
+    case 'overview':
+      candidates = [match(overview, '[data-overview-kind], [data-overview-node]', focus.attribute), overviewSearch];
+      break;
+    case 'impact':
+      candidates = [match(impactPanel, '[data-impact-id]', 'impactId'), controls.get(`node:${selection}`)?.[0]];
+      break;
+    default:
+      candidates = [controls.get(focus.key)?.[0], controls.get(`node:${selection}`)?.[0]];
+    }
+    candidates.push(modeButtons.find(control => control.getAttribute('aria-pressed') === 'true'));
+    candidates.find(control => control && !control.disabled && !control.closest('[hidden]'))?.focus({preventScroll: true});
+  }
+
   function syncInspection() {
     for (const [key, matches] of controls) {
       const pressed = inspection && (key === `${inspection.type}:${inspection.key}`
@@ -727,6 +765,7 @@ export function createDependencyMap(root, {
       const row = element('div');
       const value = element('dd');
       const control = button(nodeName(index.nodes.get(id)), () => inspect('node', id, true, edgeKey(edge)), 'component-button');
+      control.dataset.inspectorFocus = JSON.stringify(['endpoint', label, id]);
       control.dir = 'auto';
       value.append(control);
       row.append(element('dt', label), value);
@@ -749,6 +788,7 @@ export function createDependencyMap(root, {
       const confidence = confidenceOf(edge);
       const row = element('li');
       const control = button(undefined, () => inspect('edge', key, true), 'component-button map-evidence-link');
+      control.dataset.inspectorFocus = JSON.stringify(['edge', key]);
       control.dataset.evidencePeer = peer.id;
       control.dataset.evidenceRelation = edge.relation;
       control.setAttribute('aria-label', edgeName(edge));
@@ -802,12 +842,14 @@ export function createDependencyMap(root, {
         const label = node.kind === 'container' ? t('View saved template') : t('View installed container');
         const control = button(label, () => focusComponent(matches[0].id), 'component-button');
         control.dataset.focusTarget = matches[0].id;
+        control.dataset.inspectorFocus = JSON.stringify(['template', matches[0].id]);
         actions.append(control);
       }
     }
     if (node.id !== selection && canFocusComponent(node)) {
       const focus = button(focusLabel, () => focusComponent(node.id));
       focus.dataset.focusTarget = node.id;
+      focus.dataset.inspectorFocus = JSON.stringify(['focus', node.id]);
       actions.append(focus);
     }
     if (actions.children.length) content.append(actions);
@@ -860,7 +902,9 @@ export function createDependencyMap(root, {
       recorded += 1;
       if (projection.hidden.has(edge.from) || projection.hidden.has(edge.to)) continue;
       const step = element('li');
-      step.append(button(edgeName(edge), () => inspect('edge', key, true), 'component-button'));
+      const control = button(edgeName(edge), () => inspect('edge', key, true), 'component-button');
+      control.dataset.inspectorFocus = JSON.stringify(['hop', key]);
+      step.append(control);
       steps.append(step);
     }
     const path = evidenceSection('path', t('Dependency path'));
@@ -1039,6 +1083,7 @@ export function createDependencyMap(root, {
   }
 
   function renderTopology({reflow = false} = {}) {
+    const focused = focusedMapControl();
     viewport.cancelDrag();
     setVisibility();
     const filter = {confidence: confidence.value, relation: relation.value};
@@ -1075,13 +1120,14 @@ export function createDependencyMap(root, {
     if (inspection?.type === 'node' && !projection.nodes.has(inspection.key)) inspection = selection ? {type: 'node', key: selection} : null;
     if (inspection?.type === 'edge') {
       const edge = edges.get(inspection.key);
-      if (projection.hidden.has(edge?.from) || projection.hidden.has(edge?.to)) inspection = {type: 'node', key: selection};
+      if (!edge || projection.hidden.has(edge.from) || projection.hidden.has(edge.to)) inspection = {type: 'node', key: selection};
     }
     const listRow = inspection?.type === 'edge' ? inspection.key : inspection?.listRow;
     if (!graphList.hidden && listRow && !controls.has(`edge:${listRow}`)) inspection = {type: 'node', key: selection};
     syncInspection();
     renderEvidence();
     renderImpacts();
+    restoreMapControl(focused);
   }
 
   function updateCoverage() {
@@ -1102,9 +1148,11 @@ export function createDependencyMap(root, {
     overviewStart = 0;
     const capturedAt = graph.origin !== 'unavailable' && dateText(snapshotFacts.capturedAt);
     overviewCapture.textContent = capturedAt ? t('Captured {time}', {time: capturedAt}) : t('Capture time unavailable');
+    const focusedOverview = overview.contains(document.activeElement) ? focusedMapControl() : undefined;
     renderOverviewTypes();
     if (!overview.hidden) renderOverviewRows();
     else overviewRows.replaceChildren();
+    restoreMapControl(focusedOverview);
     const previous = relation.value;
     const types = new Set([...edges.values()].map(edge => edge.relation));
     const options = [...types].map(type => new Option(kindLabel(type), type));
@@ -1171,10 +1219,6 @@ export function createDependencyMap(root, {
 
   function setSimulation(value) {
     if (!simulation && !value) return;
-    const focused = document.activeElement?.closest('[data-node-id], [data-edge-from]');
-    const focusKey = focused && root.contains(focused) && (focused.dataset.nodeId ? `node:${focused.dataset.nodeId}`
-      : `edge:${edgeKey({from: focused.dataset.edgeFrom, to: focused.dataset.edgeTo,
-        relation: focused.dataset.edgeRelation, confidence: focused.dataset.confidence})}`);
     clearSimulation();
     if (value?.report.selected.id === selection) {
       simulation = value;
@@ -1194,7 +1238,6 @@ export function createDependencyMap(root, {
       simulatedNodes.set(selection, selectedState[value.action] ?? 'unavailable');
     }
     setReport(simulation?.report, simulation?.capture_freshness);
-    if (focusKey) controls.get(focusKey)?.[0]?.focus({preventScroll: true});
   }
 
   function focusImpact(id) {

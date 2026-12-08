@@ -25,13 +25,13 @@ Unraid 7 authenticated WebGUI ─┐                Unraid 8 plugin SDK (future)
        + templates    GraphQL (optional)        + mount table    (read-only)
 ```
 
-Current code implements a small graph model, impact engine, local-only API, UI, and Docker CLI metadata inspector. The authenticated gateway, host collectors, snapshot store, and recovery engine are **future work**.
+The shipped Unraid 7 adapter authenticates through the WebGUI and passes a bounded snapshot to an unprivileged Go analysis worker. A separate root-side collector reads Docker, libvirt, and storage metadata with optional Unraid GraphQL enrichment. The Go core powers the Dependency Map, Maintenance Planner, boot-local comparison, and the operator-catalog recovery CLI. Standalone mode analyzes an explicitly supplied capture or demo fixture on loopback.
 
-## Runtime components (target design)
+## Runtime components
 
 ### 1. Collector supervisor
 
-Scheduled, bounded read-only jobs with per-source status, last-success timestamp, timeout, and cancellation. Should use interfaces, not arbitrary command strings from HTTP. Docker adapter may use the Unix socket *only through a guarded host-side process*; Docker group is root-equivalent, so do not confuse read-only application logic with OS-level read-only permissions. Access to libvirt is similarly sensitive. The default scheduler should be event-triggered where possible, with periodic refresh and jitter to avoid unnecessary disk work.
+The watcher coalesces host signals into scoped jobs. Watcher and interactive captures run in supervised worker processes with a 30-second deadline, per-source status, and a private capture lock. The installer requires an initial watcher heartbeat before committing activation. Docker and libvirt discovery use fixed root-side adapters, while analysis receives only validated snapshots.
 
 ### 2. Normalizer
 
@@ -39,7 +39,7 @@ Converts collectors' raw results to stable resource IDs and canonical edges. Pre
 
 ### 3. Graph store
 
-Model typed nodes and evidence-backed directed edges. `From` requires `To`. An edge is **never proof** of complete service failure. Graph generation includes capture timestamp, source coverage and warnings. Record graph schema version. Persistent phase uses SQLite WAL with migrations and integrity checks; avoid writing to USB flash every refresh. A committed snapshot transaction is atomic and immutable; prune by count/time/size.
+The versioned graph contains typed nodes, evidence-backed edges, a capture timestamp, source coverage, and warnings. `From` requires `To`. The current snapshot is published atomically. Boot-local history retains bounded, immutable JSON snapshots under `/run/impactguard` and verifies their digests on load. Persistent SQLite storage remains a future design decision.
 
 ### 4. Impact engine
 
@@ -51,11 +51,11 @@ Typed rule registry, not arbitrary scripts. Rules can inspect snapshots, source 
 
 ### 6. History and correlator
 
-Hash canonical semantic configuration excluding ephemeral state; compare identities/edges/properties and report meaningful changes. Keep runtime events (container stopped, host network disconnected) separate from desired config changes. Correlate onset windows without claiming causal certainty.
+History compares captured identities, relationship evidence, and configuration. Runtime path resolution and physical backing checks do not create configuration changes. A data-member addition or removal requires a positive observation and a complete, comparable census of the same pool in the other capture. Causal incident attribution remains planned.
 
 ### 7. Recovery readiness engine
 
-Read a catalog of backup manifests, restoration drill results, exported configs, dependency order and prerequisites. Readiness states: `verified_restore`, `backup_present_unverified`, `missing`, `unknown`, `not_applicable`. Must not mark `verified_restore` without timestamped successful testing and a scope-matching artifact. Do not perform automatic restores.
+The local recovery CLI evaluates an operator-supplied catalog of artifacts and restore evidence against captured dependencies. Verified readiness requires a timestamped test, a matching artifact and scope, and current evidence for relevant sources. Recovery plans describe manual operations.
 
 ### 8. Presentation / UX
 
@@ -67,10 +67,10 @@ Native panel when supported by authenticated WebGUI, via a minimal version adapt
 2. Adapter returns normalized resource facts + coverage (success / partial / unavailable).
 3. Normalizer canonicalizes identities, mount paths, relations and confidence; records evidence.
 4. Graph validates no duplicate IDs / dangling edges / invalid confidence / empty evidence.
-5. Snapshot saved atomically (Phase 3). If a collector fails, retain last good data with source stale status; do not silently replace it with empty results.
+5. Publish the snapshot atomically. When a collector fails, eligible last-good facts retain their original observation time and carry stale source status.
 6. User submits scenario via authenticated API; analyzer reads **immutable** snapshot, not live commands.
 7. Analyzer returns impacted list, observed vs inferred, source freshness, risk heuristic, evidence paths, warnings.
-8. UI shows what is likely affected **and what is unknown**; phase 4 adds reviewed recovery plan without executing it.
+8. The UI shows observed effects and evidence gaps. The recovery CLI uses the same dependency and scoped freshness contracts.
 
 ## Storage correctness
 
@@ -84,7 +84,7 @@ Native panel when supported by authenticated WebGUI, via a minimal version adapt
 
 ## API and security strategy
 
-Prototype: local server bound to 127.0.0.1, demo or explicitly captured fixture, GET-only HTTP, strict CSP and no CORS. Not authenticated and **not** a production interface. Target: only via authenticated Unraid session or scoped server-side IPC, with CSRF protections if any future write routes are introduced. Split data collector from analysis service; authorize only fixed read operations, never arbitrary shell commands. Use structured logs with token/path redaction and permission checks. No cloud telemetry.
+The standalone listener binds to loopback and exposes read-only HTTP. On Unraid, the PHP bridge verifies the WebGUI session and applies CSRF checks to capture requests. Fixed worker entry points keep root-side collection apart from unprivileged analysis. The support export uses allowlisted data.
 
 ## Stable versioning and migration
 

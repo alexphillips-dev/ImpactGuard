@@ -10,9 +10,9 @@ Run from a GNU/Linux checkout or a Linux shell in WSL with Go, GNU tar, xz, Pyth
     bash scripts/check.sh
     bash scripts/smoke.sh
     bash scripts/build-unraid.sh --version YYYY.MM.DD.NN
-    bash scripts/test-unraid-package.sh
+    bash scripts/test-unraid-package.sh --scan-vulnerabilities
 
-The build writes impactguard.plg and archive/impactguard-<version>-x86_64-1.txz with a same-name .sha256 sidecar. Use --output to write the same layout into a temporary directory for validation. The package builder and verifier use the same pinned Go 1.26.8 build command. If a version already has different bytes in the output, use a new version.
+The build writes `impactguard.plg` and `archive/impactguard-<version>-x86_64-1.txz` with a same-name `.sha256` sidecar. Use `--output` for a disposable verification directory. The builder and verifier use pinned Go 1.26.12. The vulnerability flag scans the command's source and the exact extracted executable after byte verification. If a version already has different bytes, choose a new version.
 
 The package publishes the native pages and PHP bridge to /usr/local/emhttp/plugins/impactguard/ and the browser CSS, JavaScript, and navigation SVG to the package-version directory under assets/. The Go executable, browser document, version marker, and license are installed under /usr/local/libexec/impactguard/. Graph snapshots remain outside the WebGUI document root. The package starts a local inventory watcher with no listening socket.
 
@@ -20,7 +20,7 @@ The package publishes the native pages and PHP bridge to /usr/local/emhttp/plugi
 
 Install the verified dev manifest from Plugins → Install Plugin. After installation, open ImpactGuard from Unraid’s main navigation to run one read-only local capture. Use Refresh for another capture while the page is open. The earlier `/Settings/ImpactGuard` bookmark links to `/ImpactGuard`. Capture results and diagnostics stay under `/run/impactguard` until reboot.
 
-Unraid validates the versioned archive's SHA-256 before activating it. ImpactGuard repeats the integrity check before processing the package. The installer retains the verified current archive for boot and one previous verified archive for rollback. An upgrade with a missing or corrupted previous cache fails before modifying installed files. Upgrades stop the outgoing watcher, preserve the latest runtime snapshot, and start the watcher from the activated package. If activation fails during an upgrade, the installer attempts to reinstall the verified previous archive and restart its watcher when present.
+Unraid validates the versioned archive's SHA-256 before activation, and ImpactGuard repeats that check. The installer retains the verified current archive for boot and one previous verified archive for rollback. An upgrade with a missing or corrupted previous cache fails before modifying installed files. The installer acquires the capture lock, stops the outgoing watcher, preserves the runtime snapshot, and requires an initial heartbeat from the new watcher before committing the checksum. Failure triggers cleanup of the candidate and, on upgrade, restoration of the verified previous archive and its watcher when present.
 
 Remove ImpactGuard through the Plugins page. Its removal script uses the exact installed Slackware package record, deletes owned cache and runtime files, and leaves unrelated files and directories alone. If the live package record conflicts with the registered manifest, removal stops before cleanup. Restore the manifest for the installed version before retrying. A capture in progress may briefly delay removal. To return to an earlier dev build, remove the current build through Plugins and install the manifest at the earlier published Git commit. For ordinary dev updates, use Unraid's check for updates from the Plugins page.
 

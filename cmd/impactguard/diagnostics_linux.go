@@ -91,6 +91,7 @@ func diagnosticsInput(dir string) (diagnostics.Native, *os.File) {
 		result.SnapshotState = "available"
 	}
 	result.Captures, result.CaptureJournalState = readCaptureJournal(dir)
+	settleInterruptedCaptures(result.Captures, time.Now(), false)
 	result.HistorySnapshots, result.HistoryUnavailable, err = history.NewStore(filepath.Join(dir, "history")).DiagnosticFileCounts()
 	switch {
 	case err == nil:
@@ -201,12 +202,30 @@ func beginCaptureJournal(dir string, start time.Time) []diagnostics.Capture {
 	if state == "rejected" {
 		return nil
 	}
+	// The caller holds the capture lock. An unfinished attempt here cannot
+	// belong to a running worker, even if it stopped before its deadline.
+	settleInterruptedCaptures(entries, start, true)
 	if len(entries) == captureJournalLimit {
 		entries = entries[1:]
 	}
 	entries = append(entries, diagnostics.Capture{At: start.UTC(), Outcome: "in_progress", HistoryOutcome: "unknown"})
 	saveCaptureJournal(dir, entries)
 	return entries
+}
+
+func settleInterruptedCaptures(entries []diagnostics.Capture, now time.Time, lockHeld bool) {
+	for i := range entries {
+		entry := &entries[i]
+		if entry.Outcome != "in_progress" {
+			continue
+		}
+		if now.Sub(entry.At) >= captureWorkerLimit {
+			entry.DurationMS = captureWorkerLimit.Milliseconds()
+			entry.Outcome = "timed_out"
+		} else if lockHeld {
+			entry.Outcome = "failed"
+		}
+	}
 }
 
 func measuredDuration(start time.Time) int64 {

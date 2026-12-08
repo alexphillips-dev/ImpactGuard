@@ -279,6 +279,19 @@ func TestSupportBundleCountsDistinctSharePathsWithPossibleBacking(t *testing.T) 
 	}
 }
 
+func TestSupportBundleRecognizesNativePoolMembership(t *testing.T) {
+	now := time.Now().UTC()
+	g := model.Graph{
+		Origin: "unraid-host", CollectedAt: now.Format(time.RFC3339),
+		Nodes: []model.Node{{ID: "pool:fixture", Kind: "pool"}, {ID: "disk:fixture", Kind: "disk"}},
+		Edges: []model.Edge{{From: "pool:fixture", To: "disk:fixture", Relation: "pool_member", Confidence: "observed"}},
+	}
+	summary := Build(g, nil, 4096, now).Inventory
+	if summary.Relations["pool_member"] != 1 || summary.Relations["other"] != 0 || summary.Quality.UnknownRelations != 0 {
+		t.Fatalf("unexpected diagnostics for native pool membership: %+v", summary)
+	}
+}
+
 func TestSupportBundleProjectsSupplementalDiscoveryWithoutPrivateConfig(t *testing.T) {
 	now := time.Date(2026, 12, 8, 9, 0, 0, 0, time.UTC)
 	const private = "EXAMPLE_PRIVATE_CONFIG"

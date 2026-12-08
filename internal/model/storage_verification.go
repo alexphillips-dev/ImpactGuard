@@ -10,6 +10,10 @@ import (
 
 const (
 	StorageFileVerificationAttribute = "storage_file_verification"
+	// PoolMembershipObservedAtAttribute marks a complete data-member census
+	// verified against the native filesystem and the Unraid slot inventory.
+	PoolMembershipObservedAtAttribute = "storage_pool_membership_observed_at"
+	NativePoolTopologyEvidenceSource  = "Native filesystem topology"
 
 	maxStorageVerificationBytes = 32 << 10
 	maxStorageVerificationFiles = 65536

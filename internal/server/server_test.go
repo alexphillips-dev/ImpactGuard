@@ -187,6 +187,71 @@ func TestPlannerUsesPinnedSnapshot(t *testing.T) {
 	}
 }
 
+func TestImpactAndPlannerApplyCurrentPreflightFreshness(t *testing.T) {
+	now := time.Now().UTC()
+	for _, tc := range []struct {
+		name                            string
+		captureAge, storageAge          time.Duration
+		wantCaptureFreshness            string
+		wantBlocker, wantStorageLimited bool
+	}{
+		{name: "current capture and storage", captureAge: time.Minute, storageAge: time.Minute, wantCaptureFreshness: "fresh", wantBlocker: true},
+		{name: "old capture", captureAge: 48 * time.Hour, storageAge: 48 * time.Hour, wantCaptureFreshness: "stale", wantStorageLimited: true},
+		{name: "fresh capture with old storage", captureAge: time.Minute, storageAge: time.Hour, wantCaptureFreshness: "fresh", wantStorageLimited: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			g := testGraph()
+			g.Origin = "unraid-host"
+			g.CollectedAt = now.Add(-tc.captureAge).Format(time.RFC3339Nano)
+			storageAt := now.Add(-tc.storageAge).Format(time.RFC3339Nano)
+			g.Coverage = []model.Coverage{
+				{Source: "docker", Status: "complete", ObservedAt: g.CollectedAt},
+				{Source: "libvirt", Status: "complete", ObservedAt: g.CollectedAt},
+				{Source: "unraid-storage", Status: "complete", ObservedAt: storageAt},
+				{Source: "storage-path-resolution", Status: "complete", ObservedAt: storageAt},
+				{Source: "unraid-api", Status: "partial", ObservedAt: g.CollectedAt},
+			}
+			g.Nodes = append(g.Nodes, model.Node{ID: "path", Name: "/mnt/fixture/data", Kind: "storage_path",
+				Attributes: map[string]string{"storage_resolution": "missing"}})
+			g.Edges[0].To = "path"
+			g.Edges = append(g.Edges, model.Edge{From: "path", To: "a", Relation: "hosted_on", Confidence: "observed",
+				Evidence: []model.Evidence{{Source: "fixture", Detail: "mounted parent storage", ObservedAt: storageAt}}})
+
+			h := Server{Graph: g}.Handler()
+			capture := request(t, h, http.MethodGet, "/api/v1/graph", http.StatusOK).Header().Get(snapshotHeader)
+			var impact struct {
+				snapshotMetadata
+				analysis.Report
+			}
+			decodeResponse(t, request(t, h, http.MethodGet, "/api/v1/impact?node=a&scenario=failure", http.StatusOK), &impact)
+			var planner struct {
+				snapshotMetadata
+				analysis.Simulation
+			}
+			decodeResponse(t, request(t, h, http.MethodGet, "/api/v1/planner?node=a&action=offline_pool&snapshot="+capture, http.StatusOK), &planner)
+			if impact.CaptureFreshness != tc.wantCaptureFreshness || planner.CaptureFreshness != tc.wantCaptureFreshness {
+				t.Fatalf("unexpected snapshot freshness: impact=%s, planner=%s", impact.CaptureFreshness, planner.CaptureFreshness)
+			}
+			for _, report := range []analysis.Report{impact.Report, planner.Report} {
+				blocker := false
+				for _, finding := range report.Findings {
+					blocker = blocker || finding.RuleID == "IG-STORAGE-001"
+				}
+				storageLimited := false
+				for _, limit := range report.CoverageLimits {
+					if limit.Source == "unraid-api" {
+						t.Fatalf("optional native status limited %s dependencies: %+v", report.Scenario, limit)
+					}
+					storageLimited = storageLimited || limit.Source == "storage-path-resolution" && limit.Stale && limit.ObservedAt == storageAt
+				}
+				if blocker != tc.wantBlocker || storageLimited != tc.wantStorageLimited || report.ObservedCount != 2 {
+					t.Fatalf("unexpected current findings or lost captured relationships: %+v", report)
+				}
+			}
+		})
+	}
+}
+
 func TestPlannerPoolFileEvidenceRespectsCaptureFreshness(t *testing.T) {
 	now := time.Now().UTC()
 	for _, tc := range []struct {
@@ -199,6 +264,7 @@ func TestPlannerPoolFileEvidenceRespectsCaptureFreshness(t *testing.T) {
 	}{
 		{name: "fresh", wantCapture: "fresh", wantProof: true},
 		{name: "old capture", captureAge: staleAfter + time.Minute, observationAge: staleAfter + time.Minute, wantCapture: "stale"},
+		{name: "old storage in a fresh capture", observationAge: staleAfter + time.Minute, wantCapture: "fresh"},
 		{name: "future capture", captureAge: -time.Minute, observationAge: -time.Minute, wantCapture: "unknown"},
 		{name: "future observation", observationAge: -time.Minute, wantCapture: "fresh"},
 		{name: "retained storage", observationAge: time.Hour, retained: true, wantCapture: "fresh"},

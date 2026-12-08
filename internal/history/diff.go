@@ -75,12 +75,19 @@ func Diff(before, after model.Graph) (Report, error) {
 		maps.Equal(sourceNames(before), sourceNames(after))
 	currentDockerCoverage := dockerCoverageComplete(before) && dockerCoverageComplete(after)
 	suppressedAttributes := false
-	oldNodes := configurationNodes(before.Nodes)
-	newNodes := configurationNodes(after.Nodes)
+	oldTopology, newTopology := storageTopology(before), storageTopology(after)
+	addedMembers := verifiedMembershipChanges(newTopology, oldTopology)
+	removedMembers := verifiedMembershipChanges(oldTopology, newTopology)
+	oldNodes := configurationNodes(before.Nodes, oldTopology, newTopology)
+	newNodes := configurationNodes(after.Nodes, newTopology, oldTopology)
 	for id, old := range oldNodes {
 		current, exists := newNodes[id]
 		if !exists {
-			if canRemove {
+			verified := canRemove
+			if poolMemberDisk(old) {
+				verified = removedMembers.disks[id]
+			}
+			if verified {
 				report.Resources = append(report.Resources, ResourceChange{ID: id, Change: "removed", Before: &old})
 			} else {
 				report.SuppressedRemovedResources++
@@ -94,24 +101,25 @@ func Diff(before, after model.Graph) (Report, error) {
 		}
 	}
 	for id, current := range newNodes {
-		if _, exists := oldNodes[id]; !exists {
+		if _, exists := oldNodes[id]; !exists && (!poolMemberDisk(current) || addedMembers.disks[id]) {
 			report.Resources = append(report.Resources, ResourceChange{ID: id, Change: "added", After: &current})
 		}
 	}
 	sort.Slice(report.Resources, func(i, j int) bool { return report.Resources[i].ID < report.Resources[j].ID })
-	diffDependencies(&report, before, after, oldNodes, newNodes, canRemove, currentDockerCoverage)
+	diffDependencies(&report, before, after, oldNodes, newNodes, canRemove, currentDockerCoverage, addedMembers, removedMembers)
 	if report.SuppressedRemovedResources > 0 || report.SuppressedRemovedDependencies > 0 || suppressedAttributes {
 		report.Warnings = append(report.Warnings, "Some missing observations lack current, comparable source coverage. Their removal could not be verified.")
 	}
 	return report, nil
 }
 
-func configurationNodes(nodes []model.Node) map[string]model.Node {
+func configurationNodes(nodes []model.Node, ownTopology, otherTopology topologyObservation) map[string]model.Node {
 	result := make(map[string]model.Node, len(nodes))
 	for _, node := range nodes {
 		for _, transient := range []string{
 			"unraid_api_array_state", "unraid_api_disk_status", "unraid_api_docker_state", "unraid_api_vm_state",
 			"storage_health", "storage_array_access", "storage_smart", "storage_smart_observed_at", "storage_topology_observed_at", "storage_member_outcome",
+			model.PoolMembershipObservedAtAttribute,
 		} {
 			delete(node.Attributes, transient)
 		}
@@ -125,10 +133,25 @@ func configurationNodes(nodes []model.Node) map[string]model.Node {
 		case "pool", "disk":
 			delete(node.Attributes, "mount_state")
 			delete(node.Attributes, "health")
+			if node.Kind == "pool" {
+				own, other := ownTopology.pools[node.ID], otherTopology.pools[node.ID]
+				if !own.checked || !other.checked {
+					delete(node.Attributes, "storage_members")
+				}
+				if !own.checked || !other.checked || own.profile == "" || other.profile == "" {
+					delete(node.Attributes, "storage_redundancy")
+				}
+			} else if poolMemberDisk(node) {
+				delete(node.Attributes, "storage_redundancy")
+			}
 		case "storage_path":
-			delete(node.Attributes, model.StorageUnresolvedReasonAttribute)
-			delete(node.Attributes, model.StorageShareBackingReasonAttribute)
-			delete(node.Attributes, model.StorageFileVerificationAttribute)
+			for _, observation := range []string{
+				"storage_resolution", "storage_existing_parent", "storage_missing_suffix", "storage_resolved_path",
+				"storage_mount_kind", "storage_mount_point", "storage_backing_reported", "storage_backing_candidates",
+				model.StorageUnresolvedReasonAttribute, model.StorageShareBackingReasonAttribute, model.StorageFileVerificationAttribute,
+			} {
+				delete(node.Attributes, observation)
+			}
 		case "share":
 			delete(node.Attributes, "exclusive")
 		}
@@ -167,13 +190,19 @@ type dependencyFacts struct {
 	facts map[model.Evidence]bool
 }
 
-func diffDependencies(report *Report, before, after model.Graph, oldNodes, newNodes map[string]model.Node, canRemove, currentDockerCoverage bool) {
+func diffDependencies(report *Report, before, after model.Graph, oldNodes, newNodes map[string]model.Node,
+	canRemove, currentDockerCoverage bool, addedMembers, removedMembers membershipChanges,
+) {
 	old, current := configurationEdges(before), configurationEdges(after)
 	for key, previous := range old {
 		present, exists := current[key]
 		change := DependencyChange{From: key.from, To: key.to, Relation: key.relation, Confidence: key.confidence, Before: &previous.edge}
 		if !exists {
-			if canRemove || currentDockerCoverage && verifiedDockerRemoval(key, previous, current, oldNodes, newNodes) {
+			verified := canRemove || currentDockerCoverage && verifiedDockerRemoval(key, previous, current, oldNodes, newNodes)
+			if key.relation == "pool_member" {
+				verified = removedMembers.links[poolMembershipKey{key.from, key.to}]
+			}
+			if verified {
 				change.Change = "removed"
 				report.Dependencies = append(report.Dependencies, change)
 			} else {
@@ -190,7 +219,8 @@ func diffDependencies(report *Report, before, after model.Graph, oldNodes, newNo
 		}
 	}
 	for key, present := range current {
-		if _, exists := old[key]; !exists {
+		if _, exists := old[key]; !exists &&
+			(key.relation != "pool_member" || addedMembers.links[poolMembershipKey{key.from, key.to}]) {
 			report.Dependencies = append(report.Dependencies, DependencyChange{
 				From: key.from, To: key.to, Relation: key.relation, Confidence: key.confidence, Change: "added", After: &present.edge,
 			})
@@ -231,7 +261,7 @@ func verifiedDockerRemoval(key dependencyKey, prior dependencyFacts, current map
 		if oldTarget.Kind != "storage_path" {
 			return false
 		}
-	case "network_membership":
+	case model.WorkloadNetworkMembershipRelation:
 		if oldTarget.Kind != "network" || oldTarget.Attributes["namespace"] != "docker" {
 			return false
 		}
@@ -268,12 +298,16 @@ func configurationEdges(g model.Graph) map[dependencyKey]dependencyFacts {
 	for _, edge := range g.Edges {
 		key := dependencyKey{edge.From, edge.To, edge.Relation, edge.Confidence}
 		from, to := nodes[edge.From], nodes[edge.To]
-		networkRelation := edge.Relation == "attached_to" || edge.Relation == "configured_for"
-		dockerNetwork := networkRelation && from.Kind == "container" && to.Kind == "network" && to.Attributes["namespace"] == "docker"
-		libvirtNetwork := networkRelation && from.Kind == "vm" && to.Kind == "network" && to.Attributes["manager"] == "libvirt" &&
+		if edge.Relation == "hosted_on" && from.Kind == "storage_path" && (to.Kind == "pool" || to.Kind == "disk") {
+			// This edge describes measured backing, not the configured workload path.
+			continue
+		}
+		networkRelation := model.IsWorkloadNetworkMembership(edge.Relation, from.Kind, to.Kind)
+		dockerNetwork := networkRelation && from.Kind == "container" && to.Attributes["namespace"] == "docker"
+		libvirtNetwork := networkRelation && from.Kind == "vm" && to.Attributes["manager"] == "libvirt" &&
 			slices.IndexFunc(edge.Evidence, func(e model.Evidence) bool { return e.Source != "libvirt domain XML" }) == -1
 		if dockerNetwork || libvirtNetwork {
-			key.relation = "network_membership"
+			key.relation = model.WorkloadNetworkMembershipRelation
 		}
 		record, exists := edges[key]
 		if !exists {

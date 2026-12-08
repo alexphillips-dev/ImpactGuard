@@ -63,6 +63,7 @@ try {
     chmod($fixture . '/scripts/impactguard-capture', 0700);
     $native = strtr(file_get_contents($source . '/native.php'), [
         "'/etc/unraid-version'" => var_export($fixture . '/version', true),
+        "'/run/impactguard'" => var_export($fixture, true),
         "'/var/run/nginx.socket'" => var_export($fixture . '/missing-nginx.socket', true),
         "'/usr/local/emhttp/plugins/dynamix/include/TaskQueue.php'" => var_export($fixture . '/queue.php', true),
         // The Unix executable mode is asserted for every packaged worker.
@@ -76,7 +77,8 @@ function task_create($type, $command, $title, $plugin, $action, $start, $button)
     return ['id' => '123456789abcd', 'status' => 'running', 'type' => $type, 'cmd' => $command, 'plg' => $plugin];
 }
 function task_read($id) {
-    return ['id' => $id, 'status' => 'done', 'type' => 'plugins', 'plg' => 'impactguard',
+    $state = json_decode(file_get_contents(__DIR__ . '/task-state'), true);
+    return ['id' => $id, 'status' => $state['status'], 'started' => $state['started'], 'type' => 'plugins', 'plg' => 'impactguard',
         'cmd' => $id === '123456789abcd' ? 'impactguard-capture' : 'another-command'];
 }
 PHP);
@@ -112,6 +114,11 @@ PHP);
         return [(int) $status, json_decode($body, true)];
     };
     file_put_contents($fixture . '/version', "version=\"7.4.1\"\n");
+    $started = time();
+    $writeState = static function (string $status, int $start) use ($fixture): void {
+        file_put_contents($fixture . '/task-state', json_encode(['status' => $status, 'started' => $start]));
+    };
+    $writeState('done', $started);
     check_native($request('GET', 'route=activity', false)[0] === 401, 'Activity requires a WebGUI login');
     check_native($request('GET', 'route=activity&node=arbitrary')[0] === 400, 'Activity does not accept selectors');
     check_native($request('GET', 'route=activity')[1]['worker'] === ['host-activity'], 'Activity uses fixed worker arguments');
@@ -124,11 +131,67 @@ PHP);
         'Task status is available for the ImpactGuard capture');
     check_native($request('GET', 'route=refresh-task&task=123456789abce')[0] === 404, 'Other native jobs stay private');
     check_native($request('GET', 'route=refresh-task&task=../private-fixture')[0] === 400, 'Task IDs are validated before lookup');
+    if (function_exists('posix_geteuid')) {
+        $worker = $fixture . '/scripts/impactguard-capture';
+        file_put_contents($worker, strtr(file_get_contents($source . '/scripts/impactguard-capture'), [
+            'ig_native_cli()' => 'fixture_task_cli()', 'ig_run(' => 'fixture_capture_run(',
+        ]));
+        file_put_contents($fixture . '/worker-bootstrap.php', <<<'PHP'
+<?php
+function fixture_task_cli(): bool { return true; }
+function fixture_capture_run(array $args, int $timeout): array {
+    if ($args !== ['capture-unraid'] || $timeout !== 32) {
+        throw new RuntimeException('Unexpected task capture command');
+    }
+    return json_decode(file_get_contents(__DIR__ . '/worker-response'), true);
+}
+PHP);
+        $runWorker = static function (array $response) use ($fixture, $worker, $payload, $writeState, $started): int {
+            $writeState('running', $started);
+            file_put_contents($fixture . '/worker-response', json_encode($response));
+            $process = proc_open([PHP_BINARY, '-d', 'auto_prepend_file=' . $fixture . '/worker-bootstrap.php', $worker, 'nchan'],
+                [STDIN, STDOUT, STDERR], $pipes, null, ['NCHAN_TASK' => $payload['id']] + getenv());
+            check_native(is_resource($process), 'Start isolated native capture worker');
+            return proc_close($process);
+        };
+        $taskQuery = 'route=refresh-task&task=123456789abcd';
+        $resultPath = $fixture . '/.capture-task-123456789abcd';
+        $running = array_replace($payload, ['status' => 'running', 'started' => $started]);
+        $workerWarning = [200, '', json_encode(['status' => 'ok', 'warning' => IG_CAPTURE_HISTORY_WARNING])];
+        check_native(ig_capture_task_outcome($workerWarning) === 'history-warning', 'Recognize the fixed capture warning');
+        check_native(ig_capture_task_outcome([200, '', json_encode(['status' => 'ok', 'warning' => 'private fixture text'])]) === null,
+            'Do not persist arbitrary capture output');
+        check_native(ig_capture_task_outcome([503, '', '{}']) === null, 'Unexpected worker failures stay with the native task result');
+        check_native($runWorker($workerWarning) === 0, 'Capture worker keeps successful exit for a history warning');
+        $writeState('done', $started);
+        check_native($request('GET', $taskQuery) === [200, ['status' => 'done', 'task_id' => $payload['id'], 'warning' => IG_CAPTURE_HISTORY_WARNING]],
+            'Completed job keeps its sanitized capture warning across processes');
+        check_native($request('GET', $taskQuery, false)[0] === 401, 'Capture outcomes require the WebGUI login');
+        $writeState('done', $started - 1);
+        check_native(!isset($request('GET', $taskQuery)[1]['warning']), 'Result from a different task start is ignored');
+        $writeState('error', $started);
+        check_native($request('GET', $taskQuery) === [200, ['status' => 'error', 'task_id' => $payload['id']]],
+            'Unraid task failure supersedes a recorded success warning');
+        $attempt = [429, '', '{"error":"private fixture text"}'];
+        check_native($runWorker($attempt) === 1, 'Capture worker preserves the native task error on rate limit');
+        $writeState('error', $started);
+        check_native($request('GET', $taskQuery) === [429, ['error' => 'Inventory refresh is busy or rate-limited. Try again shortly.']],
+            'A rate-limited task retains its HTTP status and fixed message');
+        touch($resultPath, time() - IG_CAPTURE_RESULT_TTL - 1);
+        check_native($request('GET', $taskQuery)[0] === 200, 'Expired results are ignored');
+        $expiredPath = $fixture . '/.capture-task-123456789abcf';
+        rename($resultPath, $expiredPath);
+        ig_save_capture_task_outcome($running, 'rate-limited', $fixture);
+        check_native(!is_file($expiredPath), 'Expired result files are pruned');
+        chmod($resultPath, 0644);
+        check_native($request('GET', $taskQuery)[0] === 200, 'A result outside the private file mode is rejected');
+    }
     file_put_contents($fixture . '/version', "version=\"7.3.6\"\n");
     check_native($request('POST', 'route=refresh-task') === [200, ['status' => 'ok', 'worker' => ['capture-unraid']]],
         'Older Unraid uses the fixed foreground capture');
 } finally {
-    foreach (['api.php', 'bridge.php', 'i18n.php', 'native.php', 'queue.php', 'request.php', 'version', 'scripts/impactguard-capture'] as $file) {
+    foreach (['api.php', 'bridge.php', 'i18n.php', 'native.php', 'queue.php', 'request.php', 'task-state', 'version',
+        'worker-bootstrap.php', 'worker-response', 'scripts/impactguard-capture', '.capture-task-123456789abcd', '.capture-task-123456789abcf'] as $file) {
         if (is_file($fixture . '/' . $file)) {
             unlink($fixture . '/' . $file);
         }

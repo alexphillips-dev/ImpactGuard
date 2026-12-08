@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/alexphillips-dev/ImpactGuard/internal/diagnostics"
 	"github.com/alexphillips-dev/ImpactGuard/internal/inventory"
 	"github.com/alexphillips-dev/ImpactGuard/internal/model"
 )
@@ -197,6 +198,37 @@ func TestCaptureJournalRetentionAndMalformedInput(t *testing.T) {
 	}
 	if entries, state := readCaptureJournal(dir); state != "invalid" || len(entries) != 0 {
 		t.Fatal("journal allowed an arbitrary collector reason")
+	}
+}
+
+func TestInterruptedCaptureJournalSettlesWithoutSpeculatingAboutHistory(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "state")
+	if err := runtimeDirectory(dir, true); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	saveCaptureJournal(dir, []diagnostics.Capture{
+		{At: now.Add(-captureWorkerLimit), Outcome: "in_progress", HistoryOutcome: "unknown"},
+		{At: now.Add(-time.Second), Outcome: "in_progress", HistoryOutcome: "unknown"},
+	})
+	meta, _ := diagnosticsInput(dir)
+	if len(meta.Captures) != 2 || meta.Captures[0].Outcome != "timed_out" || meta.Captures[1].Outcome != "in_progress" {
+		t.Fatalf("diagnostic read must project only the expired capture: %+v", meta.Captures)
+	}
+	entries, _ := readCaptureJournal(dir)
+	if entries[0].Outcome != "in_progress" {
+		t.Fatal("diagnostics changed the on-disk capture journal")
+	}
+	beginCaptureJournal(dir, now)
+	entries, _ = readCaptureJournal(dir)
+	if len(entries) != 3 || entries[0].Outcome != "timed_out" || entries[0].DurationMS != captureWorkerLimit.Milliseconds() ||
+		entries[1].Outcome != "failed" || entries[1].DurationMS != 0 || entries[2].Outcome != "in_progress" {
+		t.Fatalf("new capture did not reconcile interrupted attempts: %+v", entries)
+	}
+	for _, entry := range entries {
+		if entry.HistoryOutcome != "unknown" {
+			t.Fatalf("an interrupted attempt cannot establish the history outcome: %+v", entry)
+		}
 	}
 }
 

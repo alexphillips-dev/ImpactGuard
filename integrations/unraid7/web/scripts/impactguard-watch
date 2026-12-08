@@ -4,7 +4,7 @@ binary=/usr/local/libexec/impactguard/impactguard
 [[ $EUID == 0 && $# == 1 && -x $binary && ! -L $binary ]] || exit 2
 case $1 in
     start)
-        /usr/bin/nohup "$binary" host-watch </dev/null >/dev/null 2>&1 &
+        exec "$binary" host-watch-start
         ;;
     stop)
         exec "$binary" host-watch-stop

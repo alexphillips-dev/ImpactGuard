@@ -1,13 +1,18 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
+	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -21,8 +26,13 @@ import (
 )
 
 const (
-	hostStateDir       = "/run/impactguard"
-	minCaptureInterval = 15 * time.Second
+	hostStateDir         = "/run/impactguard"
+	minCaptureInterval   = 15 * time.Second
+	captureTimeLimit     = 28 * time.Second
+	captureWorkerLimit   = 30 * time.Second
+	captureScopeLimit    = 48 << 10
+	captureResponseLimit = 1024
+	captureUnavailable   = `{"error":"Unable to publish inventory. Check plugin state and try again."}`
 )
 
 func runtimeDirectory(path string, create bool) error {
@@ -77,9 +87,105 @@ func captureHost(args []string) error {
 	if len(args) != 0 || os.Geteuid() != 0 {
 		return errors.New("native collection requires the Unraid WebGUI worker")
 	}
-	status, body := refreshInventory(hostStateDir, hostInventoryProviders())
-	_, err := fmt.Fprintf(os.Stdout, "%d\n\n%s\n", status, body)
+	status, body := superviseHostCapture(context.Background(), fullCaptureScope())
+	return writeCaptureResult(os.Stdout, status, body)
+}
+
+func writeCaptureResult(output io.Writer, status int, body string) error {
+	_, err := fmt.Fprintf(output, "%d\n\n%s\n", status, body)
 	return err
+}
+
+func hostCaptureWorker(args []string) error {
+	if len(args) != 0 || os.Geteuid() != 0 {
+		return errors.New("invalid native collection request")
+	}
+	scope, err := readCaptureScope(os.Stdin)
+	if err != nil {
+		return err
+	}
+	status, body := refreshInventoryScoped(context.Background(), hostStateDir, hostInventoryProviders(), scope)
+	return writeCaptureResult(os.Stdout, status, body)
+}
+
+func readCaptureScope(input io.Reader) (inventory.Scope, error) {
+	invalid := errors.New("invalid native capture scope")
+	var scope *inventory.Scope
+	raw, err := io.ReadAll(io.LimitReader(input, captureScopeLimit+1))
+	if err != nil || len(raw) > captureScopeLimit {
+		return inventory.Scope{}, invalid
+	}
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&scope); err != nil || scope == nil || decoder.Decode(new(any)) != io.EOF ||
+		len(scope.DockerIDs) > maxActivityTargets || len(scope.LibvirtNames) > maxActivityTargets {
+		return inventory.Scope{}, invalid
+	}
+	for _, targets := range [][]string{scope.DockerIDs, scope.LibvirtNames} {
+		for _, target := range targets {
+			if target == "" || len(target) > 256 || strings.ContainsAny(target, "\x00\r\n") {
+				return inventory.Scope{}, invalid
+			}
+		}
+	}
+	return *scope, nil
+}
+
+func superviseHostCapture(parent context.Context, scope inventory.Scope) (int, string) {
+	binary, err := os.Executable()
+	if err != nil {
+		return 503, captureUnavailable
+	}
+	ctx, cancel := context.WithTimeout(parent, captureWorkerLimit)
+	defer cancel()
+	return runCaptureProcess(ctx, binary, scope)
+}
+
+// A mounted filesystem can keep a metadata syscall blocked after cancellation.
+// Keep the deadline outside that worker. Any kernel-blocked worker keeps the
+// capture lock until it exits, preventing a second writer from taking over.
+func runCaptureProcess(ctx context.Context, binary string, scope inventory.Scope) (int, string) {
+	request, err := json.Marshal(scope)
+	if err != nil || len(request) > captureScopeLimit {
+		return 503, captureUnavailable
+	}
+	cmd := exec.CommandContext(ctx, binary, "host-capture-worker")
+	cmd.Dir = "/"
+	cmd.Env = []string{"PATH=/usr/sbin:/usr/bin:/sbin:/bin", "LANG=C", "TZ=UTC", "GOMEMLIMIT=192MiB"}
+	cmd.Stdin = bytes.NewReader(request)
+	var output bytes.Buffer
+	cmd.Stdout = &output
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true, Pdeathsig: syscall.SIGKILL}
+	stop := sync.OnceValue(func() error {
+		err := syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+		if errors.Is(err, syscall.ESRCH) {
+			return os.ErrProcessDone
+		}
+		return err
+	})
+	cmd.Cancel = stop
+	cmd.WaitDelay = 250 * time.Millisecond
+	if err := cmd.Start(); err != nil {
+		return 503, captureUnavailable
+	}
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+	select {
+	case <-ctx.Done():
+		// Request termination before the foreground capture command can exit.
+		_ = stop()
+		return 503, captureUnavailable
+	case err := <-done:
+		if err != nil || ctx.Err() != nil || output.Len() > captureResponseLimit {
+			return 503, captureUnavailable
+		}
+	}
+	status, body, ok := strings.Cut(output.String(), "\n\n")
+	if !ok || (status != "200" && status != "429" && status != "503") || !json.Valid([]byte(body)) {
+		return 503, captureUnavailable
+	}
+	code, _ := strconv.Atoi(status)
+	return code, strings.TrimSpace(body)
 }
 
 func hostInventoryProviders() inventory.Providers {
@@ -113,17 +219,20 @@ func captureStableStorage(ctx context.Context, paths []model.Node, readMover fun
 }
 
 func refreshInventory(dir string, providers inventory.Providers) (int, string) {
-	return refreshInventoryScoped(context.Background(), dir, providers, inventory.Scope{Docker: true, Libvirt: true, Storage: true})
+	return refreshInventoryScoped(context.Background(), dir, providers, fullCaptureScope())
+}
+
+func fullCaptureScope() inventory.Scope {
+	return inventory.Scope{Docker: true, Libvirt: true, Storage: true}
 }
 
 func refreshInventoryScoped(parent context.Context, dir string, providers inventory.Providers, scope inventory.Scope) (int, string) {
-	const unavailable = `{"error":"Unable to publish inventory. Check plugin state and try again."}`
 	if err := runtimeDirectory(dir, true); err != nil {
-		return 503, unavailable
+		return 503, captureUnavailable
 	}
 	lock, err := openRuntimeFile(dir, "capture.lock", syscall.O_RDWR|syscall.O_CREAT, 0)
 	if err != nil {
-		return 503, unavailable
+		return 503, captureUnavailable
 	}
 	defer lock.Close()
 	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
@@ -141,10 +250,10 @@ func refreshInventoryScoped(parent context.Context, dir string, providers invent
 			}
 		}
 	} else if !errors.Is(err, os.ErrNotExist) {
-		return 503, unavailable
+		return 503, captureUnavailable
 	}
 	if err := inventory.WriteAtomic(dir, "last-attempt", []byte(strconv.FormatInt(now.Unix(), 10))); err != nil {
-		return 503, unavailable
+		return 503, captureUnavailable
 	}
 
 	entries := beginCaptureJournal(dir, now)
@@ -161,7 +270,7 @@ func refreshInventoryScoped(parent context.Context, dir string, providers invent
 			saveCaptureJournal(dir, entries)
 		}()
 	}
-	ctx, cancel := context.WithTimeout(parent, 28*time.Second)
+	ctx, cancel := context.WithTimeout(parent, captureTimeLimit)
 	defer cancel()
 	snapshot, err := inventory.CaptureScoped(ctx, dir, providers, now, func(name string, limit int64) (*os.File, error) {
 		return openRuntimeFile(dir, name, syscall.O_RDONLY, limit)
@@ -170,7 +279,7 @@ func refreshInventoryScoped(parent context.Context, dir string, providers invent
 		if errors.Is(err, context.DeadlineExceeded) {
 			outcome = "timed_out"
 		}
-		return 503, unavailable
+		return 503, captureUnavailable
 	}
 	outcome = snapshotOutcome(snapshot)
 	if _, err := history.NewStore(filepath.Join(dir, "history")).Save(snapshot); err != nil {

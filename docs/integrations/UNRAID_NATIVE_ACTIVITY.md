@@ -1,6 +1,6 @@
 # Native activity and health integration
 
-ImpactGuard opens the saved inventory while its initial read-only capture runs. A local worker coalesces native change signals and publishes a new inventory generation. The browser can load that generation when it becomes available. Existing Planner sessions retain their selected capture until the operator chooses **Use latest snapshot**.
+ImpactGuard opens the saved inventory while its initial read-only capture runs. A local watcher coalesces native change signals and requests a new inventory generation. Watcher and manual captures use the same supervised worker, a 30-second deadline, and a shared exclusive lock. An interrupted attempt leaves the last committed snapshot readable. A newly accepted capture invalidates cached Diagnostics. Existing Planner sessions retain their selected capture until the operator chooses **Use latest snapshot**.
 
 ## Sources and evidence
 
@@ -13,7 +13,7 @@ ImpactGuard opens the saved inventory while its initial read-only capture runs. 
 
 ## Native presentation
 
-Compatible Unraid 7.4 WebGUI builds expose manual refresh jobs in the native task tray. Older supported versions use the authenticated synchronous refresh. Nchan can announce that a capture is ready, while polling the authenticated activity endpoint provides a fallback. The ImpactGuard dashboard tile reads counts and source coverage from the existing authenticated status endpoint.
+Compatible Unraid 7.4 WebGUI builds expose manual refresh jobs in the native task tray. The authenticated page can recover the capture's history-save warning or rate-limit outcome when the task finishes. Older supported versions use the authenticated synchronous refresh. Nchan can announce that a capture is ready, while polling the authenticated activity endpoint provides a fallback. The ImpactGuard dashboard tile reads counts and source coverage from the existing authenticated status endpoint.
 
 Native alerts are opt-in. Create `/boot/config/plugins/impactguard/notifications.cfg` containing only `enabled=yes` to enable native Unraid notifications for new verified warnings. Alerts use fixed summaries and carry no workload names, device identifiers, or paths. Remove that setting to disable alerts again.
 

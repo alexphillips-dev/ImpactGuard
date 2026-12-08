@@ -36,6 +36,9 @@ const (
 	activityLimit             = 8192
 	activityHeartbeatInterval = 8 * time.Second
 	activityHeartbeatLimit    = 30 * time.Second
+	maxActivityTargets        = 24
+	watcherStartLimit         = 5 * time.Second
+	watcherReadyByte          = 'R'
 )
 
 type activityStatus struct {
@@ -159,8 +162,8 @@ func storageInTransition(dir string, latest activityFile, mover hostevents.Mover
 	return !ok || hex.EncodeToString(value[:]) != latest.MountDigest
 }
 
-// The stop marker and worker use the same private lock. Successful shutdown
-// confirms that all native watchers and an in-flight capture have terminated.
+// The stop marker and watcher use the same private lock. Package operations
+// also hold capture.lock before replacing any of the installed files.
 func hostWatchStop(args []string) error {
 	if len(args) > 0 || os.Geteuid() != 0 {
 		return errors.New("invalid native watcher stop request")
@@ -204,9 +207,66 @@ func clearStopMarker(marker string) error {
 	return nil
 }
 
+func hostWatchStart(args []string) error {
+	if len(args) != 0 || os.Geteuid() != 0 {
+		return errors.New("invalid native watcher start request")
+	}
+	binary, err := os.Executable()
+	if err != nil {
+		return errors.New("native inventory watcher is unavailable")
+	}
+	return startWatcherProcess(binary, watcherStartLimit)
+}
+
+func startWatcherProcess(binary string, timeout time.Duration) error {
+	failed := errors.New("native inventory watcher did not become ready")
+	input, ready, err := os.Pipe()
+	if err != nil {
+		return failed
+	}
+	defer input.Close()
+	defer ready.Close()
+	if err := input.SetReadDeadline(time.Now().Add(timeout)); err != nil {
+		return failed
+	}
+	cmd := exec.Command(binary, "host-watch", "--ready")
+	cmd.Dir = "/"
+	cmd.ExtraFiles = []*os.File{ready}
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	if err := cmd.Start(); err != nil {
+		return failed
+	}
+	ready.Close()
+	var response [1]byte
+	if _, err := io.ReadFull(input, response[:]); err != nil || response[0] != watcherReadyByte {
+		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+		go cmd.Wait()
+		return failed
+	}
+	return cmd.Process.Release()
+}
+
 func hostWatch(args []string) error {
-	if len(args) > 0 || os.Geteuid() != 0 {
+	signalReady := len(args) == 1 && args[0] == "--ready"
+	if (len(args) != 0 && !signalReady) || os.Geteuid() != 0 {
 		return errors.New("invalid native watcher request")
+	}
+	var ready func() error
+	if signalReady {
+		output := os.NewFile(3, "watcher readiness pipe")
+		if output == nil {
+			return errors.New("native watcher readiness pipe is unavailable")
+		}
+		defer output.Close()
+		if info, err := output.Stat(); err != nil || info.Mode()&os.ModeNamedPipe == 0 {
+			return errors.New("native watcher readiness pipe is unavailable")
+		}
+		syscall.CloseOnExec(3)
+		ready = func() error {
+			_, err := output.Write([]byte{watcherReadyByte})
+			output.Close()
+			return err
+		}
 	}
 	if err := runtimeDirectory(hostStateDir, true); err != nil {
 		return err
@@ -217,18 +277,27 @@ func hostWatch(args []string) error {
 	}
 	defer lock.Close()
 	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
-		if errors.Is(err, syscall.EWOULDBLOCK) {
+		if !signalReady && errors.Is(err, syscall.EWOULDBLOCK) {
 			return nil
 		}
 		return err
 	}
 	if activityMarker(hostStateDir, hostWatchMarker) != "" {
+		if signalReady {
+			return errors.New("native watcher shutdown is pending")
+		}
 		return nil
 	}
 	ctx, signalStop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer signalStop()
-	runHostActivity(ctx, hostStateDir, hostInventoryProviders())
-	return nil
+	return observeHostActivity(ctx, hostStateDir, activityRuntime{
+		observe: hostevents.Observe, mover: hostevents.ReadMover, mount: hostevents.MountGeneration,
+		refresh: func(ctx context.Context, scope inventory.Scope) int {
+			status, _ := superviseHostCapture(ctx, scope)
+			return status
+		},
+		surface: runActivitySurface, ready: ready, interval: time.Second, settle: 2 * time.Second,
+	})
 }
 
 type pendingActivity struct {
@@ -237,7 +306,7 @@ type pendingActivity struct {
 }
 
 func addTarget(ids []string, target string) ([]string, bool) {
-	if target == "" || len(ids) >= 24 {
+	if target == "" || len(ids) >= maxActivityTargets {
 		return nil, true
 	}
 	if !slices.Contains(ids, target) {
@@ -349,21 +418,14 @@ type activityRuntime struct {
 	observe  func(context.Context, func(hostevents.Event)) func()
 	mover    func() hostevents.Mover
 	mount    func() ([32]byte, bool)
-	refresh  func(context.Context, string, inventory.Providers, inventory.Scope) (int, string)
+	refresh  func(context.Context, inventory.Scope) int
 	surface  func(context.Context, string, ...string)
+	ready    func() error
 	interval time.Duration
 	settle   time.Duration
 }
 
-func runHostActivity(ctx context.Context, dir string, providers inventory.Providers) {
-	observeHostActivity(ctx, dir, providers, activityRuntime{
-		observe: hostevents.Observe, mover: hostevents.ReadMover, mount: hostevents.MountGeneration,
-		refresh: refreshInventoryScoped, surface: runActivitySurface,
-		interval: time.Second, settle: 2 * time.Second,
-	})
-}
-
-func observeHostActivity(ctx context.Context, dir string, providers inventory.Providers, runtime activityRuntime) {
+func observeHostActivity(ctx context.Context, dir string, runtime activityRuntime) error {
 	ctx, cancel := context.WithCancel(ctx)
 	events := make(chan hostevents.Event, 64)
 	var overflow atomic.Bool
@@ -422,7 +484,7 @@ func observeHostActivity(ctx context.Context, dir string, providers inventory.Pr
 		}
 		snapshot = current
 	}
-	writeStatus := func() {
+	writeStatus := func() error {
 		now := time.Now()
 		changes := pending.labels()
 		if len(changes) == 0 {
@@ -441,20 +503,33 @@ func observeHostActivity(ctx context.Context, dir string, providers inventory.Pr
 		}
 		state, err := json.Marshal(record)
 		if err != nil {
-			return
+			return err
 		}
 		if !bytes.Equal(lastState, state) {
 			lastChangeAt = now.UTC().Format(time.RFC3339Nano)
 		} else if now.Sub(lastHeartbeat) < activityHeartbeatInterval {
-			return
+			return nil
 		}
 		record.UpdatedAt = now.UTC().Format(time.RFC3339Nano)
 		record.Generation, record.LastChangeAt = lastChangeAt, lastChangeAt
-		if raw, err := json.Marshal(record); err == nil && inventory.WriteAtomic(dir, hostActivityLog, raw) == nil {
-			lastHeartbeat, lastState = now, state
+		raw, err := json.Marshal(record)
+		if err != nil {
+			return err
+		}
+		if err := inventory.WriteAtomic(dir, hostActivityLog, raw); err != nil {
+			return err
+		}
+		lastHeartbeat, lastState = now, state
+		return nil
+	}
+	if err := writeStatus(); err != nil {
+		return errors.New("native watcher could not publish its initial status")
+	}
+	if runtime.ready != nil {
+		if err := runtime.ready(); err != nil {
+			return errors.New("native watcher could not signal readiness")
 		}
 	}
-	writeStatus()
 
 	for {
 		select {
@@ -462,7 +537,7 @@ func observeHostActivity(ctx context.Context, dir string, providers inventory.Pr
 			if refreshing {
 				<-completion
 			}
-			return
+			return nil
 		case event := <-events:
 			if pending.apply(event) && nextCapture.Before(time.Now()) {
 				nextCapture = time.Now().Add(runtime.settle)
@@ -530,8 +605,7 @@ func observeHostActivity(ctx context.Context, dir string, providers inventory.Pr
 				}
 				refreshing, changed = true, true
 				go func(scope inventory.Scope) {
-					status, _ := runtime.refresh(ctx, dir, providers, scope)
-					completion <- status
+					completion <- runtime.refresh(ctx, scope)
 				}(inflight.scope)
 			} else if !pending.needsCapture() && len(pending.change) != 0 {
 				lastChanges, pending = pending.labels(), pendingActivity{}

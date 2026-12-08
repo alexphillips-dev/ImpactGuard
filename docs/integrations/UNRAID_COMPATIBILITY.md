@@ -1,6 +1,6 @@
 # Unraid compatibility and research notes
 
-For the native dev preview's versioned source evidence and isolated lifecycle results, see [dev package verification](UNRAID_DEV_PACKAGE.md). The research notes below describe the original starter's integration decisions.
+The native dev package permits Unraid 7.2.9 and later stable releases in the 7.2, 7.3, and 7.4 series. Versioned WebGUI sources and isolated lifecycle results are recorded in [dev package verification](UNRAID_DEV_PACKAGE.md). Live installation and browser acceptance are tracked separately. The research notes below preserve the original integration decisions.
 
 **Checked:** 2026-11-04. These source references guide implementation; they do **not** mean the adapter or installer has been tested.
 
@@ -13,7 +13,7 @@ For the native dev preview's versioned source evidence and isolated lifecycle re
 5. **Unraid plugins:** Official documentation recommends plugins for direct OS/WebGUI integration, cautions about privileges and system risk. https://docs.unraid.net/unraid-os/using-unraid-to/customize-your-experience/plugins/
 6. **Community Apps plugin entries:** Plugin URL plus support/project details required for submission; moderation is manual. https://ca.unraid.net/submit/help/repository-xml
 
-## Version support plan
+## Original version support plan
 
 | Version | Status on 2026-11-04 | Integration strategy | Confidence |
 |---|---|---|---|
@@ -26,7 +26,7 @@ Do not assert support of exact point releases until they pass installation, auth
 
 ## Real lab capture checklist
 
-Record OS version, GraphQL schema hash, API authentication method (without credentials), storage filesystem types, actual Docker networks, VM state, paths, collector errors, log modes, and complete sanitized sample. Include a 7.4 multinet template with one stopped and one running container. Verify plugin `.plg` semantics and `.page` routing with real examples and target Unraid version; the `integrations/unraid7/` folder has **notes only**, no installable package.
+Record the OS version, GraphQL schema hash, API authentication method without credentials, filesystem types, Docker network layout, VM state, collector errors, and log modes in a sanitized sample. Include a 7.4 multinet template with one stopped and one running container. Exercise the shipped manifest and `.page` routes from `integrations/unraid7/` through the actual install, upgrade, and removal workflow on the target version.
 
 ## Future API change strategy
 

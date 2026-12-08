@@ -6,6 +6,7 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"time"
 
 	"github.com/alexphillips-dev/ImpactGuard/internal/analysis"
 	"github.com/alexphillips-dev/ImpactGuard/internal/collector"
@@ -31,8 +32,12 @@ func run(args []string) error {
 		return analyzeRecovery(args[1:])
 	case "capture-unraid":
 		return captureHost(args[1:])
+	case "host-capture-worker":
+		return hostCaptureWorker(args[1:])
 	case "host-watch":
 		return hostWatch(args[1:])
+	case "host-watch-start":
+		return hostWatchStart(args[1:])
 	case "host-watch-stop":
 		return hostWatchStop(args[1:])
 	case "host-event":
@@ -67,7 +72,7 @@ func run(args []string) error {
 		if err != nil {
 			return err
 		}
-		rep, err := analysis.Analyze(g, *node, *scenario)
+		rep, err := analysis.AnalyzeAt(g, *node, *scenario, time.Now())
 		if err != nil {
 			return err
 		}

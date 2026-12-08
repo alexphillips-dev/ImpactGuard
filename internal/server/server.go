@@ -217,12 +217,12 @@ func (s *snapshot) impact(w http.ResponseWriter, query url.Values, id string) {
 	if scenario == "" {
 		scenario = "failure"
 	}
-	result, err := analysis.Analyze(s.graph, node, scenario)
+	now := time.Now()
+	result, err := analysis.AnalyzeAt(s.graph, node, scenario, now)
 	if err != nil {
 		writeAPIError(w, http.StatusBadRequest, id, "invalid_selection", "Choose a component and supported scenario for this snapshot.")
 		return
 	}
-	now := time.Now()
 	writeJSON(w, http.StatusOK, struct {
 		analysis.Report
 		snapshotMetadata
@@ -242,20 +242,7 @@ func (s *snapshot) planner(w http.ResponseWriter, query url.Values, id string, s
 	}
 	now := time.Now()
 	metadata := s.metadata(now)
-	includeStorageVerification := !storageChanging && metadata.Freshness != "unknown" &&
-		(metadata.CaptureFreshness == "fresh" || metadata.CaptureFreshness == "demo")
-	if includeStorageVerification && metadata.CaptureFreshness != "demo" {
-		for _, row := range s.graph.Coverage {
-			if row.Source != "storage-path-resolution" && row.Source != "storage-topology" {
-				continue
-			}
-			if observed, err := time.Parse(time.RFC3339, row.ObservedAt); err == nil &&
-				(now.Before(observed) || now.Sub(observed) >= staleAfter) {
-				includeStorageVerification = false
-			}
-		}
-	}
-	result, err := analysis.SimulateWithStorageVerification(s.graph, query.Get("node"), query.Get("action"), includeStorageVerification)
+	result, err := analysis.SimulateAt(s.graph, query.Get("node"), query.Get("action"), now, !storageChanging)
 	if err != nil {
 		writeAPIError(w, http.StatusBadRequest, id, "invalid_selection", "Choose a component and supported action for this snapshot.")
 		return

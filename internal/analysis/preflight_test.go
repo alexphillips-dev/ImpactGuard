@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/alexphillips-dev/ImpactGuard/internal/model"
 )
@@ -127,6 +128,63 @@ func TestStoragePreflightUsesKnownResolutionAndScope(t *testing.T) {
 	report, err = Analyze(g, "vm", "migration")
 	if err != nil || countRule(report, "IG-STORAGE-001") != 0 || countRule(report, "IG-STORAGE-002") != 2 || report.Risk != "unknown" {
 		t.Fatalf("stale path promoted to blocker: %+v, %v", report, err)
+	}
+}
+
+func TestPreflightAgesCaptureAndSourceIndependently(t *testing.T) {
+	now := time.Date(2026, 12, 8, 17, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		name                              string
+		captureAge, storageAge, dockerAge time.Duration
+		wantStorage, wantDocker           bool
+		wantCurrentAtCapture              bool
+		agedSource                        string
+	}{
+		{name: "recent observations", captureAge: time.Minute, wantStorage: true, wantDocker: true, wantCurrentAtCapture: true},
+		{name: "old generation", captureAge: 48 * time.Hour, storageAge: 48 * time.Hour, dockerAge: 48 * time.Hour,
+			wantCurrentAtCapture: true, agedSource: "storage-path-resolution"},
+		{name: "fresh generation with old storage", captureAge: time.Minute, storageAge: time.Hour, wantDocker: true, agedSource: "storage-path-resolution"},
+		{name: "storage at cutoff", captureAge: time.Minute, storageAge: CaptureStaleAfter, wantDocker: true, agedSource: "storage-path-resolution"},
+		{name: "storage inside cutoff", captureAge: time.Minute, storageAge: CaptureStaleAfter - time.Nanosecond, wantStorage: true, wantDocker: true},
+		{name: "storage observation later than request", captureAge: time.Minute, storageAge: -time.Second, wantDocker: true, agedSource: "storage-path-resolution"},
+		{name: "fresh generation with old Docker", captureAge: time.Minute, dockerAge: time.Hour, wantStorage: true, agedSource: "docker"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			g := fixture()
+			g.Origin = "unraid-host"
+			g.CollectedAt = now.Add(-tc.captureAge).Format(time.RFC3339Nano)
+			g.Coverage = []model.Coverage{
+				{Source: "docker", Status: "complete", ObservedAt: now.Add(-tc.dockerAge).Format(time.RFC3339Nano)},
+				{Source: "storage-path-resolution", Status: "complete", ObservedAt: now.Add(-tc.storageAge).Format(time.RFC3339Nano)},
+			}
+			g.Nodes[1].Attributes = map[string]string{"ports_configured": `{"80/tcp":[{"HostIP":"192.0.2.1","HostPort":"8080"}]}`}
+			g.Nodes[2].Attributes = map[string]string{"state": "running", "ports_live": `{"80/tcp":[{"HostIP":"0.0.0.0","HostPort":"8080"}]}`}
+			g.Nodes = append(g.Nodes, model.Node{ID: "missing", Kind: "storage_path", Name: "/mnt/fixture/data",
+				Attributes: map[string]string{"storage_resolution": "missing"}})
+			g.Edges = append(g.Edges, model.Edge{From: "db", To: "missing", Relation: "mounts", Confidence: "observed"})
+			report, err := AnalyzeAt(g, "db", "update", now)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if (countRule(report, "IG-STORAGE-001") == 1) != tc.wantStorage ||
+				(countRule(report, "IG-NETWORK-002") == 1) != tc.wantDocker || report.ObservedCount != 1 {
+				t.Fatalf("incorrect preflight or lost captured relationship: %+v", report)
+			}
+			if !slices.Equal(report.Coverage, g.Coverage) {
+				t.Fatalf("analysis modified captured coverage: %+v", report.Coverage)
+			}
+			if tc.agedSource != "" && !slices.ContainsFunc(report.CoverageLimits, func(row model.Coverage) bool {
+				return row.Source == tc.agedSource && row.Stale && row.ObservedAt != ""
+			}) {
+				t.Fatalf("aged source did not retain its observation in the coverage limits: %+v", report.CoverageLimits)
+			}
+			if tc.wantCurrentAtCapture {
+				historical, err := Analyze(g, "db", "update")
+				if err != nil || historical.CoverageState != "complete" || countRule(historical, "IG-STORAGE-001") != 1 {
+					t.Fatalf("historical assessment lost capture-time findings: %+v, %v", historical, err)
+				}
+			}
+		})
 	}
 }
 

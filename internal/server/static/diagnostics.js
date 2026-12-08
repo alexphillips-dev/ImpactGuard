@@ -22,7 +22,7 @@ const scenarios = ['failure', 'remove', 'update', 'migration', 'path_change', 'n
 const inventoryFields = {
   resource_kinds: ['pool', 'disk', 'share', 'storage_path', 'container', 'docker_template', 'vm', 'network', 'service', 'backup', 'device', 'other', 'unknown'],
   relations: ['mounts', 'disk_on', 'hosted_on', 'within_share', 'attached_to', 'configured_for', 'shares_network_namespace',
-    'requires', 'routes_to', 'protected_by', 'reads_from', 'other', 'unknown'],
+    'requires', 'routes_to', 'protected_by', 'reads_from', 'pool_member', 'other', 'unknown'],
   confidence: ['observed', 'inferred', 'unknown'],
   evidence_sources: ['docker', 'docker_engine', 'docker_templates', 'operator_dependencies', 'libvirt', 'storage_inventory', 'storage_virtual_share', 'synthetic', 'other', 'unknown'],
   evidence_age: ages,

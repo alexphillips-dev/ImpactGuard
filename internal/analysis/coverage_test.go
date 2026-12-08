@@ -260,3 +260,25 @@ func TestCoverageDoesNotCertifyAbsentNativeOrUnclassifiedEvidence(t *testing.T) 
 		t.Fatalf("unclassified relation concealed uncertainty: %+v, %v", report, err)
 	}
 }
+
+func TestOptionalNativeStatusDoesNotChangeDependencyCoverage(t *testing.T) {
+	for _, kind := range []string{"container", "service"} {
+		t.Run(kind, func(t *testing.T) {
+			g := model.Graph{Origin: "unraid-host", Nodes: []model.Node{{ID: "root", Kind: kind, Name: "Root"}},
+				Coverage: []model.Coverage{{Source: "docker", Status: "complete"}}}
+			baseline, err := Analyze(g, "root", "failure")
+			if err != nil || baseline.CoverageState != "complete" {
+				t.Fatalf("baseline scope was not complete: %+v, %v", baseline, err)
+			}
+			for _, status := range []string{"complete", "partial", "unavailable"} {
+				g.Coverage = append(g.Coverage[:1], model.Coverage{Source: "unraid-api", Status: status})
+				report, err := Analyze(g, "root", "failure")
+				if err != nil || report.CoverageState != baseline.CoverageState || report.Risk != baseline.Risk ||
+					len(report.CoverageLimits) != 0 || len(report.Findings) != 0 || !slices.Equal(report.Coverage, g.Coverage) ||
+					!slices.Equal(report.RelevantCoverage, baseline.RelevantCoverage) {
+					t.Fatalf("optional native status %s changed dependency or lost global coverage: %+v, %v", status, report, err)
+				}
+			}
+		})
+	}
+}

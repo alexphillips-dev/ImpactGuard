@@ -67,6 +67,7 @@ async function fetchJSON(url, options, operation) {
   const started = performance.now();
   let outcome = 'network_error';
   let httpStatus;
+  let responseState;
   try {
     const response = await fetch(url, {
       credentials: 'same-origin', cache: 'no-store', headers: {Accept: 'application/json'}, ...options,
@@ -82,14 +83,17 @@ async function fetchJSON(url, options, operation) {
     const body = await response.json();
     const value = body?.data ?? body;
     if (operation === 'refresh' && value?.status !== 'ok') throw new Error('Unexpected refresh response.');
-    outcome = operation === 'refresh' && typeof value?.warning === 'string' && value.warning.trim() ? 'warning' : 'ok';
+    responseState = value?.status;
+    outcome = ['refresh', 'refresh-task'].includes(operation) && typeof value?.warning === 'string' && value.warning.trim() ? 'warning' : 'ok';
     return {value, snapshotID: response.headers.get('X-ImpactGuard-Snapshot-ID')};
   } catch (error) {
     if (error.name === 'TimeoutError') outcome = 'timed_out';
     else if (error.name === 'AbortError') outcome = 'aborted';
     throw error;
   } finally {
-    diagnostics.record(operation, outcome, performance.now() - started, httpStatus);
+    const duration = performance.now() - started;
+    if (operation !== 'refresh-task') diagnostics.record(operation, outcome, duration, httpStatus);
+    else if (outcome !== 'ok' || ['ok', 'done'].includes(responseState)) diagnostics.record('refresh', outcome, duration, httpStatus);
   }
 }
 
@@ -168,6 +172,7 @@ function installGraph(graph, status, snapshotID) {
   }
   graph = {...graph, nodes: graph.nodes ?? [], edges: graph.edges ?? [], snapshot_id: snapshotID ?? graph.snapshot_id};
   const facts = snapshotFacts(graph, graph.snapshot_id ? status : null);
+  const captureChanged = state.snapshotID !== (graph.snapshot_id ?? '');
   state.graph = graph;
   state.index = indexGraph(graph);
   state.snapshotID = graph.snapshot_id ?? '';
@@ -192,6 +197,7 @@ function installGraph(graph, status, snapshotID) {
   elements.search.disabled = graph.nodes.length === 0;
   const starterSelection = facts.isDemo && state.index.nodes.has('pool:cache_apps') ? 'pool:cache_apps' : '';
   updateOptions(state.selected || starterSelection);
+  if (captureChanged) diagnostics.inventoryChanged();
   void comparison.inventoryChanged();
 }
 
@@ -316,8 +322,9 @@ async function refreshSnapshot(useTask = false) {
       return finishNativeCapture(value, async (task, requestSignal) => (
         await fetchJSON(apiURL('refresh-task', {task}), {signal: requestSignal}, 'refresh-task')
       ).value, signal);
-    })().finally(diagnostics.inventoryChanged);
+    })();
     const reloaded = await loadSnapshot();
+    if (!reloaded) diagnostics.inventoryChanged();
     if (reloaded && typeof result.warning === 'string' && result.warning.trim()) {
       const warning = result.warning === historyCopyWarning
         ? t(historyCopyWarning)
@@ -325,9 +332,11 @@ async function refreshSnapshot(useTask = false) {
       showRefreshNotice(warning);
     }
   } catch (error) {
+    const beforeReload = state.snapshotID;
     if (error.status === 429) {
       const hadSavedCapture = Boolean(state.graph && state.graph.origin !== 'unavailable');
       const reloaded = await loadSnapshot({keepPreviousReport: hadSavedCapture});
+      if (beforeReload === state.snapshotID) diagnostics.inventoryChanged();
       if (reloaded || !hadSavedCapture) {
         showRefreshNotice(reloaded && state.graph.origin !== 'unavailable'
           ? t('Inventory refresh is busy or rate-limited. Showing the latest saved capture.')
@@ -336,6 +345,7 @@ async function refreshSnapshot(useTask = false) {
       return;
     }
     if (!state.graph) await loadSnapshot();
+    if (beforeReload === state.snapshotID) diagnostics.inventoryChanged();
     const saved = state.graph && state.graph.origin !== 'unavailable';
     if (error.name === 'TimeoutError') {
       showRefreshNotice(t('Refresh timed out. Reload the page to check for an updated snapshot.'));

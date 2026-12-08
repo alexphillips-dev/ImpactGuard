@@ -7,13 +7,23 @@ if (!ig_native_cli() || $argc !== 2 || $argv[1] !== 'nchan') {
     exit(2);
 }
 $id = getenv('NCHAN_TASK');
-if (!ig_native_task_id($id) || !ig_load_task_queue() ||
-    (ig_native_task_result(task_read($id), $id)['status'] ?? '') !== 'running') {
+if (!ig_native_task_id($id) || !ig_load_task_queue()) {
+    exit(1);
+}
+$task = task_read($id);
+if (ig_native_task_result($task, $id) === null || $task['status'] !== 'running') {
     exit(1);
 }
 
 ig_publish_native('plugins', ig_escape(ig_t('Refresh ImpactGuard inventory')));
 $response = ig_run(['capture-unraid'], 32);
+$outcome = ig_capture_task_outcome($response);
+if ($outcome !== null) {
+    ig_save_capture_task_outcome($task, $outcome);
+    if ($outcome === 'history-warning') {
+        ig_publish_native('plugins', ig_escape(ig_t(IG_CAPTURE_HISTORY_WARNING)));
+    }
+}
 if (($response[0] ?? 0) !== 200) {
     ig_publish_native('plugins', '_ERROR_');
     exit(1);

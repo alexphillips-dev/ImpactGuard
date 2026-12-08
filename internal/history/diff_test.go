@@ -98,6 +98,116 @@ func TestDiffIgnoresAddedStorageDiagnosticObservations(t *testing.T) {
 	}
 }
 
+func TestDiffIgnoresPhysicalBackingButKeepsConfiguredMountChanges(t *testing.T) {
+	before := capture("2026-12-07T10:00:00Z")
+	after := capture("2026-12-07T11:00:00Z")
+	for _, g := range []*model.Graph{&before, &after} {
+		node := model.Node{ID: "storage-path", Kind: "storage_path", Name: "/mnt/cache/appdata", Attributes: map[string]string{"mount_type": "bind"}}
+		attrs := node.Attributes
+		if g == &before {
+			attrs["storage_resolution"] = "verified"
+			attrs["storage_resolved_path"] = "/mnt/cache/appdata"
+			attrs["storage_mount_kind"] = "local"
+			attrs["storage_mount_point"] = "/mnt/cache"
+			attrs["storage_backing_reported"], attrs["storage_backing_candidates"] = "2", "1"
+			g.Edges = append(g.Edges, model.Edge{
+				From: node.ID, To: "pool", Relation: "hosted_on", Confidence: "observed",
+				Evidence: []model.Evidence{{Source: "Unraid disks.ini and kernel mount table", Detail: "Observed physical backing."}},
+			})
+		} else {
+			attrs["storage_resolution"] = "missing"
+			attrs["storage_existing_parent"], attrs["storage_missing_suffix"] = "/mnt/cache", "appdata"
+		}
+		g.Nodes = append(g.Nodes, node, model.Node{ID: "pool", Kind: "pool", Name: "cache"})
+		g.Edges = append(g.Edges, model.Edge{
+			From: "workload", To: node.ID, Relation: "mounts", Confidence: "observed",
+			Evidence: []model.Evidence{{Source: "docker inspect", Detail: "Bind mount at /config."}},
+		})
+	}
+	for _, pair := range [][2]model.Graph{{before, after}, {after, before}} {
+		report := requireDiff(t, pair[0], pair[1])
+		if len(report.Resources)+len(report.Dependencies)+len(report.Warnings) != 0 {
+			t.Fatalf("physical path observations changed the configuration history: %+v", report)
+		}
+	}
+	after.Edges[len(after.Edges)-1].Evidence[0].Detail = "Bind mount at /cache."
+	report := requireDiff(t, before, after)
+	if len(report.Resources) != 0 || len(report.Dependencies) != 1 ||
+		report.Dependencies[0].Relation != "mounts" || report.Dependencies[0].Change != "modified" {
+		t.Fatalf("changed configured mount destination was lost: %+v", report)
+	}
+}
+
+func TestDiffVerifiesLegacyMembershipAgainstCurrentPoolEvidence(t *testing.T) {
+	const oldAt = "2026-12-07T10:00:00Z"
+	const newAt = "2026-12-07T11:00:00Z"
+	for _, tc := range []struct {
+		name   string
+		mutate func(*model.Graph, *model.Graph)
+		remove bool
+	}{
+		{name: "legacy positive evidence and a current complete pool census", remove: true},
+		{name: "legacy target census unknown", mutate: func(_, after *model.Graph) {
+			delete(after.Nodes[0].Attributes, model.PoolMembershipObservedAtAttribute)
+		}},
+		{name: "target census belongs to a different capture", mutate: func(_, after *model.Graph) {
+			after.Nodes[0].Attributes[model.PoolMembershipObservedAtAttribute] = oldAt
+		}},
+		{name: "target topology count lacks corresponding evidence", mutate: func(_, after *model.Graph) {
+			after.Nodes[0].Attributes["storage_members"] = "2"
+		}},
+		{name: "stale older topology", mutate: func(before, _ *model.Graph) { before.Coverage[0].Stale = true }},
+		{name: "partial newer inventory", mutate: func(_, after *model.Graph) { after.Coverage[0].Status = "partial" }},
+		{name: "membership edge evidence belongs to older source", mutate: func(before, _ *model.Graph) {
+			before.Edges[len(before.Edges)-1].Evidence[0].ObservedAt = "2026-12-07T09:59:00Z"
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			generation := func(when string) model.Graph {
+				return model.Graph{
+					Origin: "unraid-host", SchemaVersion: "1.0", CollectedAt: when,
+					Nodes: []model.Node{
+						{ID: "cache", Name: "cache", Kind: "pool", Attributes: map[string]string{}},
+						{ID: "survivor", Name: "cache", Kind: "disk", Attributes: map[string]string{"storage_device_class": "pool_member"}},
+					},
+					Edges: []model.Edge{{
+						From: "cache", To: "survivor", Relation: "pool_member", Confidence: "observed",
+						Evidence: []model.Evidence{{Source: model.NativePoolTopologyEvidenceSource, Detail: "Matched slot.", ObservedAt: when}},
+					}},
+					Coverage: []model.Coverage{
+						{Source: "unraid-storage", Status: "complete", ObservedAt: when},
+						{Source: "libvirt", Status: "unavailable"},
+					},
+				}
+			}
+			before, after := generation(oldAt), generation(newAt)
+			before.Nodes = append(before.Nodes, model.Node{
+				ID: "member", Name: "cache2", Kind: "disk", Attributes: map[string]string{"storage_device_class": "pool_member"},
+			})
+			before.Edges = append(before.Edges, model.Edge{
+				From: "cache", To: "member", Relation: "pool_member", Confidence: "observed",
+				Evidence: []model.Evidence{{Source: model.NativePoolTopologyEvidenceSource, Detail: "Matched slot.", ObservedAt: oldAt}},
+			})
+			before.Nodes[0].Attributes["storage_members"] = "2"
+			after.Nodes[0].Attributes["storage_members"] = "1"
+			after.Nodes[0].Attributes[model.PoolMembershipObservedAtAttribute] = newAt
+			if tc.mutate != nil {
+				tc.mutate(&before, &after)
+			}
+			report := requireDiff(t, before, after)
+			if tc.remove {
+				if len(report.Resources) != 1 || report.Resources[0].Change != "removed" ||
+					len(report.Dependencies) != 1 || report.Dependencies[0].Change != "removed" || len(report.Warnings) != 0 {
+					t.Fatalf("current matching pool evidence did not confirm removal: %+v", report)
+				}
+			} else if len(report.Resources)+len(report.Dependencies) != 0 ||
+				report.SuppressedRemovedResources != 1 || report.SuppressedRemovedDependencies != 1 || len(report.Warnings) != 1 {
+				t.Fatalf("absent or stale pool evidence confirmed removal: %+v", report)
+			}
+		})
+	}
+}
+
 func TestDiffUsesCurrentDockerCoverageForSurvivingContainerEdges(t *testing.T) {
 	for _, tc := range []struct {
 		name    string

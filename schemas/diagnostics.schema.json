@@ -101,7 +101,7 @@
         "relations": {
           "type": "object",
           "propertyNames": {
-            "enum": ["mounts", "disk_on", "hosted_on", "within_share", "attached_to", "configured_for", "shares_network_namespace", "requires", "routes_to", "protected_by", "reads_from", "other", "unknown"]
+            "enum": ["mounts", "disk_on", "hosted_on", "within_share", "attached_to", "configured_for", "shares_network_namespace", "requires", "routes_to", "protected_by", "reads_from", "pool_member", "other", "unknown"]
           },
           "additionalProperties": {"type": "integer", "minimum": 0, "maximum": 1000000}
         },

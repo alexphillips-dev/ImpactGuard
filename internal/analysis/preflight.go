@@ -33,9 +33,8 @@ type preflightResult struct {
 	virtualShare     bool
 }
 
-func preflight(graph model.Graph, nodes map[string]model.Node, selected model.Node, scenario string, affected map[string]*pathState, unclassified bool) preflightResult {
+func preflight(graph model.Graph, coverage map[string]model.Coverage, nodes map[string]model.Node, selected model.Node, scenario string, affected map[string]*pathState, unclassified bool) preflightResult {
 	var findings []Finding
-	coverage := coverageBySource(graph)
 	scope := coverageScope{sources: make(map[string]bool)}
 	scope.includeNode(selected)
 	virtualShare := selected.Kind == "share"
@@ -118,7 +117,7 @@ func preflight(graph model.Graph, nodes map[string]model.Node, selected model.No
 	for _, source := range limits {
 		detail := "Source coverage is " + source.Status + "."
 		if source.Stale {
-			detail = "Source observations are from a previous capture."
+			detail = "Source coverage is stale."
 		}
 		if source.Reason == "vm_manager_disabled" {
 			detail += " VM Manager is disabled. Stored VM definitions could not be checked."
