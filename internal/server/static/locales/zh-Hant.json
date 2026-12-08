@@ -52,6 +52,7 @@
     "Check both host port mappings before recreating the selected container.": "在重新建立所選容器之前檢查兩個主機連接埠對映。",
     "Check collection, snapshot, and browser health. Review the sanitized support file before sharing it.": "檢查集合、快照和瀏覽器運作狀況。在共享之前查看經過清理的支援文件。",
     "Check whether this stored assignment is still intended and verify it when the workload starts.": "檢查此儲存的分配是否仍然是預期的，並在工作負載啟動時驗證它。",
+    "Checked items are hidden in Diagram, List, and affected components.": "選取的項目隱藏在圖表、清單和受影響的元件中。",
     "Choose a component and scenario": "選擇組件和場景",
     "Choose a component to explore": "選擇要探索的組件",
     "Choose two different saved snapshots.": "選擇兩個不同的已儲存快照。",
@@ -144,10 +145,12 @@
     "Focus component": "焦點元件",
     "Fresh capture": "新鮮捕捉",
     "Future": "未來",
+    "Hide results": "隱藏結果",
     "History": "歷史",
     "Hosts": "主辦單位",
     "Identify and relocate required data or references before removal.": "在刪除之前識別並重新定位所需的資料或參考。",
     "If validation fails, stop changes, preserve source data, and follow the independently verified rollback procedure.": "如果驗證失敗，請停止更改，保留來源數據，並遵循獨立驗證的回滾程序。",
+    "Impact totals and downloads use the full report.": "影響總數和下載量使用完整報告。",
     "ImpactGuard change impact": "ImpactGuard 變更影響",
     "ImpactGuard could not interpret the kernel mount records": "ImpactGuard 無法解釋內核掛載記錄",
     "ImpactGuard could not load its installed interface.": "ImpactGuard 無法載入其已安裝的介面。",
@@ -235,6 +238,7 @@
     "Networks": "網路",
     "Next": "下一個",
     "No VM domains were configured": "未配置VM域",
+    "No affected components match the current filters.": "沒有受影響的組件與當前過濾器相符。",
     "No available components": "沒有可用的組件",
     "No captured resources are available.": "沒有捕獲的資源可用。",
     "No component is available to analyze.": "沒有可用於分析的組件。",
@@ -352,6 +356,7 @@
     "Share-level": "Unraid 用戶分享級別",
     "Share-level · possible backing": "Unraid 用戶共享等級 · 可能的底層存儲",
     "Shares": "股份",
+    "Show all results": "顯示所有結果",
     "Show more affected components": "顯示更多受影響的組件",
     "Show on map": "在地圖上顯示",
     "Sign in to Unraid again to access snapshot history.": "再次登入Unraid即可存取快照歷史記錄。",
@@ -651,6 +656,9 @@
     },
     "{count} components": {
       "other": "{count} 個組件"
+    },
+    "{count} components hidden by filters": {
+      "other": "{count} 個組件被過濾器隱藏"
     },
     "{count} hops": {
       "other": "{count} 跳"

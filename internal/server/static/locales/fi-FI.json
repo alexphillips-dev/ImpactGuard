@@ -52,6 +52,7 @@
     "Check both host port mappings before recreating the selected container.": "Tarkista molemmat isäntäporttikartoitukset ennen valitun säilön luomista uudelleen.",
     "Check collection, snapshot, and browser health. Review the sanitized support file before sharing it.": "Tarkista kokoelma, tilannekuva ja selaimen kunto. Tarkista desinfioitu tukitiedosto ennen sen jakamista.",
     "Check whether this stored assignment is still intended and verify it when the workload starts.": "Tarkista, onko tämä tallennettu tehtävä edelleen tarkoitettu, ja tarkista se, kun työkuorma alkaa.",
+    "Checked items are hidden in Diagram, List, and affected components.": "Valitut kohteet on piilotettu kaavioon, luetteloon ja niihin vaikuttaviin komponentteihin.",
     "Choose a component and scenario": "Valitse komponentti ja skenaario",
     "Choose a component to explore": "Valitse tutkittava komponentti",
     "Choose two different saved snapshots.": "Valitse kaksi erilaista tallennettua tilannekuvaa.",
@@ -144,10 +145,12 @@
     "Focus component": "Tarkennuskomponentti",
     "Fresh capture": "Tuoretta vangitsemista",
     "Future": "Tulevaisuus",
+    "Hide results": "Piilota tulokset",
     "History": "Historia",
     "Hosts": "Isännät",
     "Identify and relocate required data or references before removal.": "Tunnista ja siirrä tarvittavat tiedot tai viittaukset ennen poistamista.",
     "If validation fails, stop changes, preserve source data, and follow the independently verified rollback procedure.": "Jos validointi epäonnistuu, keskeytä muutokset, säilytä lähdetiedot ja noudata itsenäisesti vahvistettua palautusmenettelyä.",
+    "Impact totals and downloads use the full report.": "Vaikutusten kokonaismäärät ja lataukset käyttävät koko raporttia.",
     "ImpactGuard change impact": "ImpactGuard muutosvaikutus",
     "ImpactGuard could not interpret the kernel mount records": "ImpactGuard ei voinut tulkita ytimen asennustietueita",
     "ImpactGuard could not load its installed interface.": "ImpactGuard ei voinut ladata asennettua käyttöliittymää.",
@@ -235,6 +238,7 @@
     "Networks": "Verkot",
     "Next": "Seuraavaksi",
     "No VM domains were configured": "VM-toimialueita ei määritetty",
+    "No affected components match the current filters.": "Mikään vaikuttanut komponentti ei vastaa nykyisiä suodattimia.",
     "No available components": "Ei saatavilla olevia komponentteja",
     "No captured resources are available.": "Kaapattuja resursseja ei ole saatavilla.",
     "No component is available to analyze.": "Mitään komponenttia ei ole saatavilla analysoitavaksi.",
@@ -352,6 +356,7 @@
     "Share-level": "Unraid käyttäjän osuustaso",
     "Share-level · possible backing": "Unraid käyttäjäosuus · Mahdollinen taustalla oleva tallennustila",
     "Shares": "Osakkeet",
+    "Show all results": "Näytä kaikki tulokset",
     "Show more affected components": "Näytä enemmän vaikuttavia komponentteja",
     "Show on map": "Näytä kartalla",
     "Sign in to Unraid again to access snapshot history.": "Kirjaudu sisään numeroon Unraid uudelleen päästäksesi tilannekuvahistoriaan.",
@@ -658,6 +663,10 @@
     "{count} components": {
       "one": "{count} komponentti",
       "other": "{count} komponenttia"
+    },
+    "{count} components hidden by filters": {
+      "one": "{count} komponentti piilotettu suodattimilla",
+      "other": "{count} komponenttia piilotettu suodattimilla"
     },
     "{count} hops": {
       "one": "{count} hop",

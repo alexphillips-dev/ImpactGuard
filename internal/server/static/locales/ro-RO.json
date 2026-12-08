@@ -52,6 +52,7 @@
     "Check both host port mappings before recreating the selected container.": "Verificați ambele mapări ale porturilor gazdă înainte de a recrea containerul selectat.",
     "Check collection, snapshot, and browser health. Review the sanitized support file before sharing it.": "Verificați colecția, instantaneul și starea browserului. Examinați fișierul de asistență igienizat înainte de a-l partaja.",
     "Check whether this stored assignment is still intended and verify it when the workload starts.": "Verificați dacă această atribuire stocată este încă destinată și verificați-o când începe volumul de lucru.",
+    "Checked items are hidden in Diagram, List, and affected components.": "Elementele bifate sunt ascunse în Diagramă, Listă și componentele afectate.",
     "Choose a component and scenario": "Alegeți o componentă și un scenariu",
     "Choose a component to explore": "Alegeți o componentă de explorat",
     "Choose two different saved snapshots.": "Alegeți două instantanee salvate diferite.",
@@ -144,10 +145,12 @@
     "Focus component": "Componenta de focalizare",
     "Fresh capture": "Captură proaspătă",
     "Future": "Viitor",
+    "Hide results": "Ascunde rezultatele",
     "History": "Istorie",
     "Hosts": "Gazde",
     "Identify and relocate required data or references before removal.": "Identificați și mutați datele sau referințele necesare înainte de eliminare.",
     "If validation fails, stop changes, preserve source data, and follow the independently verified rollback procedure.": "Dacă validarea eșuează, opriți modificările, păstrați datele sursă și urmați procedura de rollback verificată independent.",
+    "Impact totals and downloads use the full report.": "Totalurile impactului și descărcările folosesc raportul complet.",
     "ImpactGuard change impact": "ImpactGuard impactul schimbării",
     "ImpactGuard could not interpret the kernel mount records": "ImpactGuard nu a putut interpreta înregistrările de montare a nucleului",
     "ImpactGuard could not load its installed interface.": "ImpactGuard nu și-a putut încărca interfața instalată.",
@@ -235,6 +238,7 @@
     "Networks": "Rețele",
     "Next": "Următorul",
     "No VM domains were configured": "Nu a fost configurat niciun domeniu VM",
+    "No affected components match the current filters.": "Nicio componentă afectată nu se potrivește cu filtrele actuale.",
     "No available components": "Nu există componente disponibile",
     "No captured resources are available.": "Nu sunt disponibile resurse capturate.",
     "No component is available to analyze.": "Nicio componentă nu este disponibilă pentru analiză.",
@@ -352,6 +356,7 @@
     "Share-level": "Unraid nivel de partajare a utilizatorului",
     "Share-level · possible backing": "Unraid nivel de partajare a utilizatorului · Posibil stocare subiacentă",
     "Shares": "Acțiuni",
+    "Show all results": "Afișați toate rezultatele",
     "Show more affected components": "Afișați mai multe componente afectate",
     "Show on map": "Arată pe hartă",
     "Sign in to Unraid again to access snapshot history.": "Conectați-vă din nou la Unraid pentru a accesa istoricul instantaneelor.",
@@ -665,6 +670,11 @@
       "one": "{count} componentă",
       "few": "{count} componente",
       "other": "{count} de componente"
+    },
+    "{count} components hidden by filters": {
+      "one": "{count} componentă ascunsă de filtre",
+      "few": "{count} componente ascunse de filtre",
+      "other": "{count} de componente ascunse de filtre"
     },
     "{count} hops": {
       "one": "{count} hop",

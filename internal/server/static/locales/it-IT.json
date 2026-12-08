@@ -52,6 +52,7 @@
     "Check both host port mappings before recreating the selected container.": "Controlla entrambe le mappature delle porte host prima di ricreare il contenitore selezionato.",
     "Check collection, snapshot, and browser health. Review the sanitized support file before sharing it.": "Controlla la raccolta, lo snapshot e l'integrità del browser. Esaminare il file di supporto disinfettato prima di condividerlo.",
     "Check whether this stored assignment is still intended and verify it when the workload starts.": "Controlla se questa assegnazione memorizzata è ancora prevista e verificala all'avvio del carico di lavoro.",
+    "Checked items are hidden in Diagram, List, and affected components.": "Gli elementi selezionati vengono nascosti nel diagramma, nell'elenco e nei componenti interessati.",
     "Choose a component and scenario": "Scegli un componente e uno scenario",
     "Choose a component to explore": "Scegli un componente da esplorare",
     "Choose two different saved snapshots.": "Scegli due diverse istantanee salvate.",
@@ -144,10 +145,12 @@
     "Focus component": "Componente di messa a fuoco",
     "Fresh capture": "Cattura fresca",
     "Future": "Futuro",
+    "Hide results": "Nascondi risultati",
     "History": "Storia",
     "Hosts": "Ospiti",
     "Identify and relocate required data or references before removal.": "Identificare e riposizionare i dati o i riferimenti richiesti prima della rimozione.",
     "If validation fails, stop changes, preserve source data, and follow the independently verified rollback procedure.": "Se la convalida fallisce, interrompi le modifiche, preserva i dati di origine e segui la procedura di rollback verificata in modo indipendente.",
+    "Impact totals and downloads use the full report.": "I totali e i download dell'impatto utilizzano il report completo.",
     "ImpactGuard change impact": "ImpactGuard cambia impatto",
     "ImpactGuard could not interpret the kernel mount records": "ImpactGuard non è riuscito a interpretare i record di montaggio del kernel",
     "ImpactGuard could not load its installed interface.": "ImpactGuard non è riuscito a caricare l'interfaccia installata.",
@@ -235,6 +238,7 @@
     "Networks": "Reti",
     "Next": "Prossimo",
     "No VM domains were configured": "Nessun dominio VM configurato",
+    "No affected components match the current filters.": "Nessun componente interessato corrisponde ai filtri attuali.",
     "No available components": "Nessun componente disponibile",
     "No captured resources are available.": "Nessuna risorsa catturata è disponibile.",
     "No component is available to analyze.": "Nessun componente è disponibile per l'analisi.",
@@ -352,6 +356,7 @@
     "Share-level": "Unraid livello di condivisione degli utenti",
     "Share-level · possible backing": "Unraid livello di condivisione utente · Possibile spazio di archiviazione sottostante",
     "Shares": "Azioni",
+    "Show all results": "Mostra tutti i risultati",
     "Show more affected components": "Mostra più componenti interessati",
     "Show on map": "Mostra sulla mappa",
     "Sign in to Unraid again to access snapshot history.": "Accedi nuovamente a Unraid per accedere alla cronologia degli snapshot.",
@@ -665,6 +670,11 @@
       "one": "{count} componente",
       "many": "{count} componenti",
       "other": "{count} componenti"
+    },
+    "{count} components hidden by filters": {
+      "one": "{count} componente nascosto dai filtri",
+      "many": "{count} componenti nascosti dai filtri",
+      "other": "{count} componenti nascosti dai filtri"
     },
     "{count} hops": {
       "one": "{count} salto",

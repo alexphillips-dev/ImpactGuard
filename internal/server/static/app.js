@@ -3,6 +3,7 @@ import {element, kindLabel, renderReport} from './presentation.js';
 import {bindWorkspaceTabs, createDiagnostics} from './diagnostics.js';
 import {createDependencyMap} from './map.js';
 import {createSnapshotComparison} from './comparison.js';
+import {createResultFilters} from './result-filters.js';
 import {msg, number, p, t} from './i18n.js';
 
 const historyCopyWarning = msg('Inventory refreshed. The history copy could not be saved.');
@@ -18,7 +19,7 @@ const elements = Object.fromEntries(Object.entries({
 }).map(([name, id]) => [name, root.querySelector(`#${id}`)]));
 
 const state = {
-  graph: null, index: null, selected: '', snapshotID: '', legacyIncomplete: true, snapshotRequest: null, analysisRequest: null,
+  graph: null, index: null, selected: '', snapshotID: '', legacyIncomplete: true, snapshotRequest: null, analysisRequest: null, updateAffected: null,
 };
 const diagnostics = createDiagnostics(root, async (route, signal) => {
   return (await fetchJSON(apiURL(route), {signal}, route)).value;
@@ -27,6 +28,11 @@ const dependencyMap = createDependencyMap(root, {
   selectComponent: chooseFromGraph,
   containerIconURL: root.dataset.apiGateway ? name => apiURL('container-icon', {name}) : null,
 });
+const resultFilters = createResultFilters(root.querySelector('#result-filters'), isHidden => {
+  dependencyMap.setResultExclusions(isHidden);
+  state.updateAffected?.(isHidden);
+});
+if (resultFilters.isHidden) dependencyMap.setResultExclusions(resultFilters.isHidden);
 const comparison = createSnapshotComparison(root, {
   request: async (route, parameters, signal) => (await fetchJSON(apiURL(route, parameters), {signal}, route)).value,
   selectComponent: {
@@ -86,6 +92,7 @@ function resetReport(text) {
   elements.risk.className = 'risk risk-muted';
   elements.risk.textContent = t('Awaiting analysis');
   elements.resultsContent.replaceChildren();
+  state.updateAffected = null;
   dependencyMap.setReport(null);
   reportStatus(text);
   const node = state.index?.nodes.get(state.selected);
@@ -156,8 +163,10 @@ function installGraph(graph, status, snapshotID) {
   dependencyMap.setSnapshot(graph, state.index, facts);
 
   const kindBefore = elements.kind.value;
+  const kinds = [...new Set(graph.nodes.map(node => node.kind))].sort();
+  resultFilters.setKinds(kinds);
   elements.kind.replaceChildren(new Option(t('All types'), ''));
-  for (const kind of [...new Set(graph.nodes.map(node => node.kind))].sort()) {
+  for (const kind of kinds) {
     elements.kind.append(new Option(kindLabel(kind), kind));
   }
   if ([...elements.kind.options].some(option => option.value === kindBefore)) elements.kind.value = kindBefore;
@@ -203,7 +212,8 @@ async function analyze() {
       }
       dependencyMap.setReport(report, captureFreshness);
     }
-    renderReport(elements, report, state.index.nodes, state.legacyIncomplete, sameCapture ? dependencyMap.focusImpact : undefined);
+    state.updateAffected = renderReport(elements, report, state.index.nodes, state.legacyIncomplete,
+      sameCapture ? dependencyMap.focusImpact : undefined, resultFilters.isHidden);
     diagnostics.setScenario(report);
     const count = Number.isInteger(report.observed_count) && Number.isInteger(report.inferred_count)
       ? report.observed_count + report.inferred_count

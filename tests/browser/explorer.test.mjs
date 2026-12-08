@@ -7,6 +7,7 @@ import {tmpdir} from 'node:os';
 import {dirname, join, resolve} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import {test} from 'node:test';
+import './map-filter.test.mjs';
 
 const assets = new URL('../../internal/server/static/', import.meta.url);
 const paths = [
@@ -161,7 +162,7 @@ function json(response, data, status = 200, headers = {}) {
 
 const browserAssets = new Set([
   '/app.js', '/explorer.js', '/presentation.js', '/diagnostics.js', '/map.js', '/map-model.js', '/map-viewport.js',
-  '/comparison.js', '/backend-text.js', '/i18n.js', '/styles.css', '/impactguard.png',
+  '/comparison.js', '/backend-text.js', '/i18n.js', '/result-filters.js', '/styles.css', '/impactguard.png',
 ]);
 const nativeShieldPath = '/plugins/impactguard/images/impactguard.png';
 const localeManifest = JSON.parse(await readFile(new URL('locales/manifest.json', assets), 'utf8'));
@@ -1458,6 +1459,97 @@ test('discovery evidence keeps installed workloads, saved templates, share polic
   await click('[data-overview-kind="docker_template"]');
   assert.equal(await evaluate("document.querySelector('#map-overview-count').textContent"), '1 component');
   assert.match(await evaluate("document.querySelector('#map-overview-rows').textContent"), /Example-app.*Configuration differs/);
+  assert.deepEqual(runtimeErrors, []);
+});
+
+test('hide results filters inferred disks across the diagram, list, and impact report', {timeout: 25_000}, async t => {
+  const anchor = {id: 'pool:filters', name: 'Filter pool', kind: 'pool'};
+  const certain = {id: 'disk:certain', name: 'Observed member', kind: 'disk'};
+  const possible = {id: 'disk:possible', name: 'Possible member', kind: 'disk'};
+  const path = {id: 'path:filter', name: '/mnt/user/example', kind: 'storage_path'};
+  const relationship = (from, to, confidence) => ({
+    from: from.id, to: to.id, confidence, relation: 'requires',
+    evidence: [{source: 'docker inspect', detail: 'Fixture evidence', observed_at: capture}],
+  });
+  const edges = [relationship(certain, anchor, 'observed'), relationship(path, anchor, 'observed'),
+    relationship(possible, path, 'inferred')];
+  const graph = {...initialGraph, nodes: [anchor, certain, possible, path], edges};
+  const report = {selected: anchor, scenario: 'failure', risk: 'moderate', risk_score: 30,
+    observed_count: 1, inferred_count: 1, coverage_state: 'complete',
+    impacts: [{...certain, classification: 'observed', depth: 1, path: [certain.id, anchor.id], hops: edges.slice(0, 1)},
+      {...possible, classification: 'inferred', depth: 2, path: [possible.id, path.id, anchor.id], hops: edges.slice(1).reverse()}]};
+  const snapshot = 'd'.repeat(64);
+  let requests = 0;
+  const html = await readFile(new URL('index.html', assets), 'utf8');
+  const server = createServer(async (request, response) => {
+    const url = new URL(request.url, 'http://localhost');
+    if (url.pathname === '/api/v1/graph') return json(response, graph, 200, {'X-ImpactGuard-Snapshot-ID': snapshot});
+    if (url.pathname === '/api/v1/status') return json(response, {snapshot_id: snapshot, freshness: 'fresh', coverage});
+    if (url.pathname === '/api/v1/impact') {
+      requests += 1;
+      return json(response, {...report, snapshot_id: snapshot});
+    }
+    if (await serveBrowserAsset(url.pathname, response)) return;
+    if (url.pathname !== '/') return response.writeHead(404).end();
+    response.writeHead(200, {'Content-Type': 'text/html', 'Content-Security-Policy': "default-src 'self'; object-src 'none'"});
+    response.end(html);
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => { server.close(); server.closeAllConnections(); });
+  const {cdp, evaluate, runtimeErrors} = await launchBrowser(t);
+  const click = selector => evaluate(`document.querySelector(${JSON.stringify(selector)}).click()`);
+  const textAt = selector => evaluate(`document.querySelector(${JSON.stringify(selector)}).textContent`);
+  const summary = '#result-filters summary';
+  const inferred = '#result-filter-options [data-kind="disk"][data-confidence="inferred"]';
+  const observed = '#result-filter-options [data-kind="disk"][data-confidence="observed"]';
+  const displayedTargets = () => evaluate("[...document.querySelectorAll('#network-plot .map-node')].map(node => node.dataset.nodeId)");
+  const rows = '#results-content .impact-list';
+
+  await cdp('Emulation.setDeviceMetricsOverride', {width: 1440, height: 920, deviceScaleFactor: 1, mobile: false});
+  await cdp('Page.navigate', {url: `http://127.0.0.1:${server.address().port}/`});
+  await until(() => evaluate("document.querySelectorAll('.impact-row').length === 2"), 'Initial impact report did not load');
+  const baselineRequests = requests;
+  const originalTotals = await textAt('.impact-metrics');
+  assert.ok((await displayedTargets()).includes(possible.id));
+  await click(summary);
+  await click(inferred);
+  assert.equal(await textAt('#result-filter-count'), '1');
+  assert.ok(!(await displayedTargets()).includes(possible.id));
+  assert.ok((await displayedTargets()).includes(certain.id));
+  assert.match(await textAt('#graph-scope'), /1 component hidden by filters/);
+  assert.doesNotMatch(await textAt(rows), /Possible member/);
+  assert.match(await textAt(rows), /Observed member/);
+  assert.equal(await textAt('.impact-metrics'), originalTotals);
+  assert.match(await textAt('#risk'), /30\/100/);
+  assert.equal(requests, baselineRequests, 'Checkbox changes must not rerun analysis');
+
+  await click('[data-map-mode="list"]');
+  assert.doesNotMatch(await textAt('#graph-relations'), /Possible member/);
+  assert.match(await textAt('#graph-relations'), /Observed member/);
+  await click('[data-map-mode="overview"]');
+  assert.match(await textAt('#map-overview-rows'), /Possible member/);
+  await cdp('Page.reload');
+  await until(() => evaluate("document.querySelectorAll('.impact-row').length === 1"), 'Hide rules were lost on reload');
+  await cdp('Emulation.setDeviceMetricsOverride', {width: 320, height: 820, deviceScaleFactor: 1, mobile: false});
+  await click(summary);
+  assert.equal(await evaluate(`document.querySelector(${JSON.stringify(inferred)}).checked`), true);
+  assert.ok(await evaluate(`{
+    const {left, right} = document.querySelector('.result-filter-menu').getBoundingClientRect();
+    left >= 0 && right <= document.documentElement.clientWidth
+  }`), 'The filter menu must fit within the phone viewport');
+  await click(observed);
+  assert.match(await textAt(rows), /No affected components match the current filters/);
+  assert.equal(await textAt('.impact-metrics'), originalTotals);
+  await click('#result-filter-reset');
+  assert.match(await textAt(rows), /Possible member/);
+  assert.equal(await evaluate("document.querySelector('#result-filter-count').hidden"), true);
+  await evaluate(`{
+    const box = document.querySelector(${JSON.stringify(inferred)});
+    box.focus();
+    box.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true, cancelable: true}));
+  }`);
+  assert.equal(await evaluate("!document.querySelector('#result-filters').open && document.activeElement.matches('#result-filters summary')"), true);
   assert.deepEqual(runtimeErrors, []);
 });
 

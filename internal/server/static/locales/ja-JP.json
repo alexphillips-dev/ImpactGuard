@@ -52,6 +52,7 @@
     "Check both host port mappings before recreating the selected container.": "選択したコンテナを再作成する前に、両方のホスト ポート マッピングを確認してください。",
     "Check collection, snapshot, and browser health. Review the sanitized support file before sharing it.": "コレクション、スナップショット、ブラウザーの健全性を確認します。共有する前に、サニタイズされたサポート ファイルを確認してください。",
     "Check whether this stored assignment is still intended and verify it when the workload starts.": "この保存された割り当てが依然として意図されたものであるかどうかを確認し、ワークロードの開始時に検証します。",
+    "Checked items are hidden in Diagram, List, and affected components.": "チェックした項目は、図、リスト、および影響を受けるコンポーネントで非表示になります。",
     "Choose a component and scenario": "コンポーネントとシナリオを選択する",
     "Choose a component to explore": "探索するコンポーネントを選択してください",
     "Choose two different saved snapshots.": "保存されている 2 つの異なるスナップショットを選択します。",
@@ -144,10 +145,12 @@
     "Focus component": "フォーカスコンポーネント",
     "Fresh capture": "新鮮なキャプチャ",
     "Future": "未来",
+    "Hide results": "結果を非表示にする",
     "History": "歴史",
     "Hosts": "ホスト",
     "Identify and relocate required data or references before removal.": "削除する前に、必要なデータまたは参照を特定して再配置します。",
     "If validation fails, stop changes, preserve source data, and follow the independently verified rollback procedure.": "検証が失敗した場合は、変更を停止し、ソース データを保存し、独自に検証されたロールバック手順に従います。",
+    "Impact totals and downloads use the full report.": "影響の合計とダウンロードには完全なレポートが使用されます。",
     "ImpactGuard change impact": "ImpactGuard 変更の影響",
     "ImpactGuard could not interpret the kernel mount records": "ImpactGuard はカーネル マウント レコードを解釈できませんでした",
     "ImpactGuard could not load its installed interface.": "ImpactGuard は、インストールされているインターフェイスをロードできませんでした。",
@@ -235,6 +238,7 @@
     "Networks": "ネットワーク",
     "Next": "次",
     "No VM domains were configured": "VM ドメインが構成されていませんでした",
+    "No affected components match the current filters.": "現在のフィルターと一致する影響を受けるコンポーネントはありません。",
     "No available components": "利用可能なコンポーネントがありません",
     "No captured resources are available.": "利用可能なキャプチャされたリソースはありません。",
     "No component is available to analyze.": "分析できるコンポーネントがありません。",
@@ -352,6 +356,7 @@
     "Share-level": "Unraid ユーザーシェアレベル",
     "Share-level · possible backing": "Unraid ユーザー共有レベル · 基盤となるストレージの可能性",
     "Shares": "株式",
+    "Show all results": "すべての結果を表示",
     "Show more affected components": "影響を受けるコンポーネントをさらに表示する",
     "Show on map": "地図上に表示",
     "Sign in to Unraid again to access snapshot history.": "スナップショット履歴にアクセスするには、Unraid に再度サインインします。",
@@ -651,6 +656,9 @@
     },
     "{count} components": {
       "other": "コンポーネント {count} 個"
+    },
+    "{count} components hidden by filters": {
+      "other": "{count} つのコンポーネントがフィルターによって非表示になりました"
     },
     "{count} hops": {
       "other": "{count}ホップ"

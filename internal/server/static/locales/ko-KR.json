@@ -52,6 +52,7 @@
     "Check both host port mappings before recreating the selected container.": "선택한 컨테이너를 다시 생성하기 전에 두 호스트 포트 매핑을 모두 확인하세요.",
     "Check collection, snapshot, and browser health. Review the sanitized support file before sharing it.": "컬렉션, 스냅샷, 브라우저 상태를 확인하세요. 공유하기 전에 정리된 지원 파일을 검토하세요.",
     "Check whether this stored assignment is still intended and verify it when the workload starts.": "이 저장된 할당이 여전히 의도된 것인지 확인하고 워크로드가 시작될 때 확인하십시오.",
+    "Checked items are hidden in Diagram, List, and affected components.": "선택한 항목은 다이어그램, 목록 및 영향을 받는 구성 요소에서 숨겨집니다.",
     "Choose a component and scenario": "구성 요소 및 시나리오 선택",
     "Choose a component to explore": "탐색할 구성요소 선택",
     "Choose two different saved snapshots.": "서로 다른 두 개의 저장된 스냅샷을 선택하세요.",
@@ -144,10 +145,12 @@
     "Focus component": "초점 구성 요소",
     "Fresh capture": "신선한 캡처",
     "Future": "미래",
+    "Hide results": "결과 숨기기",
     "History": "역사",
     "Hosts": "호스트",
     "Identify and relocate required data or references before removal.": "제거하기 전에 필요한 데이터 또는 참조를 식별하고 재배치하십시오.",
     "If validation fails, stop changes, preserve source data, and follow the independently verified rollback procedure.": "검증에 실패하면 변경을 중지하고 원본 데이터를 보존하며 독립적으로 검증된 롤백 절차를 따릅니다.",
+    "Impact totals and downloads use the full report.": "영향 합계 및 다운로드는 전체 보고서를 사용합니다.",
     "ImpactGuard change impact": "ImpactGuard 변경 영향",
     "ImpactGuard could not interpret the kernel mount records": "ImpactGuard가 커널 마운트 레코드를 해석할 수 없습니다.",
     "ImpactGuard could not load its installed interface.": "ImpactGuard가 설치된 인터페이스를 로드할 수 없습니다.",
@@ -235,6 +238,7 @@
     "Networks": "네트워크",
     "Next": "다음",
     "No VM domains were configured": "구성된 VM 도메인이 없습니다.",
+    "No affected components match the current filters.": "영향을 받는 구성요소가 현재 필터와 일치하지 않습니다.",
     "No available components": "사용 가능한 구성 요소가 없습니다.",
     "No captured resources are available.": "캡처된 리소스를 사용할 수 없습니다.",
     "No component is available to analyze.": "분석할 수 있는 구성 요소가 없습니다.",
@@ -352,6 +356,7 @@
     "Share-level": "Unraid 사용자 공유 수준",
     "Share-level · possible backing": "Unraid 사용자 공유 수준 · 가능한 기본 저장소",
     "Shares": "주식",
+    "Show all results": "모든 결과 표시",
     "Show more affected components": "영향을 받는 구성 요소를 더 많이 표시",
     "Show on map": "지도에 표시",
     "Sign in to Unraid again to access snapshot history.": "스냅샷 기록에 액세스하려면 Unraid에 다시 로그인하세요.",
@@ -651,6 +656,9 @@
     },
     "{count} components": {
       "other": "구성품 {count}개"
+    },
+    "{count} components hidden by filters": {
+      "other": "필터에 의해 숨겨진 구성요소 {count}개"
     },
     "{count} hops": {
       "other": "홉 {count}개"

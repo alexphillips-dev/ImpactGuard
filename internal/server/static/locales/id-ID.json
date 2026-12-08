@@ -52,6 +52,7 @@
     "Check both host port mappings before recreating the selected container.": "Periksa kedua pemetaan port host sebelum membuat ulang kontainer yang dipilih.",
     "Check collection, snapshot, and browser health. Review the sanitized support file before sharing it.": "Periksa koleksi, snapshot, dan kesehatan browser. Tinjau file dukungan yang telah dibersihkan sebelum membagikannya.",
     "Check whether this stored assignment is still intended and verify it when the workload starts.": "Periksa apakah tugas yang disimpan ini masih dimaksudkan dan verifikasikan saat beban kerja dimulai.",
+    "Checked items are hidden in Diagram, List, and affected components.": "Item yang dicentang disembunyikan di Diagram, Daftar, dan komponen yang terpengaruh.",
     "Choose a component and scenario": "Pilih komponen dan skenario",
     "Choose a component to explore": "Pilih komponen untuk dijelajahi",
     "Choose two different saved snapshots.": "Pilih dua snapshot tersimpan yang berbeda.",
@@ -144,10 +145,12 @@
     "Focus component": "Komponen fokus",
     "Fresh capture": "Tangkapan baru",
     "Future": "Masa depan",
+    "Hide results": "Sembunyikan hasil",
     "History": "Sejarah",
     "Hosts": "Tuan rumah",
     "Identify and relocate required data or references before removal.": "Identifikasi dan pindahkan data atau referensi yang diperlukan sebelum penghapusan.",
     "If validation fails, stop changes, preserve source data, and follow the independently verified rollback procedure.": "Jika validasi gagal, hentikan perubahan, pertahankan data sumber, dan ikuti prosedur rollback yang diverifikasi secara independen.",
+    "Impact totals and downloads use the full report.": "Total dampak dan unduhan menggunakan laporan lengkap.",
     "ImpactGuard change impact": "ImpactGuard dampak perubahan",
     "ImpactGuard could not interpret the kernel mount records": "ImpactGuard tidak dapat menafsirkan catatan pemasangan kernel",
     "ImpactGuard could not load its installed interface.": "ImpactGuard tidak dapat memuat antarmuka yang diinstalnya.",
@@ -235,6 +238,7 @@
     "Networks": "Jaringan",
     "Next": "Berikutnya",
     "No VM domains were configured": "Tidak ada domain VM yang dikonfigurasi",
+    "No affected components match the current filters.": "Tidak ada komponen terpengaruh yang cocok dengan filter saat ini.",
     "No available components": "Tidak ada komponen yang tersedia",
     "No captured resources are available.": "Tidak ada sumber daya yang diambil tersedia.",
     "No component is available to analyze.": "Tidak ada komponen yang tersedia untuk dianalisis.",
@@ -352,6 +356,7 @@
     "Share-level": "Unraid tingkat berbagi pengguna",
     "Share-level · possible backing": "Unraid tingkat berbagi pengguna · Kemungkinan penyimpanan mendasar",
     "Shares": "Bagikan",
+    "Show all results": "Tampilkan semua hasil",
     "Show more affected components": "Tampilkan lebih banyak komponen yang terpengaruh",
     "Show on map": "Tunjukkan di peta",
     "Sign in to Unraid again to access snapshot history.": "Masuk ke Unraid lagi untuk mengakses riwayat snapshot.",
@@ -651,6 +656,9 @@
     },
     "{count} components": {
       "other": "{count} komponen"
+    },
+    "{count} components hidden by filters": {
+      "other": "{count} komponen disembunyikan oleh filter"
     },
     "{count} hops": {
       "other": "{count} lompatan"

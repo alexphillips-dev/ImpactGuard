@@ -52,6 +52,7 @@
     "Check both host port mappings before recreating the selected container.": "Kiểm tra cả ánh xạ cổng máy chủ trước khi tạo lại vùng chứa đã chọn.",
     "Check collection, snapshot, and browser health. Review the sanitized support file before sharing it.": "Kiểm tra bộ sưu tập, ảnh chụp nhanh và tình trạng trình duyệt. Xem lại tệp hỗ trợ đã được làm sạch trước khi chia sẻ nó.",
     "Check whether this stored assignment is still intended and verify it when the workload starts.": "Kiểm tra xem nhiệm vụ được lưu trữ này có còn được dự định hay không và xác minh nó khi khối lượng công việc bắt đầu.",
+    "Checked items are hidden in Diagram, List, and affected components.": "Các mục đã chọn sẽ bị ẩn trong Sơ đồ, Danh sách và các thành phần bị ảnh hưởng.",
     "Choose a component and scenario": "Chọn một thành phần và kịch bản",
     "Choose a component to explore": "Chọn một thành phần để khám phá",
     "Choose two different saved snapshots.": "Chọn hai ảnh chụp nhanh đã lưu khác nhau.",
@@ -144,10 +145,12 @@
     "Focus component": "Thành phần tiêu điểm",
     "Fresh capture": "Chụp tươi",
     "Future": "Tương lai",
+    "Hide results": "Ẩn kết quả",
     "History": "Lịch sử",
     "Hosts": "Máy chủ",
     "Identify and relocate required data or references before removal.": "Xác định và di chuyển dữ liệu hoặc tài liệu tham khảo cần thiết trước khi xóa.",
     "If validation fails, stop changes, preserve source data, and follow the independently verified rollback procedure.": "Nếu xác thực không thành công, hãy dừng thay đổi, bảo toàn dữ liệu nguồn và làm theo quy trình khôi phục được xác minh độc lập.",
+    "Impact totals and downloads use the full report.": "Tổng số tác động và lượt tải xuống sử dụng báo cáo đầy đủ.",
     "ImpactGuard change impact": "Tác động thay đổi ImpactGuard",
     "ImpactGuard could not interpret the kernel mount records": "ImpactGuard không thể giải thích các bản ghi gắn kernel",
     "ImpactGuard could not load its installed interface.": "ImpactGuard không thể tải giao diện đã cài đặt của nó.",
@@ -235,6 +238,7 @@
     "Networks": "Mạng",
     "Next": "Kế tiếp",
     "No VM domains were configured": "Không có miền VM nào được định cấu hình",
+    "No affected components match the current filters.": "Không có thành phần bị ảnh hưởng nào phù hợp với bộ lọc hiện tại.",
     "No available components": "Không có thành phần có sẵn",
     "No captured resources are available.": "Không có tài nguyên nào bị bắt có sẵn.",
     "No component is available to analyze.": "Không có thành phần nào có sẵn để phân tích.",
@@ -352,6 +356,7 @@
     "Share-level": "Unraid cấp độ chia sẻ của người dùng",
     "Share-level · possible backing": "Unraid cấp độ chia sẻ của người dùng · Bộ nhớ cơ bản có thể có",
     "Shares": "Chia sẻ",
+    "Show all results": "Hiển thị tất cả kết quả",
     "Show more affected components": "Hiển thị thêm các thành phần bị ảnh hưởng",
     "Show on map": "Hiển thị trên bản đồ",
     "Sign in to Unraid again to access snapshot history.": "Đăng nhập lại vào Unraid để truy cập lịch sử ảnh chụp nhanh.",
@@ -651,6 +656,9 @@
     },
     "{count} components": {
       "other": "{count} thành phần"
+    },
+    "{count} components hidden by filters": {
+      "other": "{count} thành phần bị bộ lọc ẩn"
     },
     "{count} hops": {
       "other": "{count} bước nhảy"

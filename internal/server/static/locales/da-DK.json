@@ -52,6 +52,7 @@
     "Check both host port mappings before recreating the selected container.": "Kontroller begge værtsport-tilknytninger, før du genskaber den valgte container.",
     "Check collection, snapshot, and browser health. Review the sanitized support file before sharing it.": "Tjek samling, øjebliksbillede og browsertilstand. Gennemgå den rensede supportfil, før du deler den.",
     "Check whether this stored assignment is still intended and verify it when the workload starts.": "Tjek, om denne gemte opgave stadig er tiltænkt, og bekræft den, når arbejdsbyrden starter.",
+    "Checked items are hidden in Diagram, List, and affected components.": "Markerede elementer er skjult i diagram, liste og berørte komponenter.",
     "Choose a component and scenario": "Vælg en komponent og et scenario",
     "Choose a component to explore": "Vælg en komponent at udforske",
     "Choose two different saved snapshots.": "Vælg to forskellige gemte snapshots.",
@@ -144,10 +145,12 @@
     "Focus component": "Fokus komponent",
     "Fresh capture": "Frisk fangst",
     "Future": "Fremtid",
+    "Hide results": "Skjul resultater",
     "History": "Historie",
     "Hosts": "Værter",
     "Identify and relocate required data or references before removal.": "Identificer og flyt påkrævede data eller referencer før fjernelse.",
     "If validation fails, stop changes, preserve source data, and follow the independently verified rollback procedure.": "Hvis valideringen mislykkes, skal du stoppe ændringer, bevare kildedata og følge den uafhængigt verificerede tilbagerulningsprocedure.",
+    "Impact totals and downloads use the full report.": "Effekttotaler og downloads bruger hele rapporten.",
     "ImpactGuard change impact": "ImpactGuard ændringspåvirkning",
     "ImpactGuard could not interpret the kernel mount records": "ImpactGuard kunne ikke fortolke kernemonteringsposterne",
     "ImpactGuard could not load its installed interface.": "ImpactGuard kunne ikke indlæse dets installerede interface.",
@@ -235,6 +238,7 @@
     "Networks": "Netværk",
     "Next": "Næste",
     "No VM domains were configured": "Ingen VM-domæner blev konfigureret",
+    "No affected components match the current filters.": "Ingen berørte komponenter matcher de aktuelle filtre.",
     "No available components": "Ingen tilgængelige komponenter",
     "No captured resources are available.": "Der er ingen tilgængelige ressourcer.",
     "No component is available to analyze.": "Ingen komponent er tilgængelig at analysere.",
@@ -352,6 +356,7 @@
     "Share-level": "Unraid brugerdelingsniveau",
     "Share-level · possible backing": "Unraid brugerdelingsniveau · Mulig underliggende lagring",
     "Shares": "Aktier",
+    "Show all results": "Vis alle resultater",
     "Show more affected components": "Vis flere berørte komponenter",
     "Show on map": "Vis på kort",
     "Sign in to Unraid again to access snapshot history.": "Log ind på Unraid igen for at få adgang til øjebliksbilledehistorikken.",
@@ -658,6 +663,10 @@
     "{count} components": {
       "one": "{count} komponent",
       "other": "{count} komponenter"
+    },
+    "{count} components hidden by filters": {
+      "one": "{count} komponent skjult af filtre",
+      "other": "{count} komponenter skjult af filtre"
     },
     "{count} hops": {
       "one": "{count} hop",

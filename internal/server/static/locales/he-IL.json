@@ -52,6 +52,7 @@
     "Check both host port mappings before recreating the selected container.": "בדוק את שני מיפויי היציאות המארח לפני יצירת מחדש של המיכל שנבחר.",
     "Check collection, snapshot, and browser health. Review the sanitized support file before sharing it.": "בדוק אוסף, תמונת מצב ותקינות הדפדפן. עיין בקובץ התמיכה המטושטש לפני שתשתף אותו.",
     "Check whether this stored assignment is still intended and verify it when the workload starts.": "בדוק אם המשימה המאוחסנת הזו עדיין מיועדת ואמת אותה כאשר עומס העבודה מתחיל.",
+    "Checked items are hidden in Diagram, List, and affected components.": "פריטים מסומנים מוסתרים בתרשים, ברשימה וברכיבים המושפעים.",
     "Choose a component and scenario": "בחר רכיב ותרחיש",
     "Choose a component to explore": "בחר רכיב לחקור",
     "Choose two different saved snapshots.": "בחר שתי תמונות שמורות שונות.",
@@ -144,10 +145,12 @@
     "Focus component": "רכיב מיקוד",
     "Fresh capture": "לכידה טרייה",
     "Future": "עָתִידִי",
+    "Hide results": "הסתר תוצאות",
     "History": "הִיסטוֹרִיָה",
     "Hosts": "מארחים",
     "Identify and relocate required data or references before removal.": "זהה והעבר את הנתונים הדרושים או הפניות לפני ההסרה.",
     "If validation fails, stop changes, preserve source data, and follow the independently verified rollback procedure.": "אם האימות נכשל, עצור את השינויים, שמור את נתוני המקור ופעל על פי הליך ההחזרה המאומת באופן עצמאי.",
+    "Impact totals and downloads use the full report.": "סיכומי ההשפעה וההורדות משתמשים בדוח המלא.",
     "ImpactGuard change impact": "השפעת שינוי ImpactGuard",
     "ImpactGuard could not interpret the kernel mount records": "ImpactGuard לא הצליח לפרש את רשומות הטעינה של הליבה",
     "ImpactGuard could not load its installed interface.": "ImpactGuard לא הצליח לטעון את הממשק המותקן שלו.",
@@ -235,6 +238,7 @@
     "Networks": "רשתות",
     "Next": "הַבָּא",
     "No VM domains were configured": "לא הוגדרו דומיינים של VM",
+    "No affected components match the current filters.": "אין רכיבים מושפעים תואמים למסננים הנוכחיים.",
     "No available components": "אין רכיבים זמינים",
     "No captured resources are available.": "אין משאבים שנלכדו זמינים.",
     "No component is available to analyze.": "אין רכיב זמין לניתוח.",
@@ -352,6 +356,7 @@
     "Share-level": "Unraid רמת שיתוף משתמש",
     "Share-level · possible backing": "Unraid רמת שיתוף משתמש · אחסון בסיס אפשרי",
     "Shares": "מניות",
+    "Show all results": "הצג את כל התוצאות",
     "Show more affected components": "הצג יותר רכיבים מושפעים",
     "Show on map": "הצג על המפה",
     "Sign in to Unraid again to access snapshot history.": "היכנס שוב אל Unraid כדי לגשת להיסטוריית תמונות המצב.",
@@ -665,6 +670,11 @@
       "one": "רכיב {count}",
       "two": "{count} רכיבים",
       "other": "{count} רכיבים"
+    },
+    "{count} components hidden by filters": {
+      "one": "{count} רכיב מוסתר על ידי מסננים",
+      "two": "{count} רכיבים מוסתרים על ידי מסננים",
+      "other": "{count} רכיבים מוסתרים על ידי מסננים"
     },
     "{count} hops": {
       "one": "{count} קפיצה",

@@ -52,6 +52,7 @@
     "Check both host port mappings before recreating the selected container.": "Seçilen kapsayıcıyı yeniden oluşturmadan önce her iki ana bilgisayar bağlantı noktası eşlemesini de kontrol edin.",
     "Check collection, snapshot, and browser health. Review the sanitized support file before sharing it.": "Koleksiyonu, anlık görüntüyü ve tarayıcı sağlığını kontrol edin. Temizlenmiş destek dosyasını paylaşmadan önce inceleyin.",
     "Check whether this stored assignment is still intended and verify it when the workload starts.": "Bu depolanan atamanın hâlâ amaçlanıp amaçlanmadığını kontrol edin ve iş yükü başladığında bunu doğrulayın.",
+    "Checked items are hidden in Diagram, List, and affected components.": "İşaretli öğeler Diyagram, Liste ve etkilenen bileşenlerde gizlenir.",
     "Choose a component and scenario": "Bir bileşen ve senaryo seçin",
     "Choose a component to explore": "Keşfedilecek bir bileşen seçin",
     "Choose two different saved snapshots.": "İki farklı kayıtlı anlık görüntü seçin.",
@@ -144,10 +145,12 @@
     "Focus component": "Odaklanma bileşeni",
     "Fresh capture": "Taze yakalama",
     "Future": "Gelecek",
+    "Hide results": "Sonuçları gizle",
     "History": "Tarih",
     "Hosts": "Toplantı sahipleri",
     "Identify and relocate required data or references before removal.": "Kaldırmadan önce gerekli verileri veya referansları tanımlayın ve yeniden konumlandırın.",
     "If validation fails, stop changes, preserve source data, and follow the independently verified rollback procedure.": "Doğrulama başarısız olursa değişiklikleri durdurun, kaynak verileri koruyun ve bağımsız olarak doğrulanan geri alma prosedürünü izleyin.",
+    "Impact totals and downloads use the full report.": "Etki toplamları ve indirmeler raporun tamamını kullanır.",
     "ImpactGuard change impact": "ImpactGuard değişiklik etkisi",
     "ImpactGuard could not interpret the kernel mount records": "ImpactGuard çekirdek montaj kayıtlarını yorumlayamadı",
     "ImpactGuard could not load its installed interface.": "ImpactGuard yüklü arayüzünü yükleyemedi.",
@@ -235,6 +238,7 @@
     "Networks": "Ağlar",
     "Next": "Sonraki",
     "No VM domains were configured": "Hiçbir VM alanı yapılandırılmadı",
+    "No affected components match the current filters.": "Etkilenen bileşenlerin hiçbiri mevcut filtrelerle eşleşmiyor.",
     "No available components": "Kullanılabilir bileşen yok",
     "No captured resources are available.": "Yakalanan kaynak yok.",
     "No component is available to analyze.": "Analiz edilecek hiçbir bileşen yok.",
@@ -352,6 +356,7 @@
     "Share-level": "Unraid kullanıcı paylaşım düzeyi",
     "Share-level · possible backing": "Unraid kullanıcı paylaşım düzeyi · Olası temel depolama",
     "Shares": "Paylaşımlar",
+    "Show all results": "Tüm sonuçları göster",
     "Show more affected components": "Daha fazla etkilenen bileşeni göster",
     "Show on map": "Haritada göster",
     "Sign in to Unraid again to access snapshot history.": "Anlık görüntü geçmişine erişmek için Unraid adresinde tekrar oturum açın.",
@@ -658,6 +663,10 @@
     "{count} components": {
       "one": "{count} bileşen",
       "other": "{count} bileşen"
+    },
+    "{count} components hidden by filters": {
+      "one": "Filtreler tarafından gizlenen {count} bileşen",
+      "other": "Filtrelerle gizlenen {count} bileşen"
     },
     "{count} hops": {
       "one": "{count} atlama",

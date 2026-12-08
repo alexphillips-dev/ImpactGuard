@@ -52,6 +52,7 @@
     "Check both host port mappings before recreating the selected container.": "Controleer beide hostpoorttoewijzingen voordat u de geselecteerde container opnieuw maakt.",
     "Check collection, snapshot, and browser health. Review the sanitized support file before sharing it.": "Controleer verzameling, momentopname en browserstatus. Controleer het opgeschoonde ondersteuningsbestand voordat u het deelt.",
     "Check whether this stored assignment is still intended and verify it when the workload starts.": "Controleer of deze opgeslagen opdracht nog steeds bedoeld is en verifieer deze wanneer de werkdruk begint.",
+    "Checked items are hidden in Diagram, List, and affected components.": "Aangevinkte items zijn verborgen in Diagram, Lijst en betrokken componenten.",
     "Choose a component and scenario": "Kies een onderdeel en scenario",
     "Choose a component to explore": "Kies een onderdeel om te verkennen",
     "Choose two different saved snapshots.": "Kies twee verschillende opgeslagen momentopnamen.",
@@ -144,10 +145,12 @@
     "Focus component": "Focuscomponent",
     "Fresh capture": "Verse vangst",
     "Future": "Toekomst",
+    "Hide results": "Resultaten verbergen",
     "History": "Geschiedenis",
     "Hosts": "Gastheren",
     "Identify and relocate required data or references before removal.": "Identificeer en verplaats de vereiste gegevens of referenties voordat u ze verwijdert.",
     "If validation fails, stop changes, preserve source data, and follow the independently verified rollback procedure.": "Als de validatie mislukt, stop dan de wijzigingen, bewaar de brongegevens en volg de onafhankelijk geverifieerde terugdraaiprocedure.",
+    "Impact totals and downloads use the full report.": "Impacttotalen en downloads gebruiken het volledige rapport.",
     "ImpactGuard change impact": "ImpactGuard impact van verandering",
     "ImpactGuard could not interpret the kernel mount records": "ImpactGuard kon de kernelmountrecords niet interpreteren",
     "ImpactGuard could not load its installed interface.": "ImpactGuard kan de geïnstalleerde interface niet laden.",
@@ -235,6 +238,7 @@
     "Networks": "Netwerken",
     "Next": "Volgende",
     "No VM domains were configured": "Er zijn geen VM-domeinen geconfigureerd",
+    "No affected components match the current filters.": "Geen enkele getroffen component komt overeen met de huidige filters.",
     "No available components": "Geen beschikbare componenten",
     "No captured resources are available.": "Er zijn geen vastgelegde bronnen beschikbaar.",
     "No component is available to analyze.": "Er is geen component beschikbaar om te analyseren.",
@@ -352,6 +356,7 @@
     "Share-level": "Unraid niveau van gebruikersaandeel",
     "Share-level · possible backing": "Unraid gebruikersshareniveau · Mogelijke onderliggende opslag",
     "Shares": "Aandelen",
+    "Show all results": "Toon alle resultaten",
     "Show more affected components": "Toon meer getroffen componenten",
     "Show on map": "Toon op kaart",
     "Sign in to Unraid again to access snapshot history.": "Meld u opnieuw aan bij Unraid om toegang te krijgen tot de geschiedenis van momentopnamen.",
@@ -658,6 +663,10 @@
     "{count} components": {
       "one": "{count} onderdeel",
       "other": "{count} componenten"
+    },
+    "{count} components hidden by filters": {
+      "one": "{count} component verborgen door filters",
+      "other": "{count} componenten verborgen door filters"
     },
     "{count} hops": {
       "one": "{count} hop",

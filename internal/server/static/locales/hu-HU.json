@@ -52,6 +52,7 @@
     "Check both host port mappings before recreating the selected container.": "A kiválasztott tároló újbóli létrehozása előtt ellenőrizze mindkét gazdagépport-leképezést.",
     "Check collection, snapshot, and browser health. Review the sanitized support file before sharing it.": "Ellenőrizze a gyűjteményt, a pillanatképet és a böngésző állapotát. Tekintse át a megtisztított támogatási fájlt, mielőtt megosztaná.",
     "Check whether this stored assignment is still intended and verify it when the workload starts.": "Ellenőrizze, hogy ez a tárolt hozzárendelés továbbra is szándékolt-e, és ellenőrizze, amikor a terhelés elindul.",
+    "Checked items are hidden in Diagram, List, and affected components.": "A bejelölt elemek el vannak rejtve a Diagramban, a listában és az érintett összetevőkben.",
     "Choose a component and scenario": "Válasszon egy összetevőt és forgatókönyvet",
     "Choose a component to explore": "Válasszon egy összetevőt a felfedezéshez",
     "Choose two different saved snapshots.": "Válasszon két különböző mentett pillanatképet.",
@@ -144,10 +145,12 @@
     "Focus component": "Fókusz komponens",
     "Fresh capture": "Friss rögzítés",
     "Future": "Jövőbeli",
+    "Hide results": "Eredmények elrejtése",
     "History": "Történelem",
     "Hosts": "Házigazdák",
     "Identify and relocate required data or references before removal.": "Az eltávolítás előtt azonosítsa és helyezze át a szükséges adatokat vagy hivatkozásokat.",
     "If validation fails, stop changes, preserve source data, and follow the independently verified rollback procedure.": "Ha az érvényesítés sikertelen, állítsa le a változtatásokat, őrizze meg a forrásadatokat, és kövesse a függetlenül ellenőrzött visszaállítási eljárást.",
+    "Impact totals and downloads use the full report.": "A hatásösszegek és a letöltések a teljes jelentést használják.",
     "ImpactGuard change impact": "ImpactGuard változás hatása",
     "ImpactGuard could not interpret the kernel mount records": "A ImpactGuard nem tudta értelmezni a kernelbeillesztési rekordokat",
     "ImpactGuard could not load its installed interface.": "A ImpactGuard nem tudta betölteni a telepített interfészt.",
@@ -235,6 +238,7 @@
     "Networks": "Hálózatok",
     "Next": "Következő",
     "No VM domains were configured": "Nincs virtuálisgép-tartomány konfigurálva",
+    "No affected components match the current filters.": "Egyetlen érintett összetevő sem felel meg az aktuális szűrőknek.",
     "No available components": "Nincsenek elérhető alkatrészek",
     "No captured resources are available.": "Nem állnak rendelkezésre rögzített erőforrások.",
     "No component is available to analyze.": "Egyetlen elem sem áll rendelkezésre elemzésre.",
@@ -352,6 +356,7 @@
     "Share-level": "Unraid felhasználói részesedési szint",
     "Share-level · possible backing": "Unraid felhasználói megosztási szint · Lehetséges háttértár",
     "Shares": "Részvények",
+    "Show all results": "Az összes eredmény megjelenítése",
     "Show more affected components": "További érintett összetevők megjelenítése",
     "Show on map": "Megjelenítés a térképen",
     "Sign in to Unraid again to access snapshot history.": "Jelentkezzen be újra a Unraid számra a pillanatképek előzményeinek eléréséhez.",
@@ -658,6 +663,10 @@
     "{count} components": {
       "one": "{count} komponens",
       "other": "{count} komponens"
+    },
+    "{count} components hidden by filters": {
+      "one": "{count} komponenst szűrők rejtettek el",
+      "other": "{count} szűrővel elrejtett komponens"
     },
     "{count} hops": {
       "one": "{count} ugrás",

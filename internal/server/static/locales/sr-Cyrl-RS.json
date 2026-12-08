@@ -52,6 +52,7 @@
     "Check both host port mappings before recreating the selected container.": "Проверите оба мапирања порта хоста пре поновног креирања изабраног контејнера.",
     "Check collection, snapshot, and browser health. Review the sanitized support file before sharing it.": "Проверите здравље колекције, снимака и прегледача. Прегледајте прочишћену датотеку подршке пре него што је поделите.",
     "Check whether this stored assignment is still intended and verify it when the workload starts.": "Проверите да ли је овај сачувани задатак још увек намењен и проверите га када радно оптерећење почне.",
+    "Checked items are hidden in Diagram, List, and affected components.": "Означене ставке су сакривене у дијаграму, листи и компонентама на које утиче.",
     "Choose a component and scenario": "Изаберите компоненту и сценарио",
     "Choose a component to explore": "Изаберите компоненту за истраживање",
     "Choose two different saved snapshots.": "Изаберите два различита сачувана снимка.",
@@ -144,10 +145,12 @@
     "Focus component": "Фокусна компонента",
     "Fresh capture": "Фресх цаптуре",
     "Future": "Будућност",
+    "Hide results": "Сакриј резултате",
     "History": "Историја",
     "Hosts": "Домаћини",
     "Identify and relocate required data or references before removal.": "Идентификујте и преместите потребне податке или референце пре уклањања.",
     "If validation fails, stop changes, preserve source data, and follow the independently verified rollback procedure.": "Ако валидација не успе, зауставите промене, сачувајте изворне податке и следите независно верификовану процедуру враћања.",
+    "Impact totals and downloads use the full report.": "Укупне вредности утицаја и преузимања користе цео извештај.",
     "ImpactGuard change impact": "ImpactGuard утицај промене",
     "ImpactGuard could not interpret the kernel mount records": "ImpactGuard није могао да протумачи записе монтирања кернела",
     "ImpactGuard could not load its installed interface.": "ImpactGuard није могао да учита свој инсталирани интерфејс.",
@@ -235,6 +238,7 @@
     "Networks": "Мреже",
     "Next": "Следеће",
     "No VM domains were configured": "Ниједан ВМ домен није конфигурисан",
+    "No affected components match the current filters.": "Ниједна компонента на коју утиче не одговара тренутним филтерима.",
     "No available components": "Нема доступних компоненти",
     "No captured resources are available.": "Нема доступних ухваћених ресурса.",
     "No component is available to analyze.": "Ниједна компонента није доступна за анализу.",
@@ -352,6 +356,7 @@
     "Share-level": "Unraid ниво дељења корисника",
     "Share-level · possible backing": "Unraid ниво дељења корисника · Могућа основна меморија",
     "Shares": "Дионице",
+    "Show all results": "Прикажи све резултате",
     "Show more affected components": "Прикажи више погођених компоненти",
     "Show on map": "Прикажи на мапи",
     "Sign in to Unraid again to access snapshot history.": "Поново се пријавите на Unraid да бисте приступили историји снимака.",
@@ -665,6 +670,11 @@
       "one": "{count} компонента",
       "few": "{count} компоненте",
       "other": "{count} компоненти"
+    },
+    "{count} components hidden by filters": {
+      "one": "{count} компонента скривена филтерима",
+      "few": "{count} компоненте скривене филтерима",
+      "other": "{count} компоненти скривених филтерима"
     },
     "{count} hops": {
       "one": "{count} хоп",

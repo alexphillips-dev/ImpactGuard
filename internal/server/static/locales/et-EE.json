@@ -52,6 +52,7 @@
     "Check both host port mappings before recreating the selected container.": "Enne valitud konteineri uuesti loomist kontrollige mõlema hosti pordi vastendust.",
     "Check collection, snapshot, and browser health. Review the sanitized support file before sharing it.": "Kontrollige kogu, hetktõmmist ja brauseri tervist. Enne jagamist vaadake puhastatud tugifail üle.",
     "Check whether this stored assignment is still intended and verify it when the workload starts.": "Kontrollige, kas see salvestatud ülesanne on ikka mõeldud, ja kontrollige seda töökoormuse alguses.",
+    "Checked items are hidden in Diagram, List, and affected components.": "Märgitud üksused on peidetud diagrammidesse, loenditesse ja mõjutatud komponentidesse.",
     "Choose a component and scenario": "Valige komponent ja stsenaarium",
     "Choose a component to explore": "Valige uurimiseks komponent",
     "Choose two different saved snapshots.": "Valige kaks erinevat salvestatud hetktõmmist.",
@@ -144,10 +145,12 @@
     "Focus component": "Fookuse komponent",
     "Fresh capture": "Värske jäädvustamine",
     "Future": "Tulevik",
+    "Hide results": "Peida tulemused",
     "History": "Ajalugu",
     "Hosts": "Saatejuhid",
     "Identify and relocate required data or references before removal.": "Enne eemaldamist tuvastage ja teisaldage nõutavad andmed või viited.",
     "If validation fails, stop changes, preserve source data, and follow the independently verified rollback procedure.": "Kui valideerimine ebaõnnestub, peatage muudatused, säilitage lähteandmed ja järgige sõltumatult kinnitatud tagasipööramise protseduuri.",
+    "Impact totals and downloads use the full report.": "Mõju kogusummad ja allalaadimised kasutavad täielikku aruannet.",
     "ImpactGuard change impact": "ImpactGuard muutuse mõju",
     "ImpactGuard could not interpret the kernel mount records": "ImpactGuard ei saanud tuuma paigaldamise kirjeid tõlgendada",
     "ImpactGuard could not load its installed interface.": "ImpactGuard ei saanud installitud liidest laadida.",
@@ -235,6 +238,7 @@
     "Networks": "Võrgud",
     "Next": "Edasi",
     "No VM domains were configured": "VM-i domeene ei konfigureeritud",
+    "No affected components match the current filters.": "Ükski mõjutatud komponent ei vasta praegustele filtritele.",
     "No available components": "Saadaval olevaid komponente pole",
     "No captured resources are available.": "Jäädvustatud ressursse pole saadaval.",
     "No component is available to analyze.": "Ükski komponent pole analüüsimiseks saadaval.",
@@ -352,6 +356,7 @@
     "Share-level": "Unraid kasutajate osakaalu tase",
     "Share-level · possible backing": "Unraid kasutajate jagamise tase · Võimalik alusmälu",
     "Shares": "Aktsiad",
+    "Show all results": "Kuva kõik tulemused",
     "Show more affected components": "Kuva rohkem mõjutatud komponente",
     "Show on map": "Näita kaardil",
     "Sign in to Unraid again to access snapshot history.": "Piltide ajaloole juurdepääsuks logige uuesti sisse numbrile Unraid.",
@@ -658,6 +663,10 @@
     "{count} components": {
       "one": "{count} komponent",
       "other": "{count} komponenti"
+    },
+    "{count} components hidden by filters": {
+      "one": "{count} komponent on filtritega peidetud",
+      "other": "{count} filtritega peidetud komponenti"
     },
     "{count} hops": {
       "one": "{count} hop",

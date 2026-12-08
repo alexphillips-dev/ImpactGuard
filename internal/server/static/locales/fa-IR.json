@@ -52,6 +52,7 @@
     "Check both host port mappings before recreating the selected container.": "قبل از ایجاد مجدد ظرف انتخابی، هر دو نگاشت پورت میزبان را بررسی کنید.",
     "Check collection, snapshot, and browser health. Review the sanitized support file before sharing it.": "مجموعه، عکس فوری و سلامت مرورگر را بررسی کنید. قبل از اشتراک گذاری فایل پشتیبانی پاکسازی شده آن را مرور کنید.",
     "Check whether this stored assignment is still intended and verify it when the workload starts.": "بررسی کنید که آیا این تکلیف ذخیره شده همچنان در نظر گرفته شده است یا خیر و زمانی که حجم کار شروع شد آن را تأیید کنید.",
+    "Checked items are hidden in Diagram, List, and affected components.": "موارد علامت‌گذاری شده در نمودار، فهرست و مؤلفه‌های تحت تأثیر پنهان می‌شوند.",
     "Choose a component and scenario": "یک جزء و سناریو را انتخاب کنید",
     "Choose a component to explore": "یک جزء را برای کاوش انتخاب کنید",
     "Choose two different saved snapshots.": "دو عکس فوری ذخیره شده مختلف را انتخاب کنید.",
@@ -144,10 +145,12 @@
     "Focus component": "جزء تمرکز",
     "Fresh capture": "گرفتن تازه",
     "Future": "آینده",
+    "Hide results": "پنهان کردن نتایج",
     "History": "تاریخچه",
     "Hosts": "میزبان ها",
     "Identify and relocate required data or references before removal.": "قبل از حذف، داده ها یا مراجع مورد نیاز را شناسایی و جابه جا کنید.",
     "If validation fails, stop changes, preserve source data, and follow the independently verified rollback procedure.": "اگر اعتبار سنجی ناموفق بود، تغییرات را متوقف کنید، داده های منبع را حفظ کنید، و رویه بازگشتی تأیید شده مستقل را دنبال کنید.",
+    "Impact totals and downloads use the full report.": "مجموع تاثیر و دانلودها از گزارش کامل استفاده می کنند.",
     "ImpactGuard change impact": "تاثیر تغییر ImpactGuard",
     "ImpactGuard could not interpret the kernel mount records": "ImpactGuard نتوانست رکوردهای نصب هسته را تفسیر کند",
     "ImpactGuard could not load its installed interface.": "ImpactGuard نتوانست رابط نصب شده خود را بارگیری کند.",
@@ -235,6 +238,7 @@
     "Networks": "شبکه ها",
     "Next": "بعدی",
     "No VM domains were configured": "هیچ دامنه VM پیکربندی نشده است",
+    "No affected components match the current filters.": "هیچ جزء آسیب دیده با فیلترهای فعلی مطابقت ندارد.",
     "No available components": "اجزای موجود نیست",
     "No captured resources are available.": "هیچ منبع ضبط شده ای در دسترس نیست.",
     "No component is available to analyze.": "هیچ جزء برای تجزیه و تحلیل در دسترس نیست.",
@@ -352,6 +356,7 @@
     "Share-level": "Unraid سطح اشتراک کاربر",
     "Share-level · possible backing": "Unraid سطح اشتراک کاربر · فضای ذخیره سازی احتمالی",
     "Shares": "سهام",
+    "Show all results": "نمایش همه نتایج",
     "Show more affected components": "نمایش مؤلفه های آسیب دیده بیشتر",
     "Show on map": "نمایش روی نقشه",
     "Sign in to Unraid again to access snapshot history.": "برای دسترسی به تاریخچه عکس فوری، دوباره وارد Unraid شوید.",
@@ -658,6 +663,10 @@
     "{count} components": {
       "one": "{count} جزء",
       "other": "{count} جزء"
+    },
+    "{count} components hidden by filters": {
+      "one": "{count} جزء توسط فیلترها پنهان شده است",
+      "other": "{count} جزء پنهان شده توسط فیلترها"
     },
     "{count} hops": {
       "one": "{count} پرش",

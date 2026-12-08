@@ -88,7 +88,7 @@ function reportEvidence(entries, abbreviated = false) {
   return evidence;
 }
 
-export function renderReport(elements, report, names, legacyIncomplete, focusImpact) {
+export function renderReport(elements, report, names, legacyIncomplete, focusImpact, isHidden) {
   const riskLevels = ['low', 'moderate', 'high', 'critical', 'unknown'];
   const impacts = Array.isArray(report.impacts) ? report.impacts : [];
   const scopeState = scopeCoverageState(report);
@@ -123,12 +123,11 @@ export function renderReport(elements, report, names, legacyIncomplete, focusImp
   if (report.details_limited) content.append(element('p', t('Some detail is abbreviated. The totals include all discovered impacts.'), 'state-notice'));
 
   const affected = impactSection('impact-affected-heading', t('Affected components'));
+  const filterStatus = element('p', undefined, 'results-status');
+  filterStatus.setAttribute('role', 'status');
   const list = element('ul', undefined, 'impact-list');
   list.setAttribute('role', 'list');
-  if (!impacts.length) list.append(element('li', scopeState === 'complete'
-    ? t('No dependent components were found for this scenario in this snapshot.')
-    : t('No dependent components were found in this snapshot. Review source coverage before making a change.'), 'impact-note'));
-  for (const impact of impacts) {
+  const rows = impacts.map(impact => {
     const item = element('li', undefined, 'impact-row');
     const header = element('div', undefined, 'impact-row-header');
     const title = element('div');
@@ -160,9 +159,22 @@ export function renderReport(elements, report, names, legacyIncomplete, focusImp
       trace.addEventListener('click', () => focusImpact(impact.id));
       actions.append(trace);
     }
-    list.append(item);
+    return item;
+  });
+  function updateAffected(hide) {
+    const visible = rows.filter((_, index) => !hide?.(impacts[index].kind, impacts[index].classification));
+    const filtered = rows.length - visible.length;
+    filterStatus.textContent = filtered
+      ? p('{count} component hidden by filters', '{count} components hidden by filters', filtered) : '';
+    filterStatus.hidden = filtered === 0;
+    list.replaceChildren(...visible);
+    if (!impacts.length) list.append(element('li', scopeState === 'complete'
+      ? t('No dependent components were found for this scenario in this snapshot.')
+      : t('No dependent components were found in this snapshot. Review source coverage before making a change.'), 'impact-note'));
+    else if (!visible.length) list.append(element('li', t('No affected components match the current filters.'), 'impact-note'));
   }
-  affected.append(list);
+  updateAffected(isHidden);
+  affected.append(filterStatus, list);
   content.append(affected);
 
   if (report.assessment || report.findings?.length || report.recovery) {
@@ -174,6 +186,7 @@ export function renderReport(elements, report, names, legacyIncomplete, focusImp
   if (Array.isArray(report.warnings) && report.warnings.length) content.append(reportWarnings(report.warnings));
   if (report.disclaimer) content.append(element('p', backendText(report.disclaimer), 'disclaimer'));
   elements.resultsContent.replaceChildren(content);
+  return updateAffected;
 }
 
 function scopedCoverage(state, limits) {

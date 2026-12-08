@@ -52,6 +52,7 @@
     "Check both host port mappings before recreating the selected container.": "Comproveu els dos mapes del port amfitrió abans de tornar a crear el contenidor seleccionat.",
     "Check collection, snapshot, and browser health. Review the sanitized support file before sharing it.": "Comproveu la col·lecció, la instantània i l'estat del navegador. Reviseu el fitxer d'assistència sanejat abans de compartir-lo.",
     "Check whether this stored assignment is still intended and verify it when the workload starts.": "Comproveu si aquesta tasca emmagatzemada encara està pensada i verifiqueu-la quan comenci la càrrega de treball.",
+    "Checked items are hidden in Diagram, List, and affected components.": "Els elements marcats s'oculten al diagrama, a la llista i als components afectats.",
     "Choose a component and scenario": "Trieu un component i un escenari",
     "Choose a component to explore": "Trieu un component per explorar",
     "Choose two different saved snapshots.": "Trieu dues instantànies desades diferents.",
@@ -144,10 +145,12 @@
     "Focus component": "Component d'enfocament",
     "Fresh capture": "Captura fresca",
     "Future": "Futur",
+    "Hide results": "Amaga els resultats",
     "History": "Història",
     "Hosts": "Amfitrions",
     "Identify and relocate required data or references before removal.": "Identifiqueu i reubica les dades o referències necessàries abans de l'eliminació.",
     "If validation fails, stop changes, preserve source data, and follow the independently verified rollback procedure.": "Si la validació falla, atureu els canvis, conserveu les dades d'origen i seguiu el procediment de retrocés verificat de manera independent.",
+    "Impact totals and downloads use the full report.": "Els totals d'impacte i les descàrregues fan servir l'informe complet.",
     "ImpactGuard change impact": "ImpactGuard impacte del canvi",
     "ImpactGuard could not interpret the kernel mount records": "ImpactGuard no ha pogut interpretar els registres de muntatge del nucli",
     "ImpactGuard could not load its installed interface.": "ImpactGuard no ha pogut carregar la seva interfície instal·lada.",
@@ -235,6 +238,7 @@
     "Networks": "Xarxes",
     "Next": "A continuació",
     "No VM domains were configured": "No s'ha configurat cap domini de VM",
+    "No affected components match the current filters.": "Cap component afectat coincideix amb els filtres actuals.",
     "No available components": "No hi ha components disponibles",
     "No captured resources are available.": "No hi ha recursos capturats disponibles.",
     "No component is available to analyze.": "No hi ha cap component disponible per analitzar.",
@@ -352,6 +356,7 @@
     "Share-level": "Unraid nivell d'ús compartit",
     "Share-level · possible backing": "Unraid nivell d'ús compartit · Possible emmagatzematge subjacent",
     "Shares": "Accions",
+    "Show all results": "Mostra tots els resultats",
     "Show more affected components": "Mostra més components afectats",
     "Show on map": "Mostra al mapa",
     "Sign in to Unraid again to access snapshot history.": "Torna a iniciar la sessió a Unraid per accedir a l'historial de les instantànies.",
@@ -665,6 +670,11 @@
       "one": "{count} component",
       "many": "{count} components",
       "other": "{count} components"
+    },
+    "{count} components hidden by filters": {
+      "one": "{count} component amagat per filtres",
+      "many": "{count} components ocults per filtres",
+      "other": "{count} components ocults per filtres"
     },
     "{count} hops": {
       "one": "{count} salt",

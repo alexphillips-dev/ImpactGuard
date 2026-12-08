@@ -52,6 +52,7 @@
     "Check both host port mappings before recreating the selected container.": "Pirms atlasītā konteinera atkārtotas izveides pārbaudiet abus resursdatora portu kartējumus.",
     "Check collection, snapshot, and browser health. Review the sanitized support file before sharing it.": "Pārbaudiet kolekciju, momentuzņēmumu un pārlūkprogrammas stāvokli. Pirms kopīgošanas pārskatiet sanitāro atbalsta failu.",
     "Check whether this stored assignment is still intended and verify it when the workload starts.": "Pārbaudiet, vai šis saglabātais uzdevums joprojām ir paredzēts, un pārbaudiet to, kad sākas darba slodze.",
+    "Checked items are hidden in Diagram, List, and affected components.": "Atzīmētie vienumi ir paslēpti diagrammā, sarakstā un ietekmētajos komponentos.",
     "Choose a component and scenario": "Izvēlieties komponentu un scenāriju",
     "Choose a component to explore": "Izvēlieties komponentu, ko izpētīt",
     "Choose two different saved snapshots.": "Izvēlieties divus dažādus saglabātos momentuzņēmumus.",
@@ -144,10 +145,12 @@
     "Focus component": "Fokusa sastāvdaļa",
     "Fresh capture": "Svaiga uztveršana",
     "Future": "Nākotne",
+    "Hide results": "Slēpt rezultātus",
     "History": "Vēsture",
     "Hosts": "Saimnieki",
     "Identify and relocate required data or references before removal.": "Pirms noņemšanas identificējiet un pārvietojiet nepieciešamos datus vai atsauces.",
     "If validation fails, stop changes, preserve source data, and follow the independently verified rollback procedure.": "Ja validācija neizdodas, apturiet izmaiņas, saglabājiet avota datus un izpildiet neatkarīgi pārbaudīto atcelšanas procedūru.",
+    "Impact totals and downloads use the full report.": "Ietekmes kopsummas un lejupielādes izmanto pilnu pārskatu.",
     "ImpactGuard change impact": "ImpactGuard izmaiņu ietekme",
     "ImpactGuard could not interpret the kernel mount records": "ImpactGuard nevarēja interpretēt kodola montāžas ierakstus",
     "ImpactGuard could not load its installed interface.": "ImpactGuard nevarēja ielādēt savu instalēto saskarni.",
@@ -235,6 +238,7 @@
     "Networks": "Tīkli",
     "Next": "Tālāk",
     "No VM domains were configured": "Nav konfigurēts neviens VM domēns",
+    "No affected components match the current filters.": "Neviens ietekmētais komponents neatbilst pašreizējiem filtriem.",
     "No available components": "Nav pieejamu komponentu",
     "No captured resources are available.": "Uzņemtie resursi nav pieejami.",
     "No component is available to analyze.": "Nav pieejams neviens komponents, ko analizēt.",
@@ -352,6 +356,7 @@
     "Share-level": "Unraid lietotāju koplietošanas līmenis",
     "Share-level · possible backing": "Unraid lietotāju koplietošanas līmenis · Iespējamā pamatā esošā krātuve",
     "Shares": "Akcijas",
+    "Show all results": "Rādīt visus rezultātus",
     "Show more affected components": "Rādīt vairāk ietekmēto komponentu",
     "Show on map": "Parādīt kartē",
     "Sign in to Unraid again to access snapshot history.": "Pierakstieties vēlreiz Unraid, lai piekļūtu momentuzņēmumu vēsturei.",
@@ -665,6 +670,11 @@
       "zero": "{count} sastāvdaļas",
       "one": "{count} sastāvdaļa",
       "other": "{count} sastāvdaļas"
+    },
+    "{count} components hidden by filters": {
+      "zero": "{count} komponenti, kas paslēpti ar filtriem",
+      "one": "{count} komponents ir paslēpts ar filtriem",
+      "other": "{count} komponenti paslēpti ar filtriem"
     },
     "{count} hops": {
       "zero": "{count} apiņi",

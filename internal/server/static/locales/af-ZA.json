@@ -52,6 +52,7 @@
     "Check both host port mappings before recreating the selected container.": "Kontroleer beide gasheerpoortkaarte voordat die geselekteerde houer herskep word.",
     "Check collection, snapshot, and browser health. Review the sanitized support file before sharing it.": "Gaan versameling, momentopname en blaaiergesondheid na. Hersien die ontsmette ondersteuningslêer voordat u dit deel.",
     "Check whether this stored assignment is still intended and verify it when the workload starts.": "Kontroleer of hierdie gestoorde opdrag steeds bedoel is en verifieer dit wanneer die werklading begin.",
+    "Checked items are hidden in Diagram, List, and affected components.": "Gemerkte items word in Diagram, Lys en geaffekteerde komponente versteek.",
     "Choose a component and scenario": "Kies 'n komponent en scenario",
     "Choose a component to explore": "Kies 'n komponent om te verken",
     "Choose two different saved snapshots.": "Kies twee verskillende gestoorde foto's.",
@@ -144,10 +145,12 @@
     "Focus component": "Fokus komponent",
     "Fresh capture": "Vars vang",
     "Future": "Toekoms",
+    "Hide results": "Versteek resultate",
     "History": "Geskiedenis",
     "Hosts": "Gashere",
     "Identify and relocate required data or references before removal.": "Identifiseer en hervestig vereiste data of verwysings voor verwydering.",
     "If validation fails, stop changes, preserve source data, and follow the independently verified rollback procedure.": "As validering misluk, stop veranderinge, bewaar brondata en volg die onafhanklik geverifieerde terugrolprosedure.",
+    "Impact totals and downloads use the full report.": "Impaktotale en aflaaie gebruik die volledige verslag.",
     "ImpactGuard change impact": "ImpactGuard verandering impak",
     "ImpactGuard could not interpret the kernel mount records": "ImpactGuard kon nie die kernmontering-rekords interpreteer nie",
     "ImpactGuard could not load its installed interface.": "ImpactGuard kon nie sy geïnstalleerde koppelvlak laai nie.",
@@ -235,6 +238,7 @@
     "Networks": "Netwerke",
     "Next": "Volgende",
     "No VM domains were configured": "Geen VM-domeine is opgestel nie",
+    "No affected components match the current filters.": "Geen geaffekteerde komponente pas by die huidige filters nie.",
     "No available components": "Geen beskikbare komponente nie",
     "No captured resources are available.": "Geen vasgelegde hulpbronne is beskikbaar nie.",
     "No component is available to analyze.": "Geen komponent is beskikbaar om te ontleed nie.",
@@ -352,6 +356,7 @@
     "Share-level": "Unraid gebruikerdeelvlak",
     "Share-level · possible backing": "Unraid gebruikerdeelvlak · Moontlike onderliggende berging",
     "Shares": "Aandele",
+    "Show all results": "Wys alle resultate",
     "Show more affected components": "Wys meer geaffekteerde komponente",
     "Show on map": "Wys op kaart",
     "Sign in to Unraid again to access snapshot history.": "Meld weer aan by Unraid om toegang tot momentopnamegeskiedenis te kry.",
@@ -658,6 +663,10 @@
     "{count} components": {
       "one": "{count} komponent",
       "other": "{count} komponente"
+    },
+    "{count} components hidden by filters": {
+      "one": "{count} komponent versteek deur filters",
+      "other": "{count} komponente versteek deur filters"
     },
     "{count} hops": {
       "one": "{count} hup",

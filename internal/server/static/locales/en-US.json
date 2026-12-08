@@ -52,6 +52,7 @@
     "Check both host port mappings before recreating the selected container.": "Check both host port mappings before recreating the selected container.",
     "Check collection, snapshot, and browser health. Review the sanitized support file before sharing it.": "Check collection, snapshot, and browser health. Review the sanitized support file before sharing it.",
     "Check whether this stored assignment is still intended and verify it when the workload starts.": "Check whether this stored assignment is still intended and verify it when the workload starts.",
+    "Checked items are hidden in Diagram, List, and affected components.": "Checked items are hidden in Diagram, List, and affected components.",
     "Choose a component and scenario": "Choose a component and scenario",
     "Choose a component to explore": "Choose a component to explore",
     "Choose two different saved snapshots.": "Choose two different saved snapshots.",
@@ -144,10 +145,12 @@
     "Focus component": "Focus component",
     "Fresh capture": "Fresh capture",
     "Future": "Future",
+    "Hide results": "Hide results",
     "History": "History",
     "Hosts": "Hosts",
     "Identify and relocate required data or references before removal.": "Identify and relocate required data or references before removal.",
     "If validation fails, stop changes, preserve source data, and follow the independently verified rollback procedure.": "If validation fails, stop changes, preserve source data, and follow the independently verified rollback procedure.",
+    "Impact totals and downloads use the full report.": "Impact totals and downloads use the full report.",
     "ImpactGuard change impact": "ImpactGuard change impact",
     "ImpactGuard could not interpret the kernel mount records": "ImpactGuard could not interpret the kernel mount records",
     "ImpactGuard could not load its installed interface.": "ImpactGuard could not load its installed interface.",
@@ -235,6 +238,7 @@
     "Networks": "Networks",
     "Next": "Next",
     "No VM domains were configured": "No VM domains were configured",
+    "No affected components match the current filters.": "No affected components match the current filters.",
     "No available components": "No available components",
     "No captured resources are available.": "No captured resources are available.",
     "No component is available to analyze.": "No component is available to analyze.",
@@ -352,6 +356,7 @@
     "Share-level": "Share-level",
     "Share-level · possible backing": "Share-level · possible backing",
     "Shares": "Shares",
+    "Show all results": "Show all results",
     "Show more affected components": "Show more affected components",
     "Show on map": "Show on map",
     "Sign in to Unraid again to access snapshot history.": "Sign in to Unraid again to access snapshot history.",
@@ -658,6 +663,10 @@
     "{count} components": {
       "one": "{count} component",
       "other": "{count} components"
+    },
+    "{count} components hidden by filters": {
+      "one": "{count} component hidden by filters",
+      "other": "{count} components hidden by filters"
     },
     "{count} hops": {
       "one": "{count} hop",

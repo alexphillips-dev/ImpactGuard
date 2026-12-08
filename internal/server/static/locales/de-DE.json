@@ -52,6 +52,7 @@
     "Check both host port mappings before recreating the selected container.": "Überprüfen Sie beide Host-Port-Zuordnungen, bevor Sie den ausgewählten Container neu erstellen.",
     "Check collection, snapshot, and browser health. Review the sanitized support file before sharing it.": "Überprüfen Sie Sammlung, Snapshot und Browserzustand. Überprüfen Sie die bereinigte Supportdatei, bevor Sie sie freigeben.",
     "Check whether this stored assignment is still intended and verify it when the workload starts.": "Prüfen Sie, ob diese hinterlegte Zuordnung noch vorgesehen ist und verifizieren Sie dies bei Arbeitsbeginn.",
+    "Checked items are hidden in Diagram, List, and affected components.": "Geprüfte Elemente werden im Diagramm, in der Liste und in den betroffenen Komponenten ausgeblendet.",
     "Choose a component and scenario": "Wählen Sie eine Komponente und ein Szenario",
     "Choose a component to explore": "Wählen Sie eine Komponente zum Erkunden aus",
     "Choose two different saved snapshots.": "Wählen Sie zwei verschiedene gespeicherte Schnappschüsse.",
@@ -144,10 +145,12 @@
     "Focus component": "Fokuskomponente",
     "Fresh capture": "Frische Aufnahme",
     "Future": "Zukunft",
+    "Hide results": "Ergebnisse ausblenden",
     "History": "Geschichte",
     "Hosts": "Gastgeber",
     "Identify and relocate required data or references before removal.": "Identifizieren und verschieben Sie erforderliche Daten oder Referenzen vor dem Entfernen.",
     "If validation fails, stop changes, preserve source data, and follow the independently verified rollback procedure.": "Wenn die Validierung fehlschlägt, stoppen Sie die Änderungen, bewahren Sie die Quelldaten auf und befolgen Sie das unabhängig überprüfte Rollback-Verfahren.",
+    "Impact totals and downloads use the full report.": "Für die Gesamtauswirkungen und Downloads wird der vollständige Bericht verwendet.",
     "ImpactGuard change impact": "ImpactGuard Änderungsauswirkungen",
     "ImpactGuard could not interpret the kernel mount records": "ImpactGuard konnte die Kernel-Mount-Datensätze nicht interpretieren",
     "ImpactGuard could not load its installed interface.": "ImpactGuard konnte seine installierte Schnittstelle nicht laden.",
@@ -235,6 +238,7 @@
     "Networks": "Netzwerke",
     "Next": "Nächste",
     "No VM domains were configured": "Es wurden keine VM-Domänen konfiguriert",
+    "No affected components match the current filters.": "Keine betroffenen Komponenten entsprechen den aktuellen Filtern.",
     "No available components": "Keine verfügbaren Komponenten",
     "No captured resources are available.": "Es sind keine erfassten Ressourcen verfügbar.",
     "No component is available to analyze.": "Es ist keine Komponente zur Analyse verfügbar.",
@@ -352,6 +356,7 @@
     "Share-level": "Unraid Benutzerfreigabeebene",
     "Share-level · possible backing": "Unraid Benutzerfreigabeebene · Möglicher zugrunde liegender Speicher",
     "Shares": "Aktien",
+    "Show all results": "Alle Ergebnisse anzeigen",
     "Show more affected components": "Weitere betroffene Komponenten anzeigen",
     "Show on map": "Auf der Karte anzeigen",
     "Sign in to Unraid again to access snapshot history.": "Melden Sie sich erneut bei Unraid an, um auf den Snapshot-Verlauf zuzugreifen.",
@@ -658,6 +663,10 @@
     "{count} components": {
       "one": "{count} Komponente",
       "other": "{count} Komponenten"
+    },
+    "{count} components hidden by filters": {
+      "one": "{count} Komponente durch Filter ausgeblendet",
+      "other": "{count} durch Filter ausgeblendete Komponenten"
     },
     "{count} hops": {
       "one": "{count} Hop",

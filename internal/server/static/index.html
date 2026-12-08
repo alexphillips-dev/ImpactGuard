@@ -59,7 +59,21 @@
                 <option value="path_change">Storage path change</option>
                 <option value="network_change">Network configuration change</option>
               </select></div>
-            <button id="run" type="button" class="primary" disabled>Analyze impact <span aria-hidden="true">→</span></button>
+            <div class="map-actions">
+              <details id="result-filters" class="result-filters" hidden>
+                <summary class="secondary"><span>Hide results</span><span id="result-filter-count" class="result-filter-count" hidden></span></summary>
+                <div class="result-filter-menu">
+                  <p>Checked items are hidden in Diagram, List, and affected components.</p>
+                  <table>
+                    <thead><tr><th scope="col">Resource type</th><th scope="col" id="hide-observed">Observed</th><th scope="col" id="hide-inferred">Inferred</th></tr></thead>
+                    <tbody id="result-filter-options"></tbody>
+                  </table>
+                  <p>Impact totals and downloads use the full report.</p>
+                  <button id="result-filter-reset" class="secondary" type="button">Show all results</button>
+                </div>
+              </details>
+              <button id="run" type="button" class="primary" disabled>Analyze impact <span aria-hidden="true">→</span></button>
+            </div>
           </section>
           <section id="map-workspace" class="panel graph" aria-labelledby="graph-heading">
             <header class="map-header">

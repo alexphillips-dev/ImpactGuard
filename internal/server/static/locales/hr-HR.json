@@ -52,6 +52,7 @@
     "Check both host port mappings before recreating the selected container.": "Prije ponovnog stvaranja odabranog spremnika provjerite oba mapiranja porta glavnog računala.",
     "Check collection, snapshot, and browser health. Review the sanitized support file before sharing it.": "Provjerite zbirku, snimku i zdravlje preglednika. Pregledajte pročišćenu datoteku podrške prije nego što je podijelite.",
     "Check whether this stored assignment is still intended and verify it when the workload starts.": "Provjerite je li ova pohranjena dodjela još uvijek namijenjena i potvrdite je kada započne radno opterećenje.",
+    "Checked items are hidden in Diagram, List, and affected components.": "Označene stavke skrivene su u dijagramu, popisu i zahvaćenim komponentama.",
     "Choose a component and scenario": "Odaberite komponentu i scenarij",
     "Choose a component to explore": "Odaberite komponentu za istraživanje",
     "Choose two different saved snapshots.": "Odaberite dvije različite spremljene snimke.",
@@ -144,10 +145,12 @@
     "Focus component": "Komponenta fokusa",
     "Fresh capture": "Svježe snimanje",
     "Future": "Budućnost",
+    "Hide results": "Sakrij rezultate",
     "History": "Povijest",
     "Hosts": "Domaćini",
     "Identify and relocate required data or references before removal.": "Identificirajte i premjestite potrebne podatke ili reference prije uklanjanja.",
     "If validation fails, stop changes, preserve source data, and follow the independently verified rollback procedure.": "Ako provjera valjanosti ne uspije, zaustavite promjene, sačuvajte izvorne podatke i slijedite neovisno potvrđeni postupak vraćanja.",
+    "Impact totals and downloads use the full report.": "Ukupni učinak i preuzimanja koriste cijelo izvješće.",
     "ImpactGuard change impact": "ImpactGuard utjecaj promjene",
     "ImpactGuard could not interpret the kernel mount records": "ImpactGuard nije mogao interpretirati zapise montiranja kernela",
     "ImpactGuard could not load its installed interface.": "ImpactGuard nije mogao učitati instalirano sučelje.",
@@ -235,6 +238,7 @@
     "Networks": "mreže",
     "Next": "Sljedeći",
     "No VM domains were configured": "Nijedna VM domena nije konfigurirana",
+    "No affected components match the current filters.": "Nijedna zahvaćena komponenta ne odgovara trenutnim filtrima.",
     "No available components": "Nema dostupnih komponenti",
     "No captured resources are available.": "Nema dostupnih zarobljenih resursa.",
     "No component is available to analyze.": "Nijedna komponenta nije dostupna za analizu.",
@@ -352,6 +356,7 @@
     "Share-level": "Unraid razina dijeljenja korisnika",
     "Share-level · possible backing": "Unraid razina dijeljenja korisnika · Moguća temeljna pohrana",
     "Shares": "Dionice",
+    "Show all results": "Prikaži sve rezultate",
     "Show more affected components": "Prikaži više pogođenih komponenti",
     "Show on map": "Prikaži na karti",
     "Sign in to Unraid again to access snapshot history.": "Ponovno se prijavite na Unraid za pristup povijesti snimaka.",
@@ -665,6 +670,11 @@
       "one": "{count} komponenta",
       "few": "{count} komponente",
       "other": "{count} komponenti"
+    },
+    "{count} components hidden by filters": {
+      "one": "{count} komponenta skrivena filtrima",
+      "few": "{count} komponente skrivene filtrima",
+      "other": "{count} komponenti skrivenih filtrima"
     },
     "{count} hops": {
       "one": "{count} skok",

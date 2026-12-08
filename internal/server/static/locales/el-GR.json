@@ -52,6 +52,7 @@
     "Check both host port mappings before recreating the selected container.": "Ελέγξτε τις αντιστοιχίσεις και των δύο θυρών κεντρικού υπολογιστή πριν δημιουργήσετε ξανά το επιλεγμένο κοντέινερ.",
     "Check collection, snapshot, and browser health. Review the sanitized support file before sharing it.": "Ελέγξτε την υγεία της συλλογής, του στιγμιότυπου και του προγράμματος περιήγησης. Ελέγξτε το απολυμανθέν αρχείο υποστήριξης πριν το μοιραστείτε.",
     "Check whether this stored assignment is still intended and verify it when the workload starts.": "Ελέγξτε εάν αυτή η αποθηκευμένη εργασία εξακολουθεί να προορίζεται και επαληθεύστε την όταν ξεκινήσει ο φόρτος εργασίας.",
+    "Checked items are hidden in Diagram, List, and affected components.": "Τα επιλεγμένα στοιχεία είναι κρυμμένα στο διάγραμμα, τη λίστα και τα επηρεαζόμενα στοιχεία.",
     "Choose a component and scenario": "Επιλέξτε ένα στοιχείο και ένα σενάριο",
     "Choose a component to explore": "Επιλέξτε ένα στοιχείο για εξερεύνηση",
     "Choose two different saved snapshots.": "Επιλέξτε δύο διαφορετικά αποθηκευμένα στιγμιότυπα.",
@@ -144,10 +145,12 @@
     "Focus component": "Συστατικό εστίασης",
     "Fresh capture": "Φρέσκια σύλληψη",
     "Future": "Μελλοντικός",
+    "Hide results": "Απόκρυψη αποτελεσμάτων",
     "History": "Ιστορία",
     "Hosts": "Οικοδεσπότες",
     "Identify and relocate required data or references before removal.": "Προσδιορίστε και μετακινήστε τα απαιτούμενα δεδομένα ή αναφορές πριν από την αφαίρεση.",
     "If validation fails, stop changes, preserve source data, and follow the independently verified rollback procedure.": "Εάν η επικύρωση αποτύχει, σταματήστε τις αλλαγές, διατηρήστε τα δεδομένα προέλευσης και ακολουθήστε τη διαδικασία επαναφοράς που έχει επαληθευτεί ανεξάρτητα.",
+    "Impact totals and downloads use the full report.": "Τα σύνολα επιπτώσεων και οι λήψεις χρησιμοποιούν την πλήρη αναφορά.",
     "ImpactGuard change impact": "Αντίκτυπος αλλαγής ImpactGuard",
     "ImpactGuard could not interpret the kernel mount records": "Το ImpactGuard δεν μπόρεσε να ερμηνεύσει τις εγγραφές προσάρτησης πυρήνα",
     "ImpactGuard could not load its installed interface.": "Το ImpactGuard δεν μπόρεσε να φορτώσει την εγκατεστημένη διεπαφή του.",
@@ -235,6 +238,7 @@
     "Networks": "Δίκτυα",
     "Next": "Επόμενος",
     "No VM domains were configured": "Δεν διαμορφώθηκαν τομείς VM",
+    "No affected components match the current filters.": "Κανένα επηρεαζόμενο στοιχείο δεν ταιριάζει με τα τρέχοντα φίλτρα.",
     "No available components": "Δεν υπάρχουν διαθέσιμα εξαρτήματα",
     "No captured resources are available.": "Δεν υπάρχουν διαθέσιμοι πόροι που έχουν συλληφθεί.",
     "No component is available to analyze.": "Δεν υπάρχει διαθέσιμο στοιχείο για ανάλυση.",
@@ -352,6 +356,7 @@
     "Share-level": "Unraid επίπεδο κοινής χρήσης χρήστη",
     "Share-level · possible backing": "Unraid επίπεδο κοινής χρήσης χρήστη · Πιθανός υποκείμενος χώρος αποθήκευσης",
     "Shares": "Μερίδια",
+    "Show all results": "Εμφάνιση όλων των αποτελεσμάτων",
     "Show more affected components": "Εμφάνιση περισσότερων επηρεαζόμενων στοιχείων",
     "Show on map": "Εμφάνιση στον χάρτη",
     "Sign in to Unraid again to access snapshot history.": "Συνδεθείτε ξανά στο Unraid για πρόσβαση στο ιστορικό στιγμιότυπων.",
@@ -658,6 +663,10 @@
     "{count} components": {
       "one": "{count} συστατικό",
       "other": "{count} εξαρτήματα"
+    },
+    "{count} components hidden by filters": {
+      "one": "{count} στοιχείο κρυμμένο από φίλτρα",
+      "other": "{count} στοιχεία κρυμμένα από φίλτρα"
     },
     "{count} hops": {
       "one": "{count} λυκίσκος",

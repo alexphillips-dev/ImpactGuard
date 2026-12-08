@@ -34,14 +34,9 @@ export function exactEdgeIndex(graph, index) {
   return groups;
 }
 
-export function projectMap(index, edges, selected, filter, trace, highlighted) {
-  const nodes = new Map();
-  const visible = new Map();
-  const active = new Set();
+function walkMap(index, selected, includeEdge, hidden = new Set()) {
+  const nodes = new Map([[selected, {node: index.nodes.get(selected), layer: 0}]]);
   const reachable = {dependents: new Set(), prerequisites: new Set()};
-  if (!index.nodes.has(selected)) return {nodes, edges: [], active, reachable};
-
-  nodes.set(selected, {node: index.nodes.get(selected), layer: 0});
   // Walk each direction separately so a shared prerequisite never brings in unrelated peers.
   for (const [start, end, step] of [['to', 'from', -1], ['from', 'to', 1]]) {
     const queue = [{id: selected, layer: 0}];
@@ -49,7 +44,7 @@ export function projectMap(index, edges, selected, filter, trace, highlighted) {
     visited.add(selected);
     for (const {id, layer} of queue) {
       for (const edge of index.connected.get(id) ?? []) {
-        if (edge[start] !== id || visited.has(edge[end]) || !matchingEdge(edge, filter)) continue;
+        if (edge[start] !== id || visited.has(edge[end]) || hidden.has(edge[end]) || !includeEdge(edge)) continue;
         const next = edge[end];
         const nextLayer = layer + step;
         visited.add(next);
@@ -62,28 +57,66 @@ export function projectMap(index, edges, selected, filter, trace, highlighted) {
       }
     }
   }
+  return {nodes, reachable};
+}
 
+export function projectMap(index, edges, selected, filter, trace, highlighted, isHidden) {
+  const visible = new Map();
+  const active = new Set();
+  if (!index.nodes.has(selected)) {
+    return {nodes: new Map(), edges: [], active, reachable: {dependents: new Set(), prerequisites: new Set()}, hidden: new Set()};
+  }
+  const includeEdge = edge => matchingEdge(edge, filter);
+  const initial = walkMap(index, selected, includeEdge);
+  const path = Array.isArray(trace?.path) ? trace.path : [];
+  const traceEdges = new Map();
   const activeNodes = new Set();
   for (const hop of Array.isArray(trace?.hops) ? trace.hops : []) {
     if (!hop) continue;
     const key = edgeKey(hop);
     const edge = edges.get(key);
-    if (edge && matchingEdge(edge, filter)) {
-      active.add(key);
+    if (edge && includeEdge(edge)) {
+      traceEdges.set(key, edge);
       activeNodes.add(edge.from);
       activeNodes.add(edge.to);
     }
   }
-  const path = Array.isArray(trace?.path) ? trace.path : [];
-  for (const [offset, id] of path.entries()) {
-    if (!nodes.has(id) && activeNodes.has(id)) {
-      nodes.set(id, {node: index.nodes.get(id), layer: offset - path.length + 1});
+
+  let initialItems;
+  const hidden = new Set();
+  if (isHidden) {
+    initialItems = new Set(initial.nodes.keys());
+    for (const id of path) {
+      if (activeNodes.has(id)) initialItems.add(id);
+    }
+    // An observed route takes precedence even when a shorter route is inferred.
+    // Classify against the selected relationship filters before hiding branches.
+    const observed = walkMap(index, selected, edge => edge.confidence === 'observed' && includeEdge(edge)).nodes;
+    for (const id of initialItems) {
+      if (id !== selected && isHidden(index.nodes.get(id).kind, observed.has(id) ? 'observed' : 'inferred')) hidden.add(id);
+    }
+  }
+  const {nodes, reachable} = hidden.size ? walkMap(index, selected, includeEdge, hidden) : initial;
+  const traceInterrupted = path.some(id => hidden.has(id) || initial.nodes.has(id) && !nodes.has(id));
+  if (!traceInterrupted) {
+    for (const [offset, id] of path.entries()) {
+      if (!nodes.has(id) && activeNodes.has(id)) {
+        nodes.set(id, {node: index.nodes.get(id), layer: offset - path.length + 1});
+      }
+    }
+  }
+  for (const [key, edge] of traceEdges) {
+    if (nodes.has(edge.from) && nodes.has(edge.to)) active.add(key);
+  }
+  if (hidden.size) {
+    for (const id of initialItems) {
+      if (!nodes.has(id)) hidden.add(id);
     }
   }
 
   for (const id of nodes.keys()) {
     for (const edge of index.connected.get(id) ?? []) {
-      if (edge.from !== id || !nodes.has(edge.to) || !matchingEdge(edge, filter)) continue;
+      if (edge.from !== id || !nodes.has(edge.to) || !includeEdge(edge)) continue;
       const key = edgeKey(edge);
       visible.set(key, edges.get(key));
     }
@@ -98,7 +131,7 @@ export function projectMap(index, edges, selected, filter, trace, highlighted) {
   const ranked = [...visible].sort(([a, edgeA], [b, edgeB]) => {
     return priority(a, edgeA) - priority(b, edgeB) || a.localeCompare(b);
   });
-  return {nodes: new Map(orderedNodes), edges: ranked, active, reachable};
+  return {nodes: new Map(orderedNodes), edges: ranked, active, reachable, hidden};
 }
 
 export function groupRelationships(projection, selected) {

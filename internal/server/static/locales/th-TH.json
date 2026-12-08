@@ -52,6 +52,7 @@
     "Check both host port mappings before recreating the selected container.": "ตรวจสอบการแมปพอร์ตโฮสต์ทั้งสองก่อนสร้างคอนเทนเนอร์ที่เลือกใหม่",
     "Check collection, snapshot, and browser health. Review the sanitized support file before sharing it.": "ตรวจสอบคอลเล็กชัน สแนปช็อต และสถานภาพของเบราว์เซอร์ ตรวจสอบไฟล์สนับสนุนที่ผ่านการฆ่าเชื้อก่อนแชร์",
     "Check whether this stored assignment is still intended and verify it when the workload starts.": "ตรวจสอบว่ายังคงมีการมอบหมายงานที่เก็บไว้นี้อยู่หรือไม่ และตรวจสอบเมื่อปริมาณงานเริ่มต้น",
+    "Checked items are hidden in Diagram, List, and affected components.": "รายการที่เลือกจะถูกซ่อนอยู่ในไดอะแกรม รายการ และส่วนประกอบที่ได้รับผลกระทบ",
     "Choose a component and scenario": "เลือกส่วนประกอบและสถานการณ์",
     "Choose a component to explore": "เลือกองค์ประกอบที่จะสำรวจ",
     "Choose two different saved snapshots.": "เลือกสแนปชอตที่บันทึกไว้สองภาพที่แตกต่างกัน",
@@ -144,10 +145,12 @@
     "Focus component": "องค์ประกอบโฟกัส",
     "Fresh capture": "จับสดๆ",
     "Future": "อนาคต",
+    "Hide results": "ซ่อนผลลัพธ์",
     "History": "ประวัติศาสตร์",
     "Hosts": "เจ้าภาพ",
     "Identify and relocate required data or references before removal.": "ระบุและย้ายข้อมูลหรือการอ้างอิงที่จำเป็นก่อนที่จะลบออก",
     "If validation fails, stop changes, preserve source data, and follow the independently verified rollback procedure.": "หากการตรวจสอบความถูกต้องล้มเหลว ให้หยุดการเปลี่ยนแปลง เก็บรักษาข้อมูลต้นฉบับ และปฏิบัติตามขั้นตอนการย้อนกลับที่ได้รับการตรวจสอบโดยอิสระ",
+    "Impact totals and downloads use the full report.": "ผลรวมของผลกระทบและการดาวน์โหลดใช้รายงานฉบับเต็ม",
     "ImpactGuard change impact": "ImpactGuard การเปลี่ยนแปลงผลกระทบ",
     "ImpactGuard could not interpret the kernel mount records": "ImpactGuard ไม่สามารถตีความเรกคอร์ดการเมานต์เคอร์เนลได้",
     "ImpactGuard could not load its installed interface.": "ImpactGuard ไม่สามารถโหลดอินเทอร์เฟซที่ติดตั้งไว้ได้",
@@ -235,6 +238,7 @@
     "Networks": "เครือข่าย",
     "Next": "ต่อไป",
     "No VM domains were configured": "ไม่มีการกำหนดค่าโดเมน VM",
+    "No affected components match the current filters.": "ไม่มีส่วนประกอบที่ได้รับผลกระทบตรงกับตัวกรองปัจจุบัน",
     "No available components": "ไม่มีส่วนประกอบที่มีอยู่",
     "No captured resources are available.": "ไม่มีทรัพยากรที่ยึดได้",
     "No component is available to analyze.": "ไม่มีส่วนประกอบใดให้วิเคราะห์ได้",
@@ -352,6 +356,7 @@
     "Share-level": "Unraid ระดับการแบ่งปันผู้ใช้",
     "Share-level · possible backing": "Unraid ระดับการแบ่งปันของผู้ใช้ · พื้นที่เก็บข้อมูลพื้นฐานที่เป็นไปได้",
     "Shares": "หุ้น",
+    "Show all results": "แสดงผลลัพธ์ทั้งหมด",
     "Show more affected components": "แสดงส่วนประกอบที่ได้รับผลกระทบเพิ่มเติม",
     "Show on map": "แสดงบนแผนที่",
     "Sign in to Unraid again to access snapshot history.": "ลงชื่อเข้าใช้ Unraid อีกครั้งเพื่อเข้าถึงประวัติสแนปชอต",
@@ -651,6 +656,9 @@
     },
     "{count} components": {
       "other": "{count} ส่วนประกอบ"
+    },
+    "{count} components hidden by filters": {
+      "other": "{count} ส่วนประกอบที่ซ่อนอยู่โดยตัวกรอง"
     },
     "{count} hops": {
       "other": "{count} ฮอป"

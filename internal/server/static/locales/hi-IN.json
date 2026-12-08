@@ -52,6 +52,7 @@
     "Check both host port mappings before recreating the selected container.": "चयनित कंटेनर को पुनः बनाने से पहले दोनों होस्ट पोर्ट मैपिंग की जाँच करें।",
     "Check collection, snapshot, and browser health. Review the sanitized support file before sharing it.": "संग्रह, स्नैपशॉट और ब्राउज़र स्वास्थ्य की जाँच करें। इसे साझा करने से पहले स्वच्छ समर्थन फ़ाइल की समीक्षा करें।",
     "Check whether this stored assignment is still intended and verify it when the workload starts.": "जांचें कि क्या यह संग्रहीत असाइनमेंट अभी भी अपेक्षित है और कार्यभार शुरू होने पर इसे सत्यापित करें।",
+    "Checked items are hidden in Diagram, List, and affected components.": "चेक किए गए आइटम आरेख, सूची और प्रभावित घटकों में छिपे हुए हैं।",
     "Choose a component and scenario": "एक घटक और परिदृश्य चुनें",
     "Choose a component to explore": "अन्वेषण करने के लिए एक घटक चुनें",
     "Choose two different saved snapshots.": "दो अलग-अलग सहेजे गए स्नैपशॉट चुनें।",
@@ -144,10 +145,12 @@
     "Focus component": "फोकस घटक",
     "Fresh capture": "ताजा कब्जा",
     "Future": "भविष्य",
+    "Hide results": "परिणाम छिपाएँ",
     "History": "इतिहास",
     "Hosts": "मेजबान",
     "Identify and relocate required data or references before removal.": "हटाने से पहले आवश्यक डेटा या संदर्भों को पहचानें और स्थानांतरित करें।",
     "If validation fails, stop changes, preserve source data, and follow the independently verified rollback procedure.": "यदि सत्यापन विफल हो जाता है, तो परिवर्तन रोकें, स्रोत डेटा संरक्षित करें और स्वतंत्र रूप से सत्यापित रोलबैक प्रक्रिया का पालन करें।",
+    "Impact totals and downloads use the full report.": "प्रभाव योग और डाउनलोड पूरी रिपोर्ट का उपयोग करते हैं।",
     "ImpactGuard change impact": "ImpactGuard परिवर्तन प्रभाव",
     "ImpactGuard could not interpret the kernel mount records": "ImpactGuard कर्नेल माउंट रिकॉर्ड की व्याख्या नहीं कर सका",
     "ImpactGuard could not load its installed interface.": "ImpactGuard अपने स्थापित इंटरफ़ेस को लोड नहीं कर सका।",
@@ -235,6 +238,7 @@
     "Networks": "नेटवर्क",
     "Next": "अगला",
     "No VM domains were configured": "कोई VM डोमेन कॉन्फ़िगर नहीं किया गया था",
+    "No affected components match the current filters.": "कोई भी प्रभावित घटक वर्तमान फ़िल्टर से मेल नहीं खाता।",
     "No available components": "कोई उपलब्ध घटक नहीं",
     "No captured resources are available.": "कोई कैप्चर किए गए संसाधन उपलब्ध नहीं हैं.",
     "No component is available to analyze.": "विश्लेषण के लिए कोई घटक उपलब्ध नहीं है.",
@@ -352,6 +356,7 @@
     "Share-level": "Unraid उपयोगकर्ता-शेयर स्तर",
     "Share-level · possible backing": "Unraid उपयोगकर्ता-शेयर स्तर · संभावित अंतर्निहित भंडारण",
     "Shares": "शेयरों",
+    "Show all results": "सभी परिणाम दिखाएँ",
     "Show more affected components": "अधिक प्रभावित घटक दिखाएँ",
     "Show on map": "मानचित्र पर दिखाएँ",
     "Sign in to Unraid again to access snapshot history.": "स्नैपशॉट इतिहास तक पहुंचने के लिए Unraid पर फिर से साइन इन करें।",
@@ -658,6 +663,10 @@
     "{count} components": {
       "one": "{count} घटक",
       "other": "{count} घटक"
+    },
+    "{count} components hidden by filters": {
+      "one": "{count} घटक फ़िल्टर द्वारा छिपा हुआ है",
+      "other": "फ़िल्टर द्वारा छिपे हुए {count} घटक"
     },
     "{count} hops": {
       "one": "{count} हॉप",

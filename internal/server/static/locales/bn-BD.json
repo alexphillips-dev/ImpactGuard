@@ -52,6 +52,7 @@
     "Check both host port mappings before recreating the selected container.": "নির্বাচিত ধারকটি পুনরায় তৈরি করার আগে উভয় হোস্ট পোর্ট ম্যাপিং পরীক্ষা করুন।",
     "Check collection, snapshot, and browser health. Review the sanitized support file before sharing it.": "সংগ্রহ, স্ন্যাপশট এবং ব্রাউজারের স্বাস্থ্য পরীক্ষা করুন। স্যানিটাইজড সাপোর্ট ফাইল শেয়ার করার আগে পর্যালোচনা করুন।",
     "Check whether this stored assignment is still intended and verify it when the workload starts.": "এই সঞ্চিত অ্যাসাইনমেন্টটি এখনও উদ্দিষ্ট কিনা তা পরীক্ষা করুন এবং কাজের চাপ শুরু হলে এটি যাচাই করুন।",
+    "Checked items are hidden in Diagram, List, and affected components.": "চেক করা আইটেমগুলি ডায়াগ্রাম, তালিকা এবং প্রভাবিত উপাদানগুলিতে লুকানো আছে।",
     "Choose a component and scenario": "একটি উপাদান এবং দৃশ্যকল্প চয়ন করুন",
     "Choose a component to explore": "অন্বেষণ করতে একটি উপাদান চয়ন করুন",
     "Choose two different saved snapshots.": "দুটি ভিন্ন সংরক্ষিত স্ন্যাপশট চয়ন করুন.",
@@ -144,10 +145,12 @@
     "Focus component": "ফোকাস উপাদান",
     "Fresh capture": "তাজা ক্যাপচার",
     "Future": "ভবিষ্যৎ",
+    "Hide results": "ফলাফল লুকান",
     "History": "ইতিহাস",
     "Hosts": "হোস্ট",
     "Identify and relocate required data or references before removal.": "অপসারণের আগে প্রয়োজনীয় ডেটা বা রেফারেন্স সনাক্ত করুন এবং স্থানান্তর করুন।",
     "If validation fails, stop changes, preserve source data, and follow the independently verified rollback procedure.": "যদি বৈধতা ব্যর্থ হয়, পরিবর্তনগুলি বন্ধ করুন, উত্স ডেটা সংরক্ষণ করুন এবং স্বাধীনভাবে যাচাইকৃত রোলব্যাক পদ্ধতি অনুসরণ করুন৷",
+    "Impact totals and downloads use the full report.": "প্রভাব মোট এবং ডাউনলোড সম্পূর্ণ রিপোর্ট ব্যবহার করে.",
     "ImpactGuard change impact": "ImpactGuard পরিবর্তন প্রভাব",
     "ImpactGuard could not interpret the kernel mount records": "ImpactGuard কার্নেল মাউন্ট রেকর্ড ব্যাখ্যা করতে পারেনি",
     "ImpactGuard could not load its installed interface.": "ImpactGuard তার ইনস্টল করা ইন্টারফেস লোড করতে পারেনি৷",
@@ -235,6 +238,7 @@
     "Networks": "নেটওয়ার্ক",
     "Next": "পরবর্তী",
     "No VM domains were configured": "কোনো VM ডোমেন কনফিগার করা হয়নি",
+    "No affected components match the current filters.": "কোনো প্রভাবিত উপাদান বর্তমান ফিল্টার মেলে না.",
     "No available components": "কোন উপলব্ধ উপাদান নেই",
     "No captured resources are available.": "কোন বন্দী সম্পদ উপলব্ধ.",
     "No component is available to analyze.": "বিশ্লেষণ করার জন্য কোন উপাদান উপলব্ধ নেই.",
@@ -352,6 +356,7 @@
     "Share-level": "Unraid ব্যবহারকারী-ভাগের স্তর",
     "Share-level · possible backing": "Unraid ব্যবহারকারী-ভাগের স্তর · সম্ভাব্য অন্তর্নিহিত সঞ্চয়স্থান",
     "Shares": "শেয়ার",
+    "Show all results": "সব ফলাফল দেখান",
     "Show more affected components": "আরো প্রভাবিত উপাদান দেখান",
     "Show on map": "মানচিত্রে দেখান",
     "Sign in to Unraid again to access snapshot history.": "স্ন্যাপশট ইতিহাস অ্যাক্সেস করতে আবার Unraid এ সাইন ইন করুন।",
@@ -658,6 +663,10 @@
     "{count} components": {
       "one": "{count} উপাদান",
       "other": "{count} উপাদান"
+    },
+    "{count} components hidden by filters": {
+      "one": "{count}টি উপাদান ফিল্টার দ্বারা লুকানো",
+      "other": "ফিল্টার দ্বারা লুকানো {count} উপাদান"
     },
     "{count} hops": {
       "one": "{count} হপ",

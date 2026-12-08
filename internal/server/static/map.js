@@ -262,6 +262,7 @@ export function createDependencyMap(root, {selectComponent, containerIconURL}) {
   let highlightedNodes = new Set();
   let impactPage = impactPageSize;
   let projection;
+  let isResultHidden;
   let layout;
   let mode;
   let display = media.matches ? 'list' : 'diagram';
@@ -759,11 +760,12 @@ export function createDependencyMap(root, {selectComponent, containerIconURL}) {
       const edge = edges.get(key);
       if (!edge) continue;
       recorded += 1;
+      if (projection.hidden.has(edge.from) || projection.hidden.has(edge.to)) continue;
       const step = element('li');
       step.append(button(edgeName(edge), () => inspect('edge', key, true), 'component-button'));
       steps.append(step);
     }
-    if (recorded) content.append(steps);
+    if (steps.childElementCount) content.append(steps);
     if (impact.path_truncated === true) content.append(element('p', t('… The report abbreviated this path. Only recorded links are shown.')));
     if (!recorded) content.append(element('p', t('Link-by-link evidence is unavailable for this path.')));
     else if (projection.active.size < recorded) content.append(element('p', t('The diagram filters hide some of these links.')));
@@ -796,11 +798,12 @@ export function createDependencyMap(root, {selectComponent, containerIconURL}) {
 
   function renderImpacts() {
     const impacts = Array.isArray(report?.impacts) ? report.impacts : [];
+    const shown = impacts.filter(impact => !isResultHidden?.(impact.kind, impact.classification));
     impactPanel.hidden = !report;
     impactPanel.replaceChildren();
     if (!report) return;
     const actions = element('div', undefined, 'map-impact-buttons');
-    for (const impact of impacts.slice(0, impactPage)) {
+    for (const impact of shown.slice(0, impactPage)) {
       if (!index.nodes.has(impact.id)) continue;
       const control = button(componentName(index.nodes.get(impact.id)), () => focusImpact(impact.id), 'component-button');
       control.dir = 'auto';
@@ -808,8 +811,8 @@ export function createDependencyMap(root, {selectComponent, containerIconURL}) {
       control.setAttribute('aria-pressed', String(trace?.id === impact.id));
       actions.append(control);
     }
-    if (impacts.length > impactPage) actions.append(button(t('Show more affected components'), () => {
-      const firstNew = impacts[impactPage]?.id;
+    if (shown.length > impactPage) actions.append(button(t('Show more affected components'), () => {
+      const firstNew = shown[impactPage]?.id;
       impactPage += impactPageSize;
       renderImpacts();
       [...impactPanel.querySelectorAll('[data-impact-id]')].find(item => item.dataset.impactId === firstNew)?.focus();
@@ -823,6 +826,8 @@ export function createDependencyMap(root, {selectComponent, containerIconURL}) {
     }));
     const count = Number.isSafeInteger(report.observed_count) && Number.isSafeInteger(report.inferred_count) ? report.observed_count + report.inferred_count : impacts.length;
     impactPanel.append(element('h3', t('Change impact · {count} potentially affected', {count: number(count)})), actions);
+    const hidden = impacts.length - shown.length;
+    if (hidden) impactPanel.append(element('p', p('{count} component hidden by filters', '{count} components hidden by filters', hidden)));
     if (report.coverage_state) impactPanel.append(element('p', coverageStateLabel(report.coverage_state)));
     if (report.details_limited === true) impactPanel.append(element('p', t('The report includes a limited number of detailed paths.')));
   }
@@ -932,7 +937,7 @@ export function createDependencyMap(root, {selectComponent, containerIconURL}) {
     viewport.cancelDrag();
     setVisibility();
     const filter = {confidence: confidence.value, relation: relation.value};
-    projection = projectMap(index, edges, selection, filter, trace, highlights);
+    projection = projectMap(index, edges, selection, filter, trace, highlights, isResultHidden);
     controls.clear();
     diagramCards.clear();
     diagramConnections.clear();
@@ -949,11 +954,17 @@ export function createDependencyMap(root, {selectComponent, containerIconURL}) {
       components: p('{count} component', '{count} components', visibleCount),
       relationships: p('{count} relationship', '{count} relationships', projection.edges.length),
     }) : t('Choose a component to explore');
-    find('graph-scope').textContent = scope;
+    const hidden = projection.hidden.size;
+    find('graph-scope').textContent = hidden
+      ? [scope, p('{count} component hidden by filters', '{count} components hidden by filters', hidden)].join(' · ') : scope;
     find('map-fit').disabled = !visibleCount;
     confidence.disabled = !visibleCount;
     relation.disabled = !visibleCount;
     if (inspection?.type === 'node' && !projection.nodes.has(inspection.key)) inspection = selection ? {type: 'node', key: selection} : null;
+    if (inspection?.type === 'edge') {
+      const edge = edges.get(inspection.key);
+      if (projection.hidden.has(edge?.from) || projection.hidden.has(edge?.to)) inspection = {type: 'node', key: selection};
+    }
     const listRow = inspection?.type === 'edge' ? inspection.key : inspection?.listRow;
     if (!graphList.hidden && listRow && !controls.has(`edge:${listRow}`)) inspection = {type: 'node', key: selection};
     syncInspection();
@@ -1039,13 +1050,22 @@ export function createDependencyMap(root, {selectComponent, containerIconURL}) {
 
   function focusImpact(id) {
     const selectedImpact = report?.impacts?.find(impact => impact.id === id);
-    if (!selectedImpact || !index.nodes.has(id)) return false;
+    if (!selectedImpact || !index.nodes.has(id) || isResultHidden?.(selectedImpact.kind, selectedImpact.classification)) return false;
     trace = selectedImpact;
     inspection = {type: 'impact', key: id};
     if (mode === 'overview') mode = display;
     renderTopology();
     evidenceHeading.focus();
     return true;
+  }
+
+  function setResultExclusions(isHidden) {
+    isResultHidden = isHidden;
+    if (trace && isHidden?.(trace.kind, trace.classification)) {
+      trace = null;
+      if (inspection?.type === 'impact') inspection = {type: 'node', key: selection};
+    }
+    renderTopology();
   }
 
   for (const control of modeButtons) {
@@ -1077,5 +1097,5 @@ export function createDependencyMap(root, {selectComponent, containerIconURL}) {
   });
   renderTopology();
 
-  return {setSnapshot, setSelection, setReport, focusImpact, focusComponent};
+  return {setSnapshot, setSelection, setReport, setResultExclusions, focusImpact, focusComponent};
 }

@@ -52,6 +52,7 @@
     "Check both host port mappings before recreating the selected container.": "在重新创建所选容器之前检查两个主机端口映射。",
     "Check collection, snapshot, and browser health. Review the sanitized support file before sharing it.": "检查集合、快照和浏览器运行状况。在共享之前查看经过清理的支持文件。",
     "Check whether this stored assignment is still intended and verify it when the workload starts.": "检查此存储的分配是否仍然是预期的，并在工作负载启动时验证它。",
+    "Checked items are hidden in Diagram, List, and affected components.": "选中的项目隐藏在图表、列表和受影响的组件中。",
     "Choose a component and scenario": "选择组件和场景",
     "Choose a component to explore": "选择要探索的组件",
     "Choose two different saved snapshots.": "选择两个不同的已保存快照。",
@@ -144,10 +145,12 @@
     "Focus component": "焦点组件",
     "Fresh capture": "新鲜捕捉",
     "Future": "未来",
+    "Hide results": "隐藏结果",
     "History": "历史",
     "Hosts": "主办方",
     "Identify and relocate required data or references before removal.": "在删除之前识别并重新定位所需的数据或参考。",
     "If validation fails, stop changes, preserve source data, and follow the independently verified rollback procedure.": "如果验证失败，请停止更改，保留源数据，并遵循独立验证的回滚程序。",
+    "Impact totals and downloads use the full report.": "影响总数和下载量使用完整报告。",
     "ImpactGuard change impact": "ImpactGuard 变更影响",
     "ImpactGuard could not interpret the kernel mount records": "ImpactGuard 无法解释内核挂载记录",
     "ImpactGuard could not load its installed interface.": "ImpactGuard 无法加载其已安装的界面。",
@@ -235,6 +238,7 @@
     "Networks": "网络",
     "Next": "下一个",
     "No VM domains were configured": "未配置VM域",
+    "No affected components match the current filters.": "没有受影响的组件与当前过滤器匹配。",
     "No available components": "没有可用的组件",
     "No captured resources are available.": "没有捕获的资源可用。",
     "No component is available to analyze.": "没有可用于分析的组件。",
@@ -352,6 +356,7 @@
     "Share-level": "Unraid 用户分享级别",
     "Share-level · possible backing": "Unraid 用户共享级别 · 可能的底层存储",
     "Shares": "股份",
+    "Show all results": "显示所有结果",
     "Show more affected components": "显示更多受影响的组件",
     "Show on map": "在地图上显示",
     "Sign in to Unraid again to access snapshot history.": "再次登录Unraid即可访问快照历史记录。",
@@ -651,6 +656,9 @@
     },
     "{count} components": {
       "other": "{count} 个组件"
+    },
+    "{count} components hidden by filters": {
+      "other": "{count} 个组件被过滤器隐藏"
     },
     "{count} hops": {
       "other": "{count} 跳"
