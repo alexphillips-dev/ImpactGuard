@@ -359,8 +359,10 @@ function readTheme() {
     '#impact-results', '.impact-row', '.impact-section', '.diagnostic-card', '#diagnostic-preview',
   ].map(selector => [selector, background(document.querySelector(selector))]));
   const list = !document.querySelector('#graph-alternative').hidden;
+  const overview = !document.querySelector('#map-overview').hidden;
   const kinds = {};
   const listKinds = {};
+  const overviewKinds = {};
   const checks = Object.fromEntries([
     ['.metric strong', '.metric'], ['#node-search', '#node-search'], ['#component', '#component'],
     ['#map-evidence-heading', '#map-inspector'], ['#comparison-heading', '#snapshot-comparison'],
@@ -374,7 +376,7 @@ function readTheme() {
   )) {
     checks[`${label.textContent} (${Object.keys(checks).length})`] = contrast(rgb(getComputedStyle(label).color), background(label));
   }
-  if (!list) {
+  if (!list && !overview) {
     const card = document.querySelector('#network-svg .map-node[data-anchor="false"]');
     assertElement(card);
     const cardSurface = rgb(getComputedStyle(card.querySelector('.map-node-box')).fill);
@@ -394,10 +396,15 @@ function readTheme() {
         surface: nodeSurface.slice(0, 3),
       };
     }
-  } else {
+  } else if (list) {
     for (const label of document.querySelectorAll('.map-list-kind')) {
       const fill = rgb(getComputedStyle(label).color);
       listKinds[label.parentElement.dataset.kind] = {color: fill, contrast: contrast(fill, background(label))};
+    }
+  } else {
+    for (const label of document.querySelectorAll('.map-overview-type > span')) {
+      const fill = rgb(getComputedStyle(label).color);
+      overviewKinds[label.parentElement.dataset.kind] = {color: fill, contrast: contrast(fill, background(label))};
     }
   }
   const links = [...document.querySelectorAll('.map-edge .edge-line')].map(line => {
@@ -412,7 +419,7 @@ function readTheme() {
   assertElement(logo);
   const {width, height} = logo.getBoundingClientRect();
   return {
-    scheme: getComputedStyle(app).colorScheme, surfaces, checks, links, kinds, listKinds,
+    scheme: getComputedStyle(app).colorScheme, surfaces, checks, links, kinds, listKinds, overviewKinds,
     logo: {path: new URL(logo.currentSrc).pathname, alt: logo.getAttribute('alt'), width, height, fit: getComputedStyle(logo).objectFit},
     browser: matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light',
     overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
@@ -537,6 +544,13 @@ test('the four stock Unraid themes drive the complete workspace palette', {timeo
       for (const kind of ['container', 'storage_path', 'network', 'share', 'pool', 'disk']) {
         assert.deepEqual(phone.listKinds[kind]?.color, desktop.kinds[kind].color, `${name} must reuse the diagram color for ${kind}`);
         assert.ok(phone.listKinds[kind].contrast >= 4.5, `${name} ${kind} list label does not have 4.5:1 contrast`);
+      }
+      await evaluate("document.querySelector('[data-map-mode=overview]').click()");
+      const inventory = await measure();
+      assert.equal(inventory.overflow, 0, `${name} overview overflows phone`);
+      for (const kind of ['container', 'storage_path', 'network', 'share', 'pool', 'disk']) {
+        assert.deepEqual(inventory.overviewKinds[kind]?.color, desktop.kinds[kind].color, `${name} overview type color differs for ${kind}`);
+        assert.ok(inventory.overviewKinds[kind].contrast >= 4.5, `${name} ${kind} overview label does not have 4.5:1 contrast`);
       }
     }
   }
@@ -1156,6 +1170,10 @@ test('impact explorer works with Chromium and the native gateway contract', {tim
   assert.equal(Object.hasOwn(standalone.server.inventory, 'storage_unresolved_reasons'), false);
   assert.equal(await state("document.querySelector('#diagnostic-storage').hidden"), true);
   assert.equal(refreshRequests, 7, 'Standalone mode ran an inventory capture');
+  await evaluate("document.querySelector('#explorer-tab').click(); document.querySelector('[data-map-mode=overview]').click()");
+  assert.equal(await state("document.querySelector('#map-overview-empty').textContent"), 'No captured resources are available.');
+  assert.equal(await state("document.querySelector('#map-overview-search').disabled"), true);
+  assert.equal(await state("document.querySelector('#map-overview-results').hidden"), true);
   await cdp('Emulation.setScriptExecutionDisabled', {value: true});
   await cdp('Page.navigate', {url: `${address}/no-script`});
   await until(async () => {
@@ -1799,12 +1817,46 @@ test('dependency map explores exact scenario paths and compares saved snapshots'
 
   await click('[data-map-mode="overview"]');
   assert.equal(await valueFor('[data-map-mode="overview"]', 'aria-pressed'), 'true');
-  const group = await state("[...document.querySelectorAll('#map-overview summary')].find(item => /network/i.test(item.textContent))?.textContent");
-  assert.match(group, /1/);
-  await evaluate("[...document.querySelectorAll('#map-overview summary')].find(item => /network/i.test(item.textContent)).click()");
+  assert.equal(await state("document.querySelectorAll('#map-overview details').length"), 0);
+  assert.match(await textAt('#map-overview-capture'), /Captured/);
+  assert.equal(await state("document.querySelectorAll('#map-overview-rows button').length"), 24);
+  assert.equal(await textAt('#map-overview-count'), `1–24 of ${graph.nodes.length}`);
+  const firstResource = await state("document.querySelector('#map-overview-rows button').dataset.overviewNode");
+  await click('#map-overview-next');
+  assert.equal(await textAt('#map-overview-count'), `25–48 of ${graph.nodes.length}`);
+  assert.notEqual(await state("document.activeElement.dataset.overviewNode"), firstResource);
+  assert.equal(await state("document.activeElement === document.querySelector('#map-overview-rows button')"), true);
+  await click('#map-overview-previous');
+  assert.equal(await state("document.activeElement.dataset.overviewNode"), firstResource);
+  const overviewQuery = value => evaluate(`{
+    const search = document.querySelector('#map-overview-search');
+    search.value = ${JSON.stringify(value)};
+    search.dispatchEvent(new Event('input'));
+  }`);
+  await overviewQuery(workload.name);
+  await evaluate("document.querySelector('#map-overview-rows button').scrollIntoView({block: 'center'})");
+  await waitFor("document.querySelector('#map-overview-rows img')?.naturalWidth > 0", 'Overview container artwork did not load');
+  assert.equal(await textAt('#map-overview-rows .map-list-name'), workload.name);
+  await overviewQuery('mAiN pOoL');
+  assert.equal(await textAt('#map-overview-count'), '1 component');
+  assert.deepEqual(await state("[...document.querySelectorAll('#map-overview-rows .map-overview-link-count strong')].map(item => item.textContent)"),
+    ['1', '1'], 'Parallel edges must count as one directly linked resource on each side');
+  const networkTile = '#map-overview-types [data-overview-kind=network]';
+  assert.equal(await textAt(`${networkTile} strong`), '1');
+  await click(networkTile);
+  assert.equal(await valueFor(networkTile, 'aria-pressed'), 'true');
+  assert.equal(await textAt('#map-overview-empty'), 'No matching components');
+  assert.equal(await shown('#map-overview-results'), false);
+  await overviewQuery('example network');
+  assert.deepEqual(await state("[...document.querySelectorAll('#map-overview-rows .map-overview-link-count strong')].map(item => item.textContent)"),
+    ['0', '3']);
   await click(`#map-overview ${selector('overview-node', network.id)}`);
   assert.equal(await state("document.querySelector('#component').value"), network.id);
   assert.notEqual(await valueFor('[data-map-mode="overview"]', 'aria-pressed'), 'true');
+  await click('[data-map-mode="overview"]');
+  assert.equal(await valueFor(networkTile, 'aria-pressed'), 'true');
+  assert.equal(await state("document.querySelector('#map-overview-search').value"), 'example network');
+  await click(`#map-overview ${selector('overview-node', network.id)}`);
   await click('[data-map-mode="diagram"]');
   assert.equal(await shown(graphNode(workload.id)), true);
   assert.equal(await shown(graphNode(peer.id)), true);
@@ -2052,6 +2104,16 @@ test('dependency map explores exact scenario paths and compares saved snapshots'
   await cdp('Page.navigate', {url: `${address}/ImpactGuard?layout=mobile`});
   await waitFor("document.querySelector('#component')?.options.length > 10", 'Mobile dependency map did not load');
   assert.equal(await valueFor('[data-map-mode="list"]', 'aria-pressed'), 'true');
+  const mobileOverviewComponent = await state("document.querySelector('#component').value");
+  await click('[data-map-mode="overview"]');
+  await overviewQuery(longPath.name);
+  const longOverviewResource = `#map-overview ${selector('overview-node', longPath.id)}`;
+  assert.equal(await textAt(`${longOverviewResource} .map-list-name`), longPath.name);
+  assert.equal(await state('document.documentElement.scrollWidth'), await state('document.documentElement.clientWidth'));
+  await click(longOverviewResource);
+  assert.equal(await valueFor('[data-map-mode="list"]', 'aria-pressed'), 'true');
+  assert.equal(await state("document.activeElement.dataset.nodeId"), longPath.id);
+  await choose(mobileOverviewComponent);
   assert.equal(await shown('#graph-alternative'), true);
   assert.equal(await shown('#network-svg'), false);
   assert.equal(await state('document.documentElement.scrollWidth'), await state('document.documentElement.clientWidth'));

@@ -539,7 +539,6 @@
     "{from} → {to}": "{from} → {to}",
     "{from} → {to} · {relation}": "{from}→{to}·{relation}",
     "{from} → {to} · {relation} · {confidence}": "{from} → {to} · {relation} · {confidence}",
-    "{group} · {count}": "{group} · {count}",
     "{kind} · stale": "{kind} · 陳舊",
     "{label} ({count})": "{label} ({count})",
     "{label} · stale": "{label} · 陳舊",

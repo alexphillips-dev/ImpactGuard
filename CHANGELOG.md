@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026.12.08.22 — Searchable System overview inventory
+
+System overview groups captured inventory by resource type, with search, direct-link counts, and one-click map navigation. See the [release notes](docs/releases/2026.12.08.22.md).
+
 ## 2026.12.08.21 — Relationship explorer in List view
 
 List view groups direct and indirect prerequisites and dependents, displays complete resource names, and opens evidence from each relationship. See the [release notes](docs/releases/2026.12.08.21.md).

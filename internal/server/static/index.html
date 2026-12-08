@@ -132,7 +132,32 @@
                 <div id="map-evidence"><p>Select a component or a relationship.</p></div>
               </aside>
             </div>
-            <section id="map-overview" class="map-overview" aria-label="System overview" hidden></section>
+            <section id="map-overview" class="map-overview" aria-label="System overview" hidden>
+              <div class="panel-header map-overview-heading">
+                <h3>Inventory</h3>
+                <p id="map-overview-capture" class="freshness">Capture time unavailable</p>
+              </div>
+              <div id="map-overview-types" class="map-overview-types" role="group" aria-label="Resource type"></div>
+              <div class="map-overview-toolbar">
+                <label for="map-overview-search">Search by name or type
+                  <input id="map-overview-search" type="search" autocomplete="off" disabled>
+                </label>
+                <div class="map-overview-pagination">
+                  <span id="map-overview-count" role="status"></span>
+                  <div id="map-overview-pages" class="map-overview-pages" hidden>
+                    <button id="map-overview-previous" type="button" class="secondary" disabled>Previous</button>
+                    <button id="map-overview-next" type="button" class="secondary" disabled>Next</button>
+                  </div>
+                </div>
+              </div>
+              <div id="map-overview-results" class="map-overview-results" hidden>
+                <div class="map-overview-columns" aria-hidden="true">
+                  <span>Resource</span><span>Prerequisites</span><span>Dependents</span>
+                </div>
+                <ul id="map-overview-rows" class="map-overview-items" role="list"></ul>
+              </div>
+              <p id="map-overview-empty" class="impact-note">No captured resources are available.</p>
+            </section>
           </section>
         </div>
         <section id="impact-results" class="results panel" aria-labelledby="results-heading">

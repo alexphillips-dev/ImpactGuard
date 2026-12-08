@@ -1,5 +1,5 @@
 import {backendText} from './backend-text.js';
-import {coverageReasonLabel, coverageSourceLabel, coverageStateLabel, dateText, displayLabel, evidenceSourceLabel} from './explorer.js';
+import {coverageReasonLabel, coverageSourceLabel, coverageStateLabel, dateText, displayLabel, evidenceSourceLabel, filterNodes} from './explorer.js';
 import {direction, locale, number, p, t} from './i18n.js';
 import {element, kindLabel} from './presentation.js';
 import {cardHeight, compareNodes, edgeKey, exactEdgeIndex, groupRelationships, layoutMap, minCardWidth, projectMap} from './map-model.js';
@@ -15,7 +15,7 @@ const arrowLength = 12;
 const arrowGap = 3;
 const arrowClearance = arrowLength + arrowGap;
 const impactPageSize = 8;
-const overviewPageSize = 12;
+const overviewPageSize = 24;
 const kindGroups = new Map([
   ['container', t('Containers')], ['vm', t('Virtual machines')], ['pool', t('Pools')], ['disk', t('Disks')],
   ['share', t('Shares')], ['storage_path', t('Storage paths')], ['network', t('Networks')], ['service', t('Services')],
@@ -152,6 +152,16 @@ export function createDependencyMap(root, {selectComponent, containerIconURL}) {
   const peerList = find('graph-components');
   const relationshipList = find('graph-relations');
   const overview = find('map-overview');
+  const overviewCapture = find('map-overview-capture');
+  const overviewTypes = find('map-overview-types');
+  const overviewSearch = find('map-overview-search');
+  const overviewCount = find('map-overview-count');
+  const overviewPages = find('map-overview-pages');
+  const overviewPrevious = find('map-overview-previous');
+  const overviewNext = find('map-overview-next');
+  const overviewResults = find('map-overview-results');
+  const overviewRows = find('map-overview-rows');
+  const overviewEmpty = find('map-overview-empty');
   const impactPanel = find('map-impacts');
   const confidence = find('map-confidence');
   const relation = find('map-relation');
@@ -166,11 +176,11 @@ export function createDependencyMap(root, {selectComponent, containerIconURL}) {
   const movedCards = new Map();
   const diagramCards = new Map();
   const diagramConnections = new Map();
-  const groupsOpen = new Set(['pool']);
-  const groupPages = new Map();
   let index = {nodes: new Map(), connected: new Map()};
   let edges = new Map();
-  let groups = new Map();
+  let overviewNodes = [];
+  let overviewKind = '';
+  let overviewStart = 0;
   let facts = {coverage: []};
   let coverage = new Map();
   let selection = '';
@@ -412,6 +422,26 @@ export function createDependencyMap(root, {selectComponent, containerIconURL}) {
     return resource;
   }
 
+  function resourceArtwork(node, lazy = false) {
+    const logo = element('span', undefined, 'map-list-artwork');
+    logo.setAttribute('aria-hidden', 'true');
+    const fallback = svgElement('svg', {viewBox: '0 0 20 20'});
+    fallback.append(svgElement('path', {class: 'map-node-icon-fallback', d: containerOutline}));
+    logo.append(fallback);
+    const artwork = containerArtwork(node);
+    if (artwork) {
+      const image = element('img');
+      image.alt = '';
+      image.width = image.height = 32;
+      if (lazy) image.loading = 'lazy';
+      image.addEventListener('load', () => fallback.setAttribute('hidden', ''), {once: true});
+      image.addEventListener('error', () => image.remove(), {once: true});
+      image.src = artwork;
+      logo.append(image);
+    }
+    return logo;
+  }
+
   function listHeader(groups) {
     const node = index.nodes.get(selection);
     const header = element('div', undefined, 'map-list-header');
@@ -419,24 +449,7 @@ export function createDependencyMap(root, {selectComponent, containerIconURL}) {
     Object.assign(selected.dataset, {nodeId: selection, anchor: 'true', layer: '0'});
     selected.setAttribute('aria-controls', inspector.id);
     controlsFor('node', selection, selected);
-    if (node.kind === 'container') {
-      const logo = element('span', undefined, 'map-list-artwork');
-      logo.setAttribute('aria-hidden', 'true');
-      const fallback = svgElement('svg', {viewBox: '0 0 20 20'});
-      fallback.append(svgElement('path', {class: 'map-node-icon-fallback', d: containerOutline}));
-      logo.append(fallback);
-      const artwork = containerArtwork(node);
-      if (artwork) {
-        const image = element('img');
-        image.alt = '';
-        image.width = image.height = 32;
-        image.addEventListener('load', () => fallback.setAttribute('hidden', ''), {once: true});
-        image.addEventListener('error', () => image.remove(), {once: true});
-        image.src = artwork;
-        logo.append(image);
-      }
-      selected.append(logo);
-    }
+    if (node.kind === 'container') selected.append(resourceArtwork(node));
     const identity = element('span', undefined, 'map-list-identity');
     identity.append(element('span', t('Selected component'), 'map-list-caption'), listResource(node));
     if (stale(nodeSources(node))) identity.append(element('span', t('Stale evidence'), 'map-status map-status-stale'));
@@ -693,54 +706,85 @@ export function createDependencyMap(root, {selectComponent, containerIconURL}) {
     if (report.details_limited === true) impactPanel.append(element('p', t('The report includes a limited number of detailed paths.')));
   }
 
-  function renderOverview() {
-    const grid = element('div', undefined, 'map-overview-grid');
-    for (const [kind, nodes] of groups) {
-      const group = element('details', undefined, 'map-overview-group');
-      group.dataset.overviewKind = kind;
-      group.open = groupsOpen.has(kind);
-      const summary = element('summary', t('{group} · {count}', {group: kindGroups.get(kind) ?? kindLabel(kind), count: number(nodes.length)}));
-      const list = element('ul', undefined, 'map-overview-items');
-      const pagination = element('div', undefined, 'map-overview-pages');
-      const fill = (focusId = '') => {
-        list.replaceChildren();
-        pagination.replaceChildren();
-        if (!group.open) return;
-        const start = groupPages.get(kind) ?? 0;
-        const limit = Math.min(start + overviewPageSize, nodes.length);
-        for (const node of nodes.slice(start, limit)) {
-          const row = element('li');
-          const entry = button(node.name, () => focusComponent(node.id), 'component-button');
-          entry.dir = 'auto';
-          entry.dataset.overviewNode = node.id;
-          row.append(entry);
-          list.append(row);
-          if (node.id === focusId) entry.focus();
-        }
-        if (nodes.length <= overviewPageSize) return;
-        const changePage = offset => {
-          groupPages.set(kind, offset);
-          fill(nodes[offset].id);
-        };
-        if (start > 0) pagination.append(button(t('Previous'), () => changePage(start - overviewPageSize)));
-        pagination.append(element('span', t('{start}–{limit} of {total}', {start: number(start + 1), limit: number(limit), total: number(nodes.length)})));
-        if (limit < nodes.length) pagination.append(button(t('Next'), () => changePage(limit)));
-      };
-      group.addEventListener('toggle', () => {
-        if (group.open) groupsOpen.add(kind);
-        else groupsOpen.delete(kind);
-        fill();
-      });
-      group.append(summary, list, pagination);
-      grid.append(group);
-      fill();
+  function renderOverviewTypes() {
+    const counts = new Map();
+    for (const node of overviewNodes) counts.set(node.kind, (counts.get(node.kind) ?? 0) + 1);
+    overviewTypes.replaceChildren();
+    if (!counts.has(overviewKind)) overviewKind = '';
+    overviewSearch.disabled = !overviewNodes.length;
+    if (!overviewNodes.length) return;
+    const kinds = ['', ...new Set([...kindGroups.keys(), ...counts.keys()])];
+    for (const kind of kinds) {
+      if (kind && !counts.has(kind)) continue;
+      const label = kind ? kindGroups.get(kind) ?? kindLabel(kind) : t('All types');
+      const total = kind ? counts.get(kind) : overviewNodes.length;
+      const tile = button(undefined, () => {
+        overviewKind = kind;
+        overviewStart = 0;
+        for (const filter of overviewTypes.children) filter.setAttribute('aria-pressed', String(filter === tile));
+        renderOverviewRows();
+      }, 'component-button map-overview-type');
+      tile.dataset.overviewKind = kind;
+      tile.dataset.kind = kind;
+      tile.setAttribute('aria-pressed', String(kind === overviewKind));
+      tile.setAttribute('aria-controls', overviewResults.id);
+      tile.append(element('span', label), element('strong', number(total)));
+      overviewTypes.append(tile);
     }
-    overview.replaceChildren(groups.size ? grid : element('p', t('No captured resources are available.')));
+  }
+
+  function overviewRow(node) {
+    const prerequisites = new Set();
+    const dependents = new Set();
+    for (const edge of index.connected.get(node.id) ?? []) {
+      if (edge.from === node.id) prerequisites.add(edge.to);
+      else dependents.add(edge.from);
+    }
+    const entry = button(undefined, () => focusComponent(node.id), 'component-button map-overview-row');
+    entry.dataset.overviewNode = node.id;
+    const identity = element('span', undefined, 'map-overview-identity');
+    if (node.kind === 'container') identity.append(resourceArtwork(node, true));
+    identity.append(listResource(node));
+    entry.append(identity);
+    const accessible = [nodeName(node)];
+    for (const [label, count] of [[t('Prerequisites'), prerequisites.size], [t('Dependents'), dependents.size]]) {
+      const metric = element('span', undefined, 'map-overview-link-count');
+      metric.append(element('span', label), element('strong', number(count)));
+      entry.append(metric);
+      accessible.push(t('{label} ({count})', {label, count}));
+    }
+    entry.setAttribute('aria-label', accessible.join(' · '));
+    const row = element('li');
+    row.append(entry);
+    return row;
+  }
+
+  function renderOverviewRows() {
+    const matches = filterNodes(overviewNodes, overviewSearch.value, overviewKind);
+    const end = Math.min(overviewStart + overviewPageSize, matches.length);
+    overviewRows.replaceChildren(...matches.slice(overviewStart, end).map(overviewRow));
+    overviewResults.hidden = !matches.length;
+    overviewEmpty.hidden = matches.length > 0;
+    overviewEmpty.textContent = overviewNodes.length ? t('No matching components') : t('No captured resources are available.');
+    const paginate = matches.length > overviewPageSize;
+    overviewPages.hidden = !paginate;
+    overviewPrevious.disabled = overviewStart === 0;
+    overviewNext.disabled = end >= matches.length;
+    overviewCount.textContent = paginate
+      ? t('{start}–{limit} of {total}', {start: overviewStart + 1, limit: end, total: matches.length})
+      : p('{count} component', '{count} components', matches.length);
+  }
+
+  function changeOverviewPage(step) {
+    overviewStart += step * overviewPageSize;
+    renderOverviewRows();
+    overviewRows.querySelector('button')?.focus();
   }
 
   function setVisibility() {
     const view = mode ?? display;
     const hasSelection = index.nodes.has(selection);
+    const openingOverview = overview.hidden && view === 'overview';
     topology.hidden = view === 'overview';
     topology.dataset.view = view;
     overview.hidden = view !== 'overview';
@@ -750,6 +794,7 @@ export function createDependencyMap(root, {selectComponent, containerIconURL}) {
     find('graph-empty').hidden = hasSelection;
     find('map-zoom').hidden = !hasSelection || view !== 'diagram';
     for (const button of modeButtons) button.setAttribute('aria-pressed', String(button.dataset.mapMode === view));
+    if (openingOverview) renderOverviewRows();
   }
 
   function updateZoomControls(scale, minimumScale) {
@@ -806,13 +851,13 @@ export function createDependencyMap(root, {selectComponent, containerIconURL}) {
     index = nextIndex;
     facts = snapshotFacts;
     edges = exactEdgeIndex(graph, index);
-    groups = new Map();
-    for (const node of graph.nodes) {
-      if (!groups.has(node.kind)) groups.set(node.kind, []);
-      groups.get(node.kind).push(node);
-    }
-    const kinds = [...new Set([...kindGroups.keys(), ...groups.keys()])];
-    groups = new Map(kinds.filter(kind => groups.has(kind)).map(kind => [kind, groups.get(kind).sort(compareNodes)]));
+    overviewNodes = [...graph.nodes].sort(compareNodes);
+    overviewStart = 0;
+    const capturedAt = graph.origin !== 'unavailable' && dateText(snapshotFacts.capturedAt);
+    overviewCapture.textContent = capturedAt ? t('Captured {time}', {time: capturedAt}) : t('Capture time unavailable');
+    renderOverviewTypes();
+    if (!overview.hidden) renderOverviewRows();
+    else overviewRows.replaceChildren();
     const previous = relation.value;
     const types = new Set([...edges.values()].map(edge => edge.relation));
     const options = [...types].map(type => new Option(kindLabel(type), type));
@@ -820,11 +865,9 @@ export function createDependencyMap(root, {selectComponent, containerIconURL}) {
     relation.replaceChildren(new Option(t('All'), ''), ...options);
     relation.value = types.has(previous) ? previous : '';
     slots.clear();
-    groupPages.clear();
     for (const id of movedCards.keys()) {
       if (!index.nodes.has(id)) movedCards.delete(id);
     }
-    renderOverview();
     setReport(null);
   }
 
@@ -895,6 +938,12 @@ export function createDependencyMap(root, {selectComponent, containerIconURL}) {
     renderTopology();
   });
   compactList.addEventListener('change', placeInspector);
+  overviewSearch.addEventListener('input', () => {
+    overviewStart = 0;
+    renderOverviewRows();
+  });
+  overviewPrevious.addEventListener('click', () => changeOverviewPage(-1));
+  overviewNext.addEventListener('click', () => changeOverviewPage(1));
   for (const input of [confidence, relation]) input.addEventListener('change', renderTopology);
   zoomOut.addEventListener('click', () => viewport.zoomBy(0.8));
   zoomIn.addEventListener('click', () => viewport.zoomBy(1.25));
