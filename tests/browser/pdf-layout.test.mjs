@@ -38,7 +38,7 @@ function recordCanvas(t) {
   return pages;
 }
 
-test('PDF layout fits the active diagram with its metadata, legend, and caption on the first page', async t => {
+test('PDF layout maximizes the diagram on a dedicated page between the summary and evidence', async t => {
   const pages = recordCanvas(t);
   const diagramImage = {};
   const pdf = await renderWorkspacePDF({
@@ -55,26 +55,41 @@ test('PDF layout fits the active diagram with its metadata, legend, and caption 
       {label: 'Uncertain impact', value: '2', tone: 'warning'},
     ],
     highlights: [{title: 'Storage forecast', text: 'The simulated loss could leave this pool unavailable.', tone: 'warning'}],
-    sections: [{title: 'Dependency diagram', blocks: [{
-      type: 'figure', diagram: {width: 1024, height: 608, image: Promise.resolve(diagramImage)},
+    sections: [{title: 'Dependency diagram', figure: {
+      diagram: {width: 1024, height: 608, image: Promise.resolve(diagramImage)},
       note: 'Current view at 112% zoom.',
       legend: [
         {label: 'Observed', style: 'solid'}, {label: 'Inferred', style: 'dashed', tone: 'warning'},
         {label: 'Simulated break', style: 'broken', tone: 'danger'},
       ],
-    }]}],
+    }}, {title: 'Evidence', blocks: [{type: 'paragraph', text: 'Fixture storage evidence'}]}],
   });
   assert.equal(pdf.type, 'application/pdf');
-  assert.equal(pages.length, 1);
-  const image = pages[0].find(operation => operation.type === 'image');
+  assert.equal(pages.length, 3);
+  assert.deepEqual(pages.map(page => page.filter(operation => operation.type === 'image').length), [0, 1, 0]);
+  const image = pages[1].find(operation => operation.type === 'image');
   assert.equal(image.image, diagramImage);
-  assert.ok(image.height >= 200);
+  assert.ok(Math.abs(image.width - 1064) < 0.001);
   assert.ok(image.y + image.height < 730);
   assert.ok(Math.abs(image.width / image.height - 1024 / 608) < 0.001);
-  const drawing = pages[0].map(operation => operation.text);
-  for (const label of ['Example cache pool', 'Storage forecast', 'Current view at 112% zoom.', 'Inferred', 'Simulated break', 'Page 1']) {
-    assert.ok(drawing.includes(label), `Missing ${label}`);
+  const text = pages.map(page => page.map(operation => operation.text).filter(Boolean));
+  assert.ok(text[0].includes('Example cache pool') && text[0].includes('Storage forecast'));
+  assert.ok(text[2].includes('Fixture storage evidence'));
+  assert.ok(!text[1].some(label => ['Example cache pool', 'Storage forecast', 'Fixture storage evidence'].includes(label)));
+  for (const label of ['Dependency diagram', 'Current view at 112% zoom.', 'Inferred', 'Simulated break', 'Page 2']) {
+    assert.ok(text[1].includes(label), `Missing ${label}`);
   }
+});
+
+test('PDF layout uses the full available height for a tall diagram and adds no trailing blank page', async t => {
+  const pages = recordCanvas(t);
+  const diagram = {width: 600, height: 1050, image: Promise.resolve({})};
+  await renderWorkspacePDF({title: 'Dependency Map', sections: [{title: 'Diagram', figure: {diagram}}]});
+  assert.equal(pages.length, 2);
+  const image = pages[1].find(operation => operation.type === 'image');
+  assert.equal(image.y, 28);
+  assert.equal(image.height, 702);
+  assert.ok(Math.abs(image.width / image.height - diagram.width / diagram.height) < 0.001);
 });
 
 test('PDF layout repeats column labels and preserves long technical paths across pages', async t => {

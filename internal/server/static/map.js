@@ -359,13 +359,13 @@ export function createDependencyMap(root, {
         const diagram = captureDiagram(svg);
         if (!diagram) throw new Error('The PDF diagram viewport is unavailable.');
         const {visibleNodeIDs} = diagram;
-        sections.push({title: viewLabel, blocks: [{
-          type: 'figure', diagram,
+        sections.push({title: viewLabel, figure: {
+          diagram,
           note: diagram.trimmed
             ? t('Current viewport at {zoom} zoom with empty margins trimmed.', {zoom: zoomStatus.textContent})
             : t('Current viewport at {zoom} zoom.', {zoom: zoomStatus.textContent}),
           legend: diagramPDFLegend(visibleNodeIDs),
-        }]});
+        }});
         const relationships = projection.edges.filter(([, edge]) => visibleNodeIDs?.has(edge.from) && visibleNodeIDs.has(edge.to));
         if (relationships.length) {
           sections.push({title: t('Relationships in the viewport'), blocks: [

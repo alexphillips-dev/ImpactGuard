@@ -4,6 +4,7 @@ import {createPDF} from './pdf-format.js';
 const pageWidth = 1120;
 const pageHeight = 792;
 const margin = 50;
+const diagramMargin = 28;
 const bodyWidth = pageWidth - margin * 2;
 const bottom = pageHeight - 62;
 const pixelRatio = 2;
@@ -97,6 +98,7 @@ export async function renderWorkspacePDF({title, subject, facts = [], metrics = 
   let y;
   let activeSection = '';
   let textRuns;
+  let pageOpen = false;
 
   // Coordinates remain logical so right-to-left reports keep the same margins,
   // table reading order, and visual hierarchy.
@@ -137,10 +139,15 @@ export async function renderWorkspacePDF({title, subject, facts = [], metrics = 
     put('ImpactGuard', 14, 230, top + 4, fonts.masthead);
   }
 
-  function startPage() {
+  function startPage({diagram = false} = {}) {
+    pageOpen = true;
     textRuns = [];
     context.fillStyle = paper;
     context.fillRect(0, 0, pageWidth, pageHeight);
+    if (diagram) {
+      y = diagramMargin;
+      return;
+    }
     drawBrand(28);
     box(0, 69, bodyWidth, 1, {fill: border});
     y = 89;
@@ -159,6 +166,7 @@ export async function renderWorkspacePDF({title, subject, facts = [], metrics = 
     const current = t('Page {page}', {page: number(pages.length + 1)});
     put(current, bodyWidth - 260, 260, pageHeight - 32, fonts.small, muted, {end: true});
     pages.push({...await pageImage(canvas), textRuns});
+    pageOpen = false;
   }
 
   async function nextPage() {
@@ -376,47 +384,35 @@ export async function renderWorkspacePDF({title, subject, facts = [], metrics = 
     }
   }
 
-  function figureDetails(note, legend) {
-    const layout = legendEntries(legend);
-    const notes = wrap(note, bodyWidth, fonts.small);
-    return {
-      legend: layout.entries, legendHeight: layout.height, notes,
-      spacing: 36 + (layout.entries.length ? layout.height + 1 : 0) + (notes.length ? notes.length * 18 + 8 : 0),
-    };
-  }
-
   async function drawFigure({diagram, note, legend = []}) {
     const image = await diagram.image;
     const {width, height} = diagram;
     if (!(width > 0 && height > 0 && image)) throw new Error('Invalid PDF diagram viewport.');
-    const details = figureDetails(note, legend);
-    const gap = 13;
-    const scale = Math.min((bodyWidth - gap * 2) / width, Math.min(505, bottom - y - details.spacing) / height);
+    const {entries, height: legendHeight} = legendEntries(legend);
+    const notes = wrap(note, bodyWidth, fonts.small);
+    const detailsHeight = (entries.length ? legendHeight + 12 : 0) + (notes.length ? notes.length * 18 + 8 : 0);
+    const maxHeight = bottom - y - detailsHeight;
+    if (maxHeight <= 0) throw new Error('PDF diagram notes do not fit on the page.');
+    const scale = Math.min((pageWidth - diagramMargin * 2) / width, maxHeight / height);
     const drawnWidth = width * scale;
     const drawnHeight = height * scale;
-    const frameWidth = drawnWidth + gap * 2;
-    box((bodyWidth - frameWidth) / 2, y, frameWidth, drawnHeight + gap * 2, {fill: wash, stroke: border, radius: 8});
-    context.drawImage(image, (pageWidth - drawnWidth) / 2, y + gap, drawnWidth, drawnHeight);
-    y += drawnHeight + gap * 2 + 10;
-    if (details.legend.length) {
-      drawLegend(details.legend, y);
-      y += details.legendHeight + 1;
+    y += (maxHeight - drawnHeight) / 2;
+    context.drawImage(image, (pageWidth - drawnWidth) / 2, y, drawnWidth, drawnHeight);
+    y += drawnHeight;
+    if (entries.length) {
+      drawLegend(entries, y + 12);
+      y += legendHeight + 12;
     }
-    if (details.notes.length) {
-      y += 3;
-      for (const line of details.notes) {
+    if (notes.length) {
+      y += 8;
+      for (const line of notes) {
         put(line, 0, bodyWidth, y, fonts.small, muted);
         y += 18;
       }
-      y += 5;
     }
   }
 
   function minimumBlock(block) {
-    if (block?.type === 'figure') {
-      const fullWidthHeight = (bodyWidth - 26) * block.diagram.height / block.diagram.width;
-      return Math.min(175, fullWidthHeight) + figureDetails(block.note, block.legend ?? []).spacing;
-    }
     if (block?.type === 'table') return 83;
     if (block?.type === 'callout') return 74;
     if (block?.type === 'heading') return 90;
@@ -429,8 +425,21 @@ export async function renderWorkspacePDF({title, subject, facts = [], metrics = 
   await drawTiles(facts, false);
   await drawTiles(metrics, true);
   for (const highlight of highlights) await drawHighlight(highlight);
-  for (const {title: heading, blocks = []} of sections) {
+  for (const {title: heading, figure, blocks = []} of sections) {
+    if (figure) {
+      if (pageOpen) await savePage();
+      startPage({diagram: true});
+      activeSection = heading;
+      if (heading) bookmarks.push({title: heading, pageIndex: pages.length, top: 0});
+      await drawFigure(figure);
+      await savePage();
+      continue;
+    }
     if (!blocks.length) continue;
+    if (!pageOpen) {
+      activeSection = '';
+      startPage();
+    }
     const lines = wrap(heading, bodyWidth - 14, fonts.section);
     if (lines.length) {
       await ensure(lines.length * 34 + 25 + minimumBlock(blocks[0]));
@@ -443,10 +452,6 @@ export async function renderWorkspacePDF({title, subject, facts = [], metrics = 
     }
     for (const [index, block] of blocks.entries()) {
       switch (block.type) {
-      case 'figure':
-        await ensure(minimumBlock(block));
-        await drawFigure(block);
-        break;
       case 'table':
         await drawTable(block.columns, block.rows);
         break;
@@ -471,7 +476,7 @@ export async function renderWorkspacePDF({title, subject, facts = [], metrics = 
       }
     }
   }
-  await savePage();
+  if (pageOpen) await savePage();
   return createPDF(pages, {title: `ImpactGuard · ${title}`, subject, bookmarks, textSpace: {width: pageWidth, height: pageHeight}});
 }
 

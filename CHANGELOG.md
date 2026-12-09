@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026.12.09.06 — Full-page PDF diagrams
+
+Dependency Map and Planner diagrams now get a dedicated landscape page, with the current viewport scaled to fit. See the [release notes](docs/releases/2026.12.09.06.md).
+
 ## 2026.12.09.05 — Temporary refresh notice
 
 The inventory rate-limit notice now clears after the retry window when ImpactGuard can load a saved capture. See the [release notes](docs/releases/2026.12.09.05.md).

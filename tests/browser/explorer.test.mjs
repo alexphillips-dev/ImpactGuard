@@ -731,21 +731,29 @@ test('PDF downloads preserve the visible map view and a failed-disk simulation',
   await cdp('Page.navigate', {url: `http://127.0.0.1:${server.address().port}/`});
   await until(() => evaluate("!document.querySelector('#map-download-pdf').disabled"), 'Dependency Map export did not become available');
   await evaluate(`{
-    window.pdfFixture = {text: [], diagrams: [], violations: []};
+    window.pdfFixture = {pages: [], page: [], diagrams: [], violations: []};
     document.addEventListener('securitypolicyviolation', event => pdfFixture.violations.push(event.violatedDirective));
     const {drawImage, fillText} = CanvasRenderingContext2D.prototype;
     CanvasRenderingContext2D.prototype.drawImage = function(image, ...args) {
-      if (image.src?.startsWith('data:image/svg+xml')) pdfFixture.diagrams.push(image.src);
+      if (image.src?.startsWith('data:image/svg+xml')) {
+        pdfFixture.diagrams.push({source: image.src, page: pdfFixture.pages.length});
+      }
       return drawImage.call(this, image, ...args);
     };
     CanvasRenderingContext2D.prototype.fillText = function(text, ...args) {
-      pdfFixture.text.push(text);
+      pdfFixture.page.push(text);
       return fillText.call(this, text, ...args);
+    };
+    const encode = HTMLCanvasElement.prototype.toBlob;
+    HTMLCanvasElement.prototype.toBlob = function(...args) {
+      pdfFixture.pages.push(pdfFixture.page);
+      pdfFixture.page = [];
+      return encode.apply(this, args);
     };
   }`);
 
   async function exportPDF(selector, filename, fixtureName) {
-    await evaluate('pdfFixture.text.length = pdfFixture.diagrams.length = 0');
+    await evaluate('pdfFixture.pages.length = pdfFixture.page.length = pdfFixture.diagrams.length = 0');
     const destination = join(downloads, filename);
     await rm(destination, {force: true});
     await click(selector);
@@ -765,7 +773,9 @@ test('PDF downloads preserve the visible map view and a failed-disk simulation',
     }
     const recorded = await evaluate('pdfFixture');
     assert.deepEqual(recorded.violations, []);
-    return {text: recorded.text.join(' '), svg: recorded.diagrams.map(uri => decodeURIComponent(uri.split(',').slice(1).join(',')))};
+    const pages = recorded.pages.map(page => page.join(' '));
+    return {text: pages.join(' '), pages, diagramPages: recorded.diagrams.map(item => item.page),
+      svg: recorded.diagrams.map(item => decodeURIComponent(item.source.split(',').slice(1).join(',')))};
   }
 
   const explorerDownload = 'impactguard-dependency-map.pdf';
@@ -794,7 +804,10 @@ test('PDF downloads preserve the visible map view and a failed-disk simulation',
   assert.doesNotMatch(diagram.svg[0], /inferred-fixture/);
   assert.match(diagram.text, /Synthetic note/);
   assert.doesNotMatch(diagram.text, /fixture-closed-evidence/);
-  assert.match(diagram.text, /Dependency Map.*Example pool.*Captured at.*Diagram.*Current viewport at/);
+  assert.deepEqual(diagram.diagramPages, [1]);
+  assert.match(diagram.pages[0], /Dependency Map.*Example pool.*Captured at/);
+  assert.match(diagram.pages[1], /Current viewport at.*Diagram.*Page 2/);
+  assert.doesNotMatch(diagram.pages[1], /Relationships in the viewport|Recorded evidence/);
   assert.equal(await figure(), camera);
 
   await click('#map-mode [data-map-mode=list]');
@@ -821,7 +834,9 @@ test('PDF downloads preserve the visible map view and a failed-disk simulation',
   assert.match(simulation.text, /make the pool unavailable/);
   assert.match(simulation.text, /Simulation results/);
   assert.doesNotMatch(simulation.text, /Choose an action, then add it to the timeline/);
-  assert.equal(simulation.svg.length, 1);
+  assert.deepEqual(simulation.diagramPages, [1]);
+  assert.match(simulation.pages[1], /Simulated break.*Current viewport at.*Page 2/);
+  assert.doesNotMatch(simulation.pages[1], /Storage forecast|Simulation results|Relationships in the viewport/);
   assert.match(simulation.svg[0], /edge-break-tail/);
   assert.match(simulation.svg[0], /map-simulation-glyph/);
   await evaluate(`{
