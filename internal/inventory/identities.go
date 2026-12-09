@@ -87,7 +87,16 @@ func carryRetainedStoragePaths(storage *model.Graph, current map[string]string) 
 // and records for source reuse, future observations, and configuration checks.
 func reconcileIdentities(g *model.Graph, pathAliases map[string]string) {
 	nodes := make(map[string]model.Node, len(g.Nodes))
-	for _, node := range g.Nodes {
+	templateTargets := make(map[string]string)
+	for i, node := range g.Nodes {
+		if target, ok := node.Attributes[model.DockerTemplateNetworkTargetAttribute]; ok {
+			// The supplemental collector's hint is used only during this
+			// reconciliation. It is never published in the snapshot.
+			node.Attributes = maps.Clone(node.Attributes)
+			delete(node.Attributes, model.DockerTemplateNetworkTargetAttribute)
+			g.Nodes[i] = node
+			templateTargets[node.ID] = target
+		}
 		nodes[node.ID] = node
 	}
 	aliases := make(map[string]string, len(pathAliases))
@@ -102,7 +111,7 @@ func reconcileIdentities(g *model.Graph, pathAliases map[string]string) {
 			delete(aliases, edge.To)
 		}
 	}
-	reconcileDockerNetworks(g, nodes, aliases)
+	reconcileDockerNetworks(g, nodes, aliases, templateTargets)
 
 	replaced := make(map[string][]string)
 	for alias, canonical := range aliases {
@@ -142,7 +151,7 @@ func rewriteAliasedEndpoints(edges []model.Edge, aliases map[string]string) {
 	}
 }
 
-func reconcileDockerNetworks(g *model.Graph, nodes map[string]model.Node, aliases map[string]string) {
+func reconcileDockerNetworks(g *model.Graph, nodes map[string]model.Node, aliases, templateTargets map[string]string) {
 	fresh := slices.IndexFunc(g.Coverage, func(row model.Coverage) bool {
 		return row.Source == "docker" && (row.Status == "complete" || row.Status == "partial") && !row.Stale
 	})
@@ -192,9 +201,10 @@ func reconcileDockerNetworks(g *model.Graph, nodes map[string]model.Node, aliase
 		return
 	}
 	for _, node := range g.Nodes {
-		if node.Kind != "network" || blocked[node.ID] || listedByName[node.Name] == "" {
+		if node.Kind != "network" || blocked[node.ID] {
 			continue
 		}
+		targetID := listedByName[node.Name]
 		switch node.Attributes["namespace"] {
 		case "docker":
 			if node.Attributes[model.DockerNetworkInventoryAttribute] != "missing" &&
@@ -205,9 +215,20 @@ func reconcileDockerNetworks(g *model.Graph, nodes map[string]model.Node, aliase
 			if node.ID != model.StableID("docker-template-network", node.Name) {
 				continue
 			}
+			if resolved, ok := templateTargets[node.ID]; ok {
+				target, present := nodes[resolved]
+				if !present || target.Kind != "network" || target.Attributes["namespace"] != "docker" ||
+					target.Attributes[model.DockerNetworkInventoryAttribute] != "present" ||
+					!strings.HasPrefix(resolved, "docker-network:"+node.Name) {
+					continue
+				}
+				targetID = resolved
+			}
 		default:
 			continue
 		}
-		aliases[node.ID] = listedByName[node.Name]
+		if targetID != "" {
+			aliases[node.ID] = targetID
+		}
 	}
 }

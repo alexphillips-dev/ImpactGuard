@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"errors"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/alexphillips-dev/ImpactGuard/internal/model"
@@ -17,9 +18,16 @@ type PlannerStep struct {
 }
 
 type PlannerBlocker struct {
-	ID     string `json:"id"`
-	Reason string `json:"reason"`
+	ID         string `json:"id"`
+	Reason     string `json:"reason"`
+	Provenance string `json:"provenance"`
 }
+
+const (
+	plannerBlockerPlan      = "plan"
+	plannerBlockerCapture   = "capture"
+	plannerBlockerUncertain = "uncertain"
+)
 
 type PlannerStepSummary struct {
 	PlannerStep
@@ -37,9 +45,10 @@ type plannerEffectKey struct {
 }
 
 type plannerRestartEvidence struct {
-	pathCurrent   bool
-	dockerCurrent bool
-	started       map[string]bool
+	pathCurrent        bool
+	dockerCurrent      bool
+	dockerCurrentAtPin bool
+	started            map[string]bool
 }
 
 // SimulateTimeline applies hypothetical changes in order to a pinned graph.
@@ -73,9 +82,10 @@ func SimulateTimeline(g model.Graph, steps []PlannerStep, selected int, now time
 
 	active := make(map[string]PlannerStep)
 	restartEvidence := plannerRestartEvidence{
-		pathCurrent:   includeStorageVerification && currentStoragePaths(g, coverageBySource(g, now), now),
-		dockerCurrent: StorageSourceObservation(g, "docker", now).state == "current",
-		started:       make(map[string]bool),
+		pathCurrent:        includeStorageVerification && currentStoragePaths(g, coverageBySource(g, now), now),
+		dockerCurrent:      StorageSourceObservation(g, "docker", now).state == "current",
+		dockerCurrentAtPin: StorageSourceObservation(g, "docker", time.Time{}).state == "current",
+		started:            make(map[string]bool),
 	}
 	cache := make(map[plannerEffectKey]Simulation)
 	var previous Simulation
@@ -124,11 +134,14 @@ func SimulateTimeline(g model.Graph, steps []PlannerStep, selected int, now time
 			}
 			if step.Action == "replace_disk" && status == "applied" && phase == "replacement_pending" {
 				status = "conditional"
-				reason := "rebuild_survivability_unverified"
-				if forecast.state == "pool_expected_unavailable" || active[forecast.pool].Action == "offline_pool" {
-					reason = "rebuild_storage_unavailable"
+				blocker := PlannerBlocker{ID: step.Node, Reason: "rebuild_survivability_unverified", Provenance: plannerBlockerUncertain}
+				switch {
+				case active[forecast.pool].Action == "offline_pool":
+					blocker.Reason, blocker.Provenance = "rebuild_storage_unavailable", plannerBlockerPlan
+				case forecast.state == "pool_expected_unavailable":
+					blocker.Reason, blocker.Provenance = "rebuild_storage_unavailable", plannerBlockerCapture
 				}
-				blockers = []PlannerBlocker{{ID: step.Node, Reason: reason}}
+				blockers = []PlannerBlocker{blocker}
 			}
 		}
 
@@ -162,30 +175,30 @@ func plannerEffectAction(action string) string {
 }
 
 func applyPlannerStep(step PlannerStep, node model.Node, active map[string]PlannerStep, components []SimulationComponent, prerequisites []model.Edge, members []string, nodes map[string]model.Node, graph model.Graph, now time.Time, include bool, restart plannerRestartEvidence) (string, []PlannerBlocker) {
-	blocked := func(reason string) (string, []PlannerBlocker) {
-		return "blocked", []PlannerBlocker{{ID: step.Node, Reason: reason}}
+	blocked := func(reason, provenance string) (string, []PlannerBlocker) {
+		return "blocked", []PlannerBlocker{{ID: step.Node, Reason: reason, Provenance: provenance}}
 	}
 	current := active[step.Node].Action
 	switch step.Action {
 	case "start_container":
 		if current == "remove_container" {
-			return blocked("target_removed")
+			return blocked("target_removed", plannerBlockerPlan)
 		}
 		if current != "stop_container" {
-			return blocked("nothing_to_restore")
+			return blocked("nothing_to_restore", plannerBlockerPlan)
 		}
-		if status, blockers := containerRestartBlockers(prerequisites, components, nodes, graph.Origin == "unraid-host", restart); len(blockers) > 0 {
+		if status, blockers := containerRestartBlockers(node, prerequisites, components, nodes, graph.Origin == "unraid-host", restart); len(blockers) > 0 {
 			return status, blockers
 		}
 		delete(active, step.Node)
 		restart.started[step.Node] = true
 	case "restore_pool":
 		if current != "offline_pool" {
-			return blocked("nothing_to_restore")
+			return blocked("nothing_to_restore", plannerBlockerPlan)
 		}
 		if include && node.Attributes["storage_health"] == "unavailable" &&
 			StorageSourceObservation(graph, "unraid-storage", now).state == "current" {
-			return blocked("prerequisite_unavailable")
+			return blocked("prerequisite_unavailable", plannerBlockerCapture)
 		}
 		unavailable := unavailableDisks(nodes, active)
 		status := "applied"
@@ -200,12 +213,12 @@ func applyPlannerStep(step PlannerStep, node model.Node, active map[string]Plann
 			}
 			if pool == step.Node && state == "pool_expected_unavailable" {
 				status = "blocked"
-				blockers = append(blockers, PlannerBlocker{ID: member, Reason: "prerequisite_unavailable"})
+				blockers = append(blockers, PlannerBlocker{ID: member, Reason: "prerequisite_unavailable", Provenance: plannerBlockerCapture})
 			} else {
 				if status != "blocked" {
 					status = "conditional"
 				}
-				blockers = append(blockers, PlannerBlocker{ID: member, Reason: "prerequisite_uncertain"})
+				blockers = append(blockers, PlannerBlocker{ID: member, Reason: "prerequisite_uncertain", Provenance: plannerBlockerUncertain})
 			}
 		}
 		if len(blockers) > 0 {
@@ -214,69 +227,83 @@ func applyPlannerStep(step PlannerStep, node model.Node, active map[string]Plann
 		delete(active, step.Node)
 	case "replace_disk":
 		if node.Attributes["storage_device_class"] != "pool_member" {
-			return blocked("replacement_not_pool_member")
+			return blocked("replacement_not_pool_member", plannerBlockerPlan)
 		}
 		if current == "remove_disk" {
-			return blocked("target_removed")
+			return blocked("target_removed", plannerBlockerPlan)
 		}
 		if current == "replace_disk" {
-			return blocked("already_unavailable")
+			return blocked("already_unavailable", plannerBlockerPlan)
 		}
 		active[step.Node] = step
 	case "finish_rebuild":
 		if current != "replace_disk" {
-			return blocked("rebuild_not_started")
+			return blocked("rebuild_not_started", plannerBlockerPlan)
 		}
 		state, pool := assessTimelinePool(graph, now, include, step.Node, unavailableDisks(nodes, active), active)
-		if active[pool].Action == "offline_pool" || state == "pool_expected_unavailable" {
-			return blocked("rebuild_storage_unavailable")
+		if active[pool].Action == "offline_pool" {
+			return blocked("rebuild_storage_unavailable", plannerBlockerPlan)
+		}
+		if state == "pool_expected_unavailable" {
+			return blocked("rebuild_storage_unavailable", plannerBlockerCapture)
 		}
 		if state != "pool_expected_available" {
-			return "conditional", []PlannerBlocker{{ID: step.Node, Reason: "rebuild_survivability_unverified"}}
+			return "conditional", []PlannerBlocker{{ID: step.Node, Reason: "rebuild_survivability_unverified", Provenance: plannerBlockerUncertain}}
 		}
 		delete(active, step.Node)
 	default:
 		if current == "remove_container" || current == "remove_disk" {
-			return blocked("target_removed")
+			return blocked("target_removed", plannerBlockerPlan)
 		}
 		if current == step.Action || current == "replace_disk" || current == "fail_disk" && step.Action != "remove_disk" ||
 			current == "stop_container" && step.Action != "remove_container" {
-			return blocked("already_unavailable")
+			return blocked("already_unavailable", plannerBlockerPlan)
 		}
 		active[step.Node] = step
 	}
 	return "applied", nil
 }
 
-func containerRestartBlockers(prerequisites []model.Edge, components []SimulationComponent, nodes map[string]model.Node, native bool, restart plannerRestartEvidence) (string, []PlannerBlocker) {
+func containerRestartBlockers(node model.Node, prerequisites []model.Edge, components []SimulationComponent, nodes map[string]model.Node, native bool, restart plannerRestartEvidence) (string, []PlannerBlocker) {
 	states := make(map[string]string, len(components))
 	for _, component := range components {
 		states[component.ID] = component.State
 	}
 	status := "applied"
 	var blockers []PlannerBlocker
-	seen := make(map[PlannerBlocker]bool)
+	resolvedNamespace := false
 	for _, edge := range prerequisites {
 		state := states[edge.To]
+		provenance := plannerBlockerUncertain
+		if state == "unavailable" {
+			provenance = plannerBlockerPlan
+		}
 		peer := nodes[edge.To]
+		namespace := edge.Relation == "shares_network_namespace" && peer.Kind == "container"
+		resolvedNamespace = resolvedNamespace || namespace && edge.Confidence == "observed"
 		switch {
 		case peer.Kind == "storage_path":
 			resolution := peer.Attributes["storage_resolution"]
 			missing := model.IsObservedMissingStoragePath(peer)
+			mountCurrent := !native || edge.Relation != "mounts" || restart.dockerCurrent
 			switch {
-			case restart.pathCurrent && missing:
-				state = "unavailable"
+			case restart.pathCurrent && mountCurrent && missing && state != "unavailable":
+				state, provenance = "unavailable", plannerBlockerCapture
+			case !mountCurrent:
+				state, provenance = "uncertain", plannerBlockerUncertain
 			case state == "" && (missing || resolution == "unresolved" ||
 				native && (resolution == "" || !restart.pathCurrent)):
 				state = "uncertain"
 			}
-		case edge.Relation == "shares_network_namespace" && peer.Kind == "container" && !restart.started[peer.ID]:
+		case namespace && native && !restart.dockerCurrentAtPin:
+			state, provenance = "uncertain", plannerBlockerUncertain
+		case namespace && !restart.started[peer.ID] && state != "unavailable":
 			// Docker needs a running namespace provider at startup. A stopped
 			// provider does not imply that an already running consumer went down.
 			if restart.dockerCurrent {
 				switch peer.Attributes["state"] {
 				case "created", "exited", "dead", "removing", "stopped":
-					state = "unavailable"
+					state, provenance = "unavailable", plannerBlockerCapture
 				case "running", "paused":
 				default:
 					if state == "" {
@@ -293,21 +320,26 @@ func containerRestartBlockers(prerequisites []model.Edge, components []Simulatio
 		reason := "prerequisite_uncertain"
 		if edge.Confidence == "observed" && state == "unavailable" {
 			status, reason = "blocked", "prerequisite_unavailable"
-		} else if status != "blocked" {
+		} else {
+			provenance = plannerBlockerUncertain
+			if status != "blocked" {
+				status = "conditional"
+			}
+		}
+		blockers = append(blockers, PlannerBlocker{ID: edge.To, Reason: reason, Provenance: provenance})
+	}
+	if _, explicit := strings.CutPrefix(node.Attributes["network_mode"], "container:"); explicit && !resolvedNamespace {
+		if status != "blocked" {
 			status = "conditional"
 		}
-		blocker := PlannerBlocker{ID: edge.To, Reason: reason}
-		if !seen[blocker] {
-			blockers = append(blockers, blocker)
-			seen[blocker] = true
-		}
+		blockers = append(blockers, PlannerBlocker{ID: node.ID, Reason: "prerequisite_uncertain", Provenance: plannerBlockerUncertain})
 	}
 	return status, sortPlannerBlockers(blockers)
 }
 
 func sortPlannerBlockers(blockers []PlannerBlocker) []PlannerBlocker {
 	slices.SortFunc(blockers, func(a, b PlannerBlocker) int {
-		return cmp.Or(cmp.Compare(a.ID, b.ID), cmp.Compare(a.Reason, b.Reason))
+		return cmp.Or(cmp.Compare(a.ID, b.ID), cmp.Compare(a.Reason, b.Reason), cmp.Compare(a.Provenance, b.Provenance))
 	})
 	return slices.Compact(blockers)
 }

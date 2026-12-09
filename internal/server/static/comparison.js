@@ -23,6 +23,10 @@ export function createSnapshotComparison(root, {request, selectComponent, detail
   let unreadableCaptures = 0;
   let comparisonCounts;
 
+  function hasComparisonStatus() {
+    return diagnosticState === 'ready' || diagnosticState === 'failed';
+  }
+
   function publishDiagnostics(nextState = diagnosticState) {
     diagnosticState = nextState;
     detail?.comparison({open: !panel.hidden, state: nextState, snapshots: base.options.length,
@@ -36,13 +40,13 @@ export function createSnapshotComparison(root, {request, selectComponent, detail
     reload.disabled = Boolean(activeRequest) || !native;
   }
 
-  async function perform(kind, message, operation, preserveReport = false) {
+  async function perform(kind, message, operation, preserveComparison = false) {
     activeRequest?.abort();
     const current = new AbortController();
     activeRequest = current;
     activeKind = kind;
     const timer = setTimeout(() => current.abort(new DOMException('Snapshot comparison timed out', 'TimeoutError')), 12_000);
-    if (!preserveReport) {
+    if (!preserveComparison) {
       status.textContent = message;
       publishDiagnostics(kind === 'history' ? 'loading_history' : 'comparing');
     }
@@ -53,7 +57,7 @@ export function createSnapshotComparison(root, {request, selectComponent, detail
     } catch (error) {
       if (activeRequest === current) {
         detail?.event(kind === 'history' ? 'history_failed' : 'comparison_failed');
-        if (!preserveReport) {
+        if (!preserveComparison) {
           results.replaceChildren();
           comparisonCounts = undefined;
           publishDiagnostics(kind === 'history' ? 'history_failed' : 'failed');
@@ -71,13 +75,13 @@ export function createSnapshotComparison(root, {request, selectComponent, detail
         updateControls();
         if (refreshPending) {
           refreshPending = false;
-          void loadHistory(Boolean(comparisonCounts));
+          void loadHistory(hasComparisonStatus());
         }
       }
     }
   }
 
-  async function loadHistory(preserveReport = false) {
+  async function loadHistory(preserveComparison = false) {
     if (panel.hidden || !native) return;
     await perform('history', t('Loading saved snapshots…'), async (signal, isCurrent) => {
       const listing = await request('history', {}, signal);
@@ -102,7 +106,8 @@ export function createSnapshotComparison(root, {request, selectComponent, detail
       target.value = entries.has(after) ? after : target.options[0]?.value ?? '';
       base.value = entries.has(before) && before !== target.value ? before
         : [...base.options].find(option => option.value !== target.value)?.value ?? '';
-      if (before !== base.value || after !== target.value) {
+      const samePair = before === base.value && after === target.value;
+      if (!samePair) {
         results.replaceChildren();
         comparisonCounts = undefined;
       }
@@ -111,13 +116,15 @@ export function createSnapshotComparison(root, {request, selectComponent, detail
         : t('Compare two captures after this server has saved enough snapshot history.');
       const unavailable = Number.isInteger(listing.unavailable) && listing.unavailable > 0
         ? p('{count} stored capture could not be read.', '{count} stored captures could not be read.', listing.unavailable) : '';
-      if (!preserveReport || !comparisonCounts) {
+      const retainStatus = preserveComparison && samePair;
+      if (!retainStatus) {
         status.textContent = unavailable ? t('{message} {warning}', {message, warning: unavailable}) : message;
       }
       unreadableCaptures = listing.unavailable;
       detail?.event('history_loaded');
-      publishDiagnostics(comparisonCounts ? 'ready' : 'history_ready');
-    }, preserveReport);
+      const historyState = comparisonCounts ? 'ready' : 'history_ready';
+      publishDiagnostics(retainStatus ? diagnosticState : historyState);
+    }, preserveComparison);
   }
 
   function setOpen(open) {
@@ -239,7 +246,7 @@ export function createSnapshotComparison(root, {request, selectComponent, detail
   return {
     inventoryChanged() {
       if (activeKind === 'compare') refreshPending = true;
-      else void loadHistory(Boolean(comparisonCounts));
+      else void loadHistory(hasComparisonStatus());
     },
   };
 }

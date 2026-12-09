@@ -119,6 +119,20 @@ class RemovalTest(unittest.TestCase):
         (self.records / package_name(version)).touch()
         self.assert_cleaned(self.run_removal(), version)
 
+    def test_matching_record_without_stop_script_preserves_active_watcher(self):
+        record = self.records / package_name(version)
+        record.touch()
+        self.assertFalse(self.watch.exists())
+        with (self.runtime / 'host-watch.lock').open('r') as lock:
+            fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+            result = self.run_removal()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('watcher is running but its stop script is missing', result.stderr)
+        self.assertFalse(self.called.exists())
+        self.assertTrue(record.is_file())
+        for path in self.owned + self.unrelated:
+            self.assertEqual(path.read_bytes(), self.fixtures[path], path)
+
     def remove_fixture_payload(self):
         self.binary.unlink()
         self.page.unlink()

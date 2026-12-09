@@ -177,7 +177,7 @@ func TestPreflightAgesCaptureAndSourceIndependently(t *testing.T) {
 		{name: "storage at cutoff", captureAge: time.Minute, storageAge: CaptureStaleAfter, wantDocker: true, agedSource: "storage-path-resolution"},
 		{name: "storage inside cutoff", captureAge: time.Minute, storageAge: CaptureStaleAfter - time.Nanosecond, wantStorage: true, wantDocker: true},
 		{name: "storage observation later than request", captureAge: time.Minute, storageAge: -time.Second, wantDocker: true, agedSource: "storage-path-resolution"},
-		{name: "fresh generation with old Docker", captureAge: time.Minute, dockerAge: time.Hour, wantStorage: true, agedSource: "docker"},
+		{name: "fresh generation with old Docker", captureAge: time.Minute, dockerAge: time.Hour, agedSource: "docker"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			g := fixture()

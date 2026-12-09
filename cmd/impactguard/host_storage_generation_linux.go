@@ -24,7 +24,10 @@ const (
 	storageObservationLimit = 512
 )
 
-var errStorageChanging = errors.New("storage verification deferred during native activity")
+var (
+	errStorageChanging     = errors.New("storage verification deferred during native activity")
+	errStorageProofMissing = errors.New("capture has no matching storage observation")
+)
 
 type storageMountGeneration struct {
 	Marker string `json:"marker,omitempty"`
@@ -72,28 +75,31 @@ func captureStableStorage(ctx context.Context, paths []model.Node, sampleMount f
 // A receipt is useful only when the committed snapshot retained this exact
 // storage observation. A scoped rebuild can reuse that receipt for the same
 // observation; a newer or stale observation cannot use it.
-func publishStorageObservation(dir string, snapshot model.Graph, proof storageObservation, sampleMount func() storageMountGeneration, readMover func() hostevents.Mover) {
+func publishStorageObservation(dir string, snapshot model.Graph, proof storageObservation, sampleMount func() storageMountGeneration, readMover func() hostevents.Mover) error {
 	at, verified := activityStorageCoverage(snapshot)
-	if !verified || at != proof.ObservedAt || proof.Mount.Digest == "" ||
-		readMover().State != "idle" || sampleMount() != proof.Mount {
-		return
+	if !verified || at != proof.ObservedAt || proof.Mount.Digest == "" {
+		return errStorageProofMissing
+	}
+	if readMover().State != "idle" || sampleMount() != proof.Mount {
+		return errStorageChanging
 	}
 	// The worker still owns capture.lock. Record the exact file published
 	// with the validated observation before reporting the capture complete.
 	file, err := openRuntimeFile(dir, "snapshot.json", syscall.O_RDONLY, graph.MaxBytes)
 	if err != nil {
-		return
+		return err
 	}
 	defer file.Close()
 	info, err := file.Stat()
 	if err != nil {
-		return
+		return err
 	}
 	proof.Snapshot = activityIdentity(info)
 	data, err := json.Marshal(proof)
-	if err == nil {
-		_ = inventory.WriteAtomic(dir, storageObservationFile, data)
+	if err != nil {
+		return err
 	}
+	return inventory.WriteAtomic(dir, storageObservationFile, data)
 }
 
 func readStorageObservation(dir string) storageObservation {

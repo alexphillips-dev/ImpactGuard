@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -12,7 +13,10 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/alexphillips-dev/ImpactGuard/internal/analysis"
+	"github.com/alexphillips-dev/ImpactGuard/internal/inventory"
 	"github.com/alexphillips-dev/ImpactGuard/internal/model"
 )
 
@@ -97,14 +101,14 @@ func TestCollectLibvirtKeepsSourceEvidenceAndOmitsSecrets(t *testing.T) {
 
 func TestVMNetworkAttachmentRequiresCurrentDefinition(t *testing.T) {
 	for _, test := range []struct {
-		name, id, state, relation string
-		unresolved                bool
+		name, id, state, persistence, relation string
+		unresolved                             bool
 	}{
 		{name: "current", id: "3", state: "running", relation: "attached_to"},
 		{name: "saved", state: "shut off", relation: "configured_for"},
-		{name: "stopped between reads", id: "3", state: "shut off", relation: "configured_for", unresolved: true},
-		{name: "started between reads", state: "running", relation: "configured_for", unresolved: true},
-		{name: "invalid domain id", id: "-1", state: "shut off", relation: "configured_for", unresolved: true},
+		{name: "stopped between reads", id: "3", state: "shut off", unresolved: true},
+		{name: "started between reads", state: "running", persistence: "yes", relation: "configured_for", unresolved: true},
+		{name: "invalid domain id", id: "-1", state: "shut off", unresolved: true},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			run := func(_ context.Context, args ...string) ([]byte, error) {
@@ -112,7 +116,11 @@ func TestVMNetworkAttachmentRequiresCurrentDefinition(t *testing.T) {
 				case "list":
 					return []byte(testVM1), nil
 				case "dominfo":
-					return []byte("State: " + test.state + "\nPersistent: no"), nil
+					persistence := test.persistence
+					if persistence == "" {
+						persistence = "no"
+					}
+					return []byte("State: " + test.state + "\nPersistent: " + persistence), nil
 				case "dumpxml":
 					id := ""
 					if test.id != "" {
@@ -125,11 +133,111 @@ func TestVMNetworkAttachmentRequiresCurrentDefinition(t *testing.T) {
 				}
 			}
 			g, err := collectLibvirt(context.Background(), run, false)
-			if err != nil || len(g.Edges) != 1 || g.Edges[0].Relation != test.relation {
+			if err != nil || test.relation != "" && (len(g.Edges) != 1 || g.Edges[0].Relation != test.relation) ||
+				test.relation == "" && len(g.Edges) != 0 {
 				t.Fatalf("unexpected network observation: %+v, %v", g, err)
 			}
 			if got := len(g.Coverage) > 1 && g.Coverage[1].Source == "libvirt-dependencies"; got != test.unresolved {
 				t.Fatalf("unexpected dependency coverage: %+v", g.Coverage)
+			}
+		})
+	}
+}
+
+func TestVMTransitionKeepsPlannerImpactTiedToCoherentDiskDefinition(t *testing.T) {
+	const activeDisk = "/mnt/cache_apps/domains/live.qcow2"
+	const savedDisk = "/mnt/cache_data/domains/saved.qcow2"
+	domain := func(id, disk string) string {
+		return "<domain" + id + `><name>guest</name><uuid>` + testVM1 + `</uuid><devices>
+			<disk type="file" device="disk"><source file="` + disk + `"/><target dev="vda"/></disk></devices></domain>`
+	}
+	liveXML, savedXML := domain(` id="2"`, activeDisk), domain("", savedDisk)
+	for _, tc := range []struct {
+		name, firstXML, retryXML, state, observedID, reference string
+		wantImpact, incomplete                                 bool
+	}{
+		{"coherent running control", liveXML, "", "running", "2", activeDisk, true, false},
+		{"start resolved by retry", domain("", activeDisk), liveXML, "running", "2", activeDisk, true, false},
+		{"stop resolved by retry", liveXML, savedXML, "shut off", "-", savedDisk, false, false},
+		{"start remains inconsistent", domain("", activeDisk), domain("", activeDisk), "running", "2", activeDisk, false, true},
+		{"stop remains inconsistent", liveXML, liveXML, "shut off", "-", savedDisk, false, true},
+		{"stop retry fails", liveXML, "", "shut off", "-", savedDisk, false, true},
+		{"running ID changes and resolves", liveXML, domain(` id="3"`, savedDisk), "running", "3", savedDisk, false, false},
+		{"running ID remains inconsistent", liveXML, liveXML, "running", "3", savedDisk, false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, now, dir := context.Background(), time.Now().UTC(), t.TempDir()
+			open := func(name string, _ int64) (*os.File, error) { return os.Open(filepath.Join(dir, name)) }
+			reads := 0
+			providers := inventory.Providers{
+				Docker: func(context.Context) (model.Graph, error) {
+					return model.Graph{Origin: "docker", SchemaVersion: "1.0", CollectedAt: now.Format(time.RFC3339Nano),
+						Coverage: []model.Coverage{{Source: "docker", Status: "complete"}}}, nil
+				},
+				Libvirt: func(ctx context.Context) (model.Graph, error) {
+					return collectLibvirt(ctx, func(_ context.Context, args ...string) ([]byte, error) {
+						switch {
+						case slices.Equal(args, []string{"list", "--all", "--uuid"}):
+							return []byte(testVM1), nil
+						case slices.Equal(args, []string{"dumpxml", testVM1, "--inactive"}):
+							return []byte(savedXML), nil
+						case slices.Equal(args, []string{"dumpxml", testVM1}):
+							reads++
+							if reads == 1 {
+								return []byte(tc.firstXML), nil
+							}
+							if reads == 2 && tc.retryXML != "" {
+								return []byte(tc.retryXML), nil
+							}
+							return nil, vmDiscoveryFailed
+						case slices.Equal(args, []string{"dominfo", testVM1}):
+							return []byte("Id: " + tc.observedID + "\nState: " + tc.state + "\nPersistent: yes\n"), nil
+						default:
+							return nil, errors.New("unexpected libvirt read")
+						}
+					}, false)
+				},
+				Storage: func(ctx context.Context, paths []model.Node) (model.Graph, error) {
+					return collectStorage(ctx, paths, fixtureStorageReader(storageTestDisks, storageTestShares, storageTestMounts),
+						func(name string) (fs.FileInfo, error) {
+							if name == activeDisk || name == savedDisk {
+								return simpleStorageInfo{}, nil
+							}
+							return simpleStorageInfo{mode: fs.ModeDir}, nil
+						}, nil, nil)
+				},
+			}
+			g, err := inventory.Capture(ctx, dir, providers, now, open)
+			if err != nil {
+				t.Fatal(err)
+			}
+			wantReads := 2
+			if tc.name == "coherent running control" {
+				wantReads = 1
+			}
+			if reads != wantReads || slices.ContainsFunc(g.Coverage, func(row model.Coverage) bool {
+				return row.Source == "libvirt-dependencies" && row.Status == "partial"
+			}) != tc.incomplete {
+				t.Fatalf("transition retry or coverage not reflected: %d reads, %+v", reads, g.Coverage)
+			}
+			vmID, referenceID := model.StableID("vm", testVM1), model.StableID("mount", "bind", tc.reference)
+			wantRelation := "disk_on"
+			if tc.incomplete {
+				wantRelation = "configured_for"
+			}
+			if !slices.ContainsFunc(g.Edges, func(edge model.Edge) bool {
+				return edge.From == vmID && edge.To == referenceID && edge.Relation == wantRelation
+			}) {
+				t.Fatalf("last usable definition missing from the graph: %+v", g.Edges)
+			}
+			result, err := analysis.Simulate(g, model.StableID("pool", "cache_apps"), "offline_pool")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if slices.ContainsFunc(result.Components, func(affected analysis.SimulationComponent) bool {
+				return affected.ID == vmID && affected.State == "affected"
+			}) != tc.wantImpact {
+				t.Fatalf("simulated VM impact does not follow the captured definition: %+v", result.Components)
 			}
 		})
 	}

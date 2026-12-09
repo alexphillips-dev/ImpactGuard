@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026.12.09.18 — Verify storage, VM, and Planner evidence through changes
+
+History preserves the last disk inventory during incomplete reads, VM restore verification follows the saved network, and Planner keeps definite blockers while storage evidence changes. See the [release notes](docs/releases/2026.12.09.18.md).
+
 ## 2026.12.09.17 — Preserve trustworthy evidence through refresh and recovery
 
 Storage failures preserve the last complete inventory, Planner checks real restart prerequisites, and restore verification follows a VM's next-start disks. Diagnostics and snapshot comparison stay consistent during refresh. See the [release notes](docs/releases/2026.12.09.17.md).

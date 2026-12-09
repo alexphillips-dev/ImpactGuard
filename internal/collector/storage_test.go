@@ -46,6 +46,8 @@ type="Data"
 status="DISK_NP"
 `
 	for _, tc := range []struct{ name, disks, shares, partialSource string }{
+		{"readable empty disks", "", storageTestShares, "unraid-storage"},
+		{"comment-only disks", "# No records in this observation\n", storageTestShares, "unraid-storage"},
 		{"orphan disk assignments", "name=\"cache_apps\"\ntype=\"Cache\"\n", storageTestShares, "unraid-storage"},
 		{"disk missing type", "[\"cache_apps\"]\nname=\"cache_apps\"\n", storageTestShares, "unraid-storage"},
 		{"disk invalid type", "[\"cache_apps\"]\nname=\"cache_apps\"\ntype=\"invalid\"\n", storageTestShares, "unraid-storage"},
@@ -53,6 +55,7 @@ status="DISK_NP"
 		{"orphan share assignments", storageTestDisks, "name=\"appdata\"\ncachePool=\"cache_apps\"\n", "unraid-shares"},
 		{"share conflicting name", storageTestDisks, "[\"appdata\"]\nname=\"different\"\n", "unraid-shares"},
 		{"valid empty inventory", emptyDisks, "# No configured shares\n", ""},
+		{"valid empty shares file", emptyDisks, "", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx, dir := context.Background(), t.TempDir()
@@ -79,7 +82,13 @@ status="DISK_NP"
 			if tc.partialSource == "" {
 				mounts = "20 1 0:1 / / rw - rootfs rootfs rw\n"
 			}
-			read = fixtureStorageReader(tc.disks, tc.shares, mounts)
+			nextRead := fixtureStorageReader(tc.disks, tc.shares, mounts)
+			read = func(ctx context.Context, name string) ([]byte, error) {
+				if name == unraidDisksFile && tc.disks == "" || name == unraidSharesFile && tc.shares == "" {
+					return nil, nil
+				}
+				return nextRead(ctx, name)
+			}
 			now = now.Add(time.Minute)
 			after, err := inventory.Capture(ctx, dir, providers, now, open)
 			if err != nil {

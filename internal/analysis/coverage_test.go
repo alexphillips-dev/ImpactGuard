@@ -202,7 +202,7 @@ func TestDirectPathProofCanScopeStorageCoverageShortages(t *testing.T) {
 					{From: "root", To: "other-path", Relation: "mounts", Confidence: "observed"},
 				},
 				Coverage: []model.Coverage{
-					{Source: "docker", Status: "complete"},
+					{Source: "docker", Status: "complete", ObservedAt: capturedAt},
 					{Source: "libvirt", Status: "complete"},
 					{Source: "unraid-storage", Status: "complete"},
 					{Source: "unraid-shares", Status: "complete"},

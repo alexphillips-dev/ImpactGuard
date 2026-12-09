@@ -102,29 +102,53 @@ type scopeLink struct {
 	Facts []scopeFact `json:",omitempty"`
 }
 
-type vmDiskScope struct {
+type vmDefinitionScope struct {
 	VM      string
 	Current []scopeLink
 	Saved   []scopeLink
 }
 
-type vmDiskFacts struct {
+type vmDefinitionFacts struct {
 	current map[scopeRelation][]scopeFact
 	saved   map[scopeRelation][]scopeFact
 }
 
-func scopeLinks(graph model.Graph, wanted map[string]bool) ([]scopeLink, []vmDiskScope) {
-	nodes := make(map[string]model.Node, len(graph.Nodes))
-	vmDisks := make(map[string]vmDiskFacts)
-	for _, node := range graph.Nodes {
-		nodes[node.ID] = node
-		if wanted[node.ID] && node.Kind == "vm" && node.Attributes[model.VMSavedDefinitionAttribute] == "complete" {
-			vmDisks[node.ID] = vmDiskFacts{
-				current: make(map[scopeRelation][]scopeFact),
-				saved:   make(map[scopeRelation][]scopeFact),
-			}
+func addVMDefinitionFact(views map[string]vmDefinitionFacts, key scopeRelation, fact scopeFact, view string) {
+	if view != "current" && view != "saved" {
+		return
+	}
+	facts, exists := views[key.From]
+	if !exists {
+		facts = vmDefinitionFacts{current: make(map[scopeRelation][]scopeFact), saved: make(map[scopeRelation][]scopeFact)}
+		views[key.From] = facts
+	}
+	if view == "current" {
+		facts.current[key] = append(facts.current[key], fact)
+	} else {
+		facts.saved[key] = append(facts.saved[key], fact)
+	}
+}
+
+func divergentVMDefinitions(vms map[string]vmDefinitionFacts) []vmDefinitionScope {
+	var divergent []vmDefinitionScope
+	for id, views := range vms {
+		current, saved := orderedScopeLinks(views.current), orderedScopeLinks(views.saved)
+		if !slices.EqualFunc(current, saved, func(a, b scopeLink) bool {
+			return a.scopeRelation == b.scopeRelation && slices.Equal(a.Facts, b.Facts)
+		}) {
+			divergent = append(divergent, vmDefinitionScope{VM: id, Current: current, Saved: saved})
 		}
 	}
+	slices.SortFunc(divergent, func(a, b vmDefinitionScope) int { return cmp.Compare(a.VM, b.VM) })
+	return divergent
+}
+
+func scopeLinks(graph model.Graph, wanted map[string]bool) ([]scopeLink, []vmDefinitionScope, []vmDefinitionScope) {
+	nodes := make(map[string]model.Node, len(graph.Nodes))
+	for _, node := range graph.Nodes {
+		nodes[node.ID] = node
+	}
+	vmDisks, vmNetworks := make(map[string]vmDefinitionFacts), make(map[string]vmDefinitionFacts)
 	links := make(map[scopeRelation][]scopeFact)
 	for _, edge := range graph.Edges {
 		if edge.Confidence != "observed" || edge.Relation == "protected_by" || !wanted[edge.From] {
@@ -144,7 +168,7 @@ func scopeLinks(graph model.Graph, wanted map[string]bool) ([]scopeLink, []vmDis
 		}
 		key := scopeRelation{From: edge.From, To: edge.To, Relation: relation}
 		facts := links[key]
-		diskViews, tracksViews := vmDisks[edge.From]
+		tracksViews := from.Kind == "vm" && from.Attributes[model.VMSavedDefinitionAttribute] == "complete"
 		for _, evidence := range edge.Evidence {
 			detail := evidence.Detail
 			view := model.VMDefinitionView(evidence)
@@ -157,33 +181,24 @@ func scopeLinks(graph model.Graph, wanted map[string]bool) ([]scopeLink, []vmDis
 				}
 				detail = strings.TrimSuffix(detail, model.VMCurrentDefinitionSuffix)
 				detail = strings.TrimSuffix(detail, model.VMSavedDefinitionSuffix)
+			case relation == model.WorkloadNetworkMembershipRelation && tracksViews && evidence.Source == model.LibvirtDefinitionSource:
+				detail = strings.TrimSuffix(detail, model.VMCurrentDefinitionSuffix)
+				detail = strings.TrimSuffix(detail, model.VMSavedDefinitionSuffix)
+				// Keep the legacy union fingerprint for matching views.
+				addVMDefinitionFact(vmNetworks, key, scopeFact{Source: evidence.Source, Detail: detail}, view)
+				continue
 			default:
 				continue
 			}
 			fact := scopeFact{Source: evidence.Source, Detail: detail}
 			facts = append(facts, fact)
 			if tracksViews && relation == "disk_on" && to.Kind == "storage_path" {
-				switch view {
-				case "current":
-					diskViews.current[key] = append(diskViews.current[key], fact)
-				case "saved":
-					diskViews.saved[key] = append(diskViews.saved[key], fact)
-				}
+				addVMDefinitionFact(vmDisks, key, fact, view)
 			}
 		}
 		links[key] = facts
 	}
-	var divergent []vmDiskScope
-	for id, views := range vmDisks {
-		current, saved := orderedScopeLinks(views.current), orderedScopeLinks(views.saved)
-		if !slices.EqualFunc(current, saved, func(a, b scopeLink) bool {
-			return a.scopeRelation == b.scopeRelation && slices.Equal(a.Facts, b.Facts)
-		}) {
-			divergent = append(divergent, vmDiskScope{VM: id, Current: current, Saved: saved})
-		}
-	}
-	slices.SortFunc(divergent, func(a, b vmDiskScope) int { return cmp.Compare(a.VM, b.VM) })
-	return orderedScopeLinks(links), divergent
+	return orderedScopeLinks(links), divergentVMDefinitions(vmDisks), divergentVMDefinitions(vmNetworks)
 }
 
 func orderedScopeLinks(links map[scopeRelation][]scopeFact) []scopeLink {
@@ -216,7 +231,7 @@ func Build(graph model.Graph, report analysis.Report, catalog Catalog, now time.
 	}
 	dependents := make(map[string][]string)
 	external := make(map[string]bool)
-	links, vmDisks := scopeLinks(graph, wanted)
+	links, vmDisks, vmNetworks := scopeLinks(graph, wanted)
 	for _, link := range links {
 		if !wanted[link.To] {
 			external[link.To] = true
@@ -226,15 +241,16 @@ func Build(graph model.Graph, report analysis.Report, catalog Catalog, now time.
 		dependents[link.To] = append(dependents[link.To], link.From)
 	}
 	version := 2
-	if len(vmDisks) > 0 {
+	if len(vmDisks) > 0 || len(vmNetworks) > 0 {
 		version = 3
 	}
 	scope, _ := json.Marshal(struct {
-		Version   int
-		Selected  string
-		Relations []scopeLink
-		VMDisks   []vmDiskScope `json:",omitempty"`
-	}{Version: version, Selected: selected, Relations: links, VMDisks: vmDisks})
+		Version    int
+		Selected   string
+		Relations  []scopeLink
+		VMDisks    []vmDefinitionScope `json:",omitempty"`
+		VMNetworks []vmDefinitionScope `json:",omitempty"`
+	}{Version: version, Selected: selected, Relations: links, VMDisks: vmDisks, VMNetworks: vmNetworks})
 	scopeID := fmt.Sprintf("%x", sha256.Sum256(scope))
 	readiness, basis := assessCurrentScope(scopeID, graph, report, wanted, catalog, now)
 	plan := Plan{

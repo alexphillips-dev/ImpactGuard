@@ -72,6 +72,10 @@ function validPreview(value, snapshotID, id, operation, steps, step) {
       && (!value.timeline[i].blockers || Array.isArray(value.timeline[i].blockers))));
 }
 
+function establishedPlanBlocker(blocker) {
+  return blocker.provenance === 'plan' || (!blocker.provenance && planOrderBlockers.has(blocker.reason));
+}
+
 function suppressStorageClaims(value, storageChanging, aged = false) {
   if ((!storageChanging && value.storage_changing !== true)
     || !(storageActions.has(value.action) || value.timeline?.some(entry => storageActions.has(entry.action)))) return value;
@@ -89,8 +93,8 @@ function suppressStorageClaims(value, storageChanging, aged = false) {
     if (!storageDependent) return entry;
     const result = withoutProof(entry);
     if (!browserOnly || !storageActions.has(entry.action)) return result;
-    const blockers = entry.blockers?.filter(blocker => planOrderBlockers.has(blocker.reason));
-    return {...result, status: blockers?.length ? entry.status : 'conditional', rebuild_phase: undefined, blockers};
+    const blockers = entry.blockers?.filter(blocker => establishedPlanBlocker(blocker) || blocker.provenance === 'uncertain');
+    return {...result, status: blockers?.some(establishedPlanBlocker) ? entry.status : 'conditional', rebuild_phase: undefined, blockers};
   });
   if (value.step !== undefined && !(timeline?.slice(0, value.step + 1).some(entry => storageActions.has(entry.action)))) {
     return {...value, timeline, storage_changing: true};

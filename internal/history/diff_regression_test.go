@@ -242,3 +242,56 @@ func TestDiffOmitsIncomparableVMDefinitions(t *testing.T) {
 		t.Fatalf("omitting incomparable VM definitions hid independently observed configuration: %+v", got)
 	}
 }
+
+func TestDiffUsesCompleteLibvirtForVMRemovalsWithUnrelatedCoverageGap(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		qualify func(*model.Graph)
+		want    bool
+	}{
+		{name: "unrelated partial Docker templates", want: true},
+		{name: "retained libvirt inventory", qualify: func(g *model.Graph) { g.Coverage[0].Stale = true }},
+		{name: "untimed libvirt observation", qualify: func(g *model.Graph) { g.Coverage[0].ObservedAt = "" }},
+		{name: "incomplete libvirt dependencies", qualify: func(g *model.Graph) {
+			g.Coverage = append(g.Coverage, model.Coverage{Source: "libvirt-dependencies", Status: "partial", ObservedAt: g.CollectedAt})
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			build := func(when string) model.Graph {
+				return model.Graph{SchemaVersion: "1.0", Origin: "unraid-host", CollectedAt: when,
+					Nodes: []model.Node{
+						{ID: "vm", Kind: "vm", Name: "Fixture guest", Attributes: map[string]string{"state": "running", model.VMSavedDefinitionAttribute: "complete"}},
+					},
+					Coverage: []model.Coverage{
+						{Source: "libvirt", Status: "complete", ObservedAt: when},
+						{Source: "docker-templates", Status: "partial", ObservedAt: when},
+					},
+				}
+			}
+			previous, next := build("2026-12-07T10:00:00Z"), build("2026-12-07T11:00:00Z")
+			previous.Nodes = append(previous.Nodes,
+				model.Node{ID: "disk", Kind: "storage_path", Name: "/mnt/fixture/vm.img"},
+				model.Node{ID: "bridge", Kind: "network", Name: "Fixture bridge", Attributes: map[string]string{"manager": "libvirt"}},
+			)
+			for _, target := range []struct{ id, detail string }{{"disk", "Local file disk source for vda"}, {"bridge", "Configured host bridge"}} {
+				previous.Edges = append(previous.Edges, model.Edge{From: "vm", To: target.id, Relation: "configured_for", Confidence: "observed",
+					Evidence: []model.Evidence{{Source: model.LibvirtDefinitionSource, Detail: target.detail + model.VMSavedDefinitionSuffix, ObservedAt: previous.CollectedAt}}})
+			}
+			if tc.qualify != nil {
+				tc.qualify(&next)
+			}
+			report := requireDiff(t, previous, next)
+			if tc.want {
+				if len(report.Dependencies) != 2 || report.Dependencies[0].Change != "removed" ||
+					report.Dependencies[1].Change != "removed" || report.SuppressedRemovedDependencies != 0 {
+					t.Fatalf("complete comparable VM evidence did not verify removal: %+v", report)
+				}
+			} else if len(report.Dependencies) != 0 || report.SuppressedRemovedDependencies != 2 {
+				t.Fatalf("incomplete VM evidence verified removal: %+v", report)
+			}
+			if len(report.Resources) != 0 || report.SuppressedRemovedResources != 2 {
+				t.Fatalf("a known relationship removal does not establish globally removed resource identity: %+v", report)
+			}
+		})
+	}
+}

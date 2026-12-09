@@ -1,6 +1,6 @@
 import {element, renderCoverage} from './presentation.js';
 import {
-  coverageReasonCodes, currentSnapshotFacts, safeCoverageReason, safeFindingRule, snapshotFacts,
+  coverageReasonCodes, currentSnapshotFacts, isStorageEvidenceSource, safeCoverageReason, safeFindingRule, snapshotFacts,
 } from './explorer.js';
 import {msg, number, p, t} from './i18n.js';
 import {createBrowserDiagnostics} from './diagnostics-browser.js';
@@ -100,6 +100,17 @@ function version(value, field) {
 function histogram(value, keys) {
   if (!asRecord(value)) return {};
   return Object.fromEntries(keys.filter(key => Object.hasOwn(value, key)).map(key => [key, count(value[key])]));
+}
+
+function staleObservations(observations, currentKeys) {
+  if (!observations) return observations;
+  const counts = {...observations};
+  for (const key of currentKeys) {
+    if (!Object.hasOwn(counts, key)) continue;
+    counts.stale = count((counts.stale ?? 0) + counts[key]);
+    delete counts[key];
+  }
+  return counts;
 }
 
 function reasonField(row, aggregated = false) {
@@ -386,20 +397,24 @@ export function createDiagnostics(root, request, refreshEvidence, storageEvidenc
 
   function serverForExport() {
     if (!server || !storageEvidencePending() || server.snapshot.state !== 'available') return server;
-    const storage = server.inventory_detail?.storage_paths;
     // A diagnostics request can finish before the activity transition is
-    // validated. Keep its capture facts while withholding current file proof.
-    const {file_placements, entries_per_file_check, ...storagePaths} = storage ?? {};
-    if (storagePaths.file_checks) {
-      const {complete, incomplete, stale = 0, ...other} = storagePaths.file_checks;
-      storagePaths.file_checks = {...other, stale: Math.min(1_000_000, stale + (complete ?? 0) + (incomplete ?? 0))};
-    }
+    // validated. Treat file placements and topology as observations of the capture.
+    const inventory = server.inventory_detail;
+    const {file_placements, entries_per_file_check, ...storagePaths} = inventory?.storage_paths ?? {};
+    storagePaths.file_checks = staleObservations(storagePaths.file_checks, ['complete', 'incomplete']);
+    const devices = inventory?.storage_devices;
     return {...server,
       snapshot: {...server.snapshot, coverage_state: 'partial',
         freshness: server.snapshot.freshness === 'fresh' ? 'stale' : server.snapshot.freshness},
-      coverage: server.coverage.map(row => ['unraid-storage', 'storage-path-resolution'].includes(row.source)
+      coverage: server.coverage.map(row => isStorageEvidenceSource(row.source)
         && ['complete', 'partial'].includes(row.status) ? {...row, stale: true} : row),
-      ...(storage ? {inventory_detail: {...server.inventory_detail, storage_paths: storagePaths}} : {}),
+      ...(inventory ? {inventory_detail: {
+        ...inventory, storage_paths: storagePaths,
+        storage_devices: {...devices,
+          pool_census: staleObservations(devices?.pool_census, ['current']),
+          outcome_observation: staleObservations(devices?.outcome_observation, ['current']),
+        },
+      }} : {}),
     };
   }
 

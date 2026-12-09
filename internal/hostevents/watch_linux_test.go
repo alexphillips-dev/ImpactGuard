@@ -119,6 +119,85 @@ func TestRecoveredConfigDirectoryCausesOneReconciliation(t *testing.T) {
 	<-done
 }
 
+func TestConfigReattachmentDoesNotWaitForAnIdleQueue(t *testing.T) {
+	root := t.TempDir()
+	busy := filepath.Join(root, "busy")
+	restored := filepath.Join(root, "restored")
+	if err := os.Mkdir(busy, 0700); err != nil {
+		t.Fatal(err)
+	}
+	noise := filepath.Join(busy, "noise")
+	if err := os.WriteFile(noise, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	ready, traffic, done := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	events := make(chan Event, 4)
+	failures := make(chan error, 1)
+	go func() {
+		defer close(done)
+		mode := os.FileMode(0640)
+		started := false
+		watchConfigPaths(ctx, []string{busy, restored}, func(dir, name string) (Event, bool) {
+			if dir == busy && name == "noise" {
+				if !started {
+					close(traffic)
+					started = true
+				}
+				// Queue the next unrelated event before this one finishes.
+				mode ^= 0040
+				if err := os.Chmod(noise, mode); err != nil {
+					select {
+					case failures <- err:
+					case <-ctx.Done():
+					}
+				}
+			}
+			return Event{Kind: "storage"}, dir == restored && name == "fixture.cfg"
+		}, func(event Event) {
+			select {
+			case events <- event:
+			case <-ctx.Done():
+			}
+		}, func() { close(ready) }, 20*time.Millisecond)
+	}()
+	defer func() { cancel(); <-done }()
+	select {
+	case <-ready:
+	case <-time.After(time.Second):
+		t.Fatal("fixture watcher did not initialize")
+	}
+	if err := os.Chmod(noise, 0640); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-traffic:
+	case <-time.After(time.Second):
+		t.Fatal("unrelated inotify stream did not start")
+	}
+	if err := os.Mkdir(restored, 0700); err != nil {
+		t.Fatal(err)
+	}
+	waitForKind := func(want string) {
+		t.Helper()
+		select {
+		case got := <-events:
+			if got.Kind != want {
+				t.Fatalf("event = %q, want %q", got.Kind, want)
+			}
+		case err := <-failures:
+			t.Fatal(err)
+		case <-time.After(time.Second):
+			t.Fatalf("no %s event while unrelated inotify traffic continued", want)
+		}
+	}
+	waitForKind("configuration")
+	if err := os.WriteFile(filepath.Join(restored, "fixture.cfg"), []byte("synthetic"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	waitForKind("storage")
+}
+
 func TestReplacementConfigTreeDropsOldNestedWatches(t *testing.T) {
 	root := t.TempDir()
 	parent := filepath.Join(root, "config")

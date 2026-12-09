@@ -195,7 +195,7 @@ func collectLibvirt(ctx context.Context, run virshRunner, managerDisabled bool) 
 
 	nodes := map[string]model.Node{}
 	seen := map[string]bool{}
-	missed, unresolved, savedUnreadable := false, false, false
+	missed, unresolved, definitionsIncomplete := false, false, false
 	markMissed := func(err error) {
 		missed = true
 		if err != nil && (coverage.Reason == "" || coverage.Reason == string(vmDiscoveryFailed)) {
@@ -221,59 +221,62 @@ func collectLibvirt(ctx context.Context, run virshRunner, managerDisabled bool) 
 			continue
 		}
 		seen[id] = true
-		xmlData, err := run(ctx, "dumpxml", id)
+		domain, err := readVMDefinition(ctx, run, id, false)
 		if err != nil {
 			markMissed(err)
 			continue
 		}
-		domain, err := parseLibvirtXML(xmlData)
-		if err != nil || strings.ToLower(strings.TrimSpace(domain.UUID)) != id || !validPathPart(domain.Name) {
-			markMissed(err)
-			continue
+		status, err := readVMDomainStatus(ctx, run, id)
+		if status.attributes["state"] != "" && !vmDefinitionMatchesState(domain, status) && ctx.Err() == nil {
+			// A guest can start or stop between dumpxml and dominfo. Retry
+			// the pair once within the original bounded collection budget.
+			if retryDomain, retryErr := readVMDefinition(ctx, run, id, false); retryErr == nil {
+				if retryStatus, statusErr := readVMDomainStatus(ctx, run, id); statusErr == nil && retryStatus.attributes["state"] != "" {
+					domain, status = retryDomain, retryStatus
+				}
+			}
 		}
-		vm := model.Node{ID: model.StableID("vm", id), Kind: "vm", Name: domain.Name, Attributes: map[string]string{}}
-		state, err := run(ctx, "dominfo", id)
-		if len(state) > libvirtMaxResult {
-			err = vmInventoryTooLarge
-		}
-		var persistence string
-		if err == nil {
-			persistence = readVMState(vm.Attributes, state)
-		}
-		vmState := vm.Attributes["state"]
-		if vmState == "" {
+		vm := model.Node{ID: model.StableID("vm", id), Kind: "vm", Name: domain.Name, Attributes: status.attributes}
+		if status.attributes["state"] == "" {
 			markMissed(err)
 		}
 		nodes[vm.ID] = vm
+		if !vmDefinitionMatchesState(domain, status) {
+			definitionsIncomplete = true
+			// A saved definition can remain valid across a transition.
+			// Without a coherent live view, retain only its configured facts.
+			if status.persistence == "yes" {
+				saved := domain
+				if domain.RuntimeID != "" {
+					saved, err = readVMDefinition(ctx, run, id, true)
+				}
+				if err == nil && saved.Name == domain.Name {
+					observedAt := time.Now().UTC().Format(time.RFC3339Nano)
+					addVMDependencies(&g, vm.ID, saved, "saved", observedAt, false, true, nodes)
+				}
+			}
+			continue
+		}
 		scope := "saved"
-		_, idErr := strconv.ParseUint(domain.RuntimeID, 10, 31)
-		current := idErr == nil
+		current := domain.RuntimeID != ""
 		if current {
 			scope = "current"
 		}
-		inactive := vmState == "shut off" || vmState == "crashed"
-		// The XML and state are read separately. A transition between the
-		// reads can leave a configured NIC without a proven live attachment.
-		if domain.RuntimeID != "" && !current || vmState != "" && current == inactive {
-			unresolved = true
-		}
 		when := time.Now().UTC().Format(time.RFC3339Nano)
-		if addVMDependencies(&g, vm.ID, domain, scope, when, current && !inactive, false, nodes) {
+		if addVMDependencies(&g, vm.ID, domain, scope, when, current, false, nodes) {
 			unresolved = true
 		}
-		if current && !inactive && persistence == "no" && vmState != "" {
+		if current && status.persistence == "no" {
 			vm.Attributes[model.VMSavedDefinitionAttribute] = "transient"
 		}
-		if current && !inactive && persistence != "no" {
+		if current && status.persistence != "no" {
 			// Running persistent guests can differ from their next-start
 			// definition. The additional read uses the same bounded, local
 			// read-only connection, without requesting security data.
 			vm.Attributes[model.VMSavedDefinitionAttribute] = "partial"
-			savedData, savedErr := run(ctx, "dumpxml", id, "--inactive")
-			saved, parseErr := parseLibvirtXML(savedData)
-			if savedErr != nil || parseErr != nil || saved.RuntimeID != "" ||
-				strings.ToLower(strings.TrimSpace(saved.UUID)) != id || saved.Name != domain.Name {
-				savedUnreadable = true
+			saved, savedErr := readVMDefinition(ctx, run, id, true)
+			if savedErr != nil || saved.Name != domain.Name {
+				definitionsIncomplete = true
 				continue
 			}
 			observedAt := time.Now().UTC().Format(time.RFC3339Nano)
@@ -288,9 +291,9 @@ func collectLibvirt(ctx context.Context, run virshRunner, managerDisabled bool) 
 		coverage.Status, coverage.Detail = "partial", "Some VM definitions or status fields were unavailable or could not be validated."
 	}
 	g.Coverage = append(g.Coverage, coverage)
-	if unresolved || savedUnreadable {
+	if unresolved || definitionsIncomplete {
 		detail := "Some VM disk backing or network types cannot be resolved from the supported metadata."
-		if savedUnreadable {
+		if definitionsIncomplete {
 			detail = "Some VM definitions or status fields were unavailable or could not be validated."
 		}
 		g.Coverage = append(g.Coverage, model.Coverage{
@@ -302,6 +305,54 @@ func collectLibvirt(ctx context.Context, run virshRunner, managerDisabled bool) 
 	}
 	g.Normalize()
 	return g, g.Validate()
+}
+
+func readVMDefinition(ctx context.Context, run virshRunner, id string, inactive bool) (virshDomain, error) {
+	args := []string{"dumpxml", id}
+	if inactive {
+		args = append(args, "--inactive")
+	}
+	raw, err := run(ctx, args...)
+	if err != nil {
+		return virshDomain{}, err
+	}
+	domain, err := parseLibvirtXML(raw)
+	if err != nil || strings.ToLower(strings.TrimSpace(domain.UUID)) != id || !validPathPart(domain.Name) ||
+		inactive && domain.RuntimeID != "" {
+		return virshDomain{}, vmDiscoveryFailed
+	}
+	return domain, nil
+}
+
+type vmDomainStatus struct {
+	attributes   map[string]string
+	persistence  string
+	runtimeID    string
+	hasRuntimeID bool
+}
+
+func readVMDomainStatus(ctx context.Context, run virshRunner, id string) (vmDomainStatus, error) {
+	state, err := run(ctx, "dominfo", id)
+	if len(state) > libvirtMaxResult {
+		err = vmInventoryTooLarge
+	}
+	if err != nil {
+		return vmDomainStatus{attributes: make(map[string]string)}, err
+	}
+	return readVMState(state), nil
+}
+
+func vmDefinitionMatchesState(domain virshDomain, status vmDomainStatus) bool {
+	state := status.attributes["state"]
+	if state == "" {
+		return false
+	}
+	inactive := state == "shut off" || state == "crashed"
+	if domain.RuntimeID == "" {
+		return inactive && (!status.hasRuntimeID || status.runtimeID == "-")
+	}
+	_, err := strconv.ParseUint(domain.RuntimeID, 10, 31)
+	return err == nil && !inactive && (!status.hasRuntimeID || status.runtimeID == domain.RuntimeID)
 }
 
 func vmFailureReason(err, contextErr error) vmDiscoveryFailure {
@@ -383,34 +434,42 @@ func parseLibvirtXML(raw []byte) (virshDomain, error) {
 	}
 }
 
-func readVMState(attrs map[string]string, raw []byte) (persistence string) {
+func readVMState(raw []byte) vmDomainStatus {
+	status := vmDomainStatus{attributes: make(map[string]string)}
 	seenPersistence, conflictingPersistence := false, false
 	for _, line := range strings.Split(string(raw), "\n") {
 		key, val, _ := strings.Cut(line, ":")
 		val = strings.TrimSpace(val)
 		switch key {
+		case "Id":
+			if status.hasRuntimeID {
+				status.runtimeID = ""
+			} else {
+				status.runtimeID = val
+				status.hasRuntimeID = true
+			}
 		case "State":
 			switch val {
 			case "running", "idle", "paused", "in shutdown", "shut off", "crashed", "pmsuspended", "blocked":
-				attrs["state"] = val
+				status.attributes["state"] = val
 			}
 		case "Autostart":
 			switch val {
 			case "enable", "disable":
-				attrs["autostart"] = val
+				status.attributes["autostart"] = val
 			}
 		case "Persistent":
 			if seenPersistence || (val != "yes" && val != "no") {
 				conflictingPersistence = true
 			}
 			seenPersistence = true
-			persistence = val
+			status.persistence = val
 		}
 	}
 	if conflictingPersistence {
-		return ""
+		status.persistence = ""
 	}
-	return persistence
+	return status
 }
 
 func addVMDependencies(g *model.Graph, vmID string, domain virshDomain, scope, when string, live, nextStart bool, nodes map[string]model.Node) (unresolved bool) {

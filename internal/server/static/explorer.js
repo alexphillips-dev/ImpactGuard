@@ -4,6 +4,10 @@ import {date, locale, msg, number, t} from './i18n.js';
 export const staleAfterMilliseconds = 15 * 60 * 1000;
 const storageSources = new Set(['unraid-storage', 'storage-path-resolution']);
 
+export function isStorageEvidenceSource(source) {
+  return storageSources.has(source);
+}
+
 const scenarioRequirements = {
   migration: ['pool', 'storage_path', 'vm'],
   path_change: ['pool', 'storage_path'],
@@ -84,12 +88,12 @@ export function currentSnapshotFacts(facts, storageChanging = false, now = Date.
   const coverage = facts.isDemo ? facts.coverage : facts.coverage.map((source, index) => {
     if (source.stale || !['complete', 'partial'].includes(source.status)) return source;
     const expiry = facts.sourceExpiries[index];
-    const stale = captureState === 'stale' || now >= expiry || storageChanging && storageSources.has(source.source);
+    const stale = captureState === 'stale' || now >= expiry || storageChanging && isStorageEvidenceSource(source.source);
     if (now < expiry) nextExpiry = Math.min(nextExpiry, expiry);
     return stale ? {...source, stale: true} : source;
   });
   const storageEvidenceStale = !facts.isDemo && (storageChanging || captureState !== 'fresh'
-    || coverage.some(source => storageSources.has(source.source) && (source.stale === true || source.status === 'unavailable')));
+    || coverage.some(source => isStorageEvidenceSource(source.source) && (source.stale === true || source.status === 'unavailable')));
   return {...facts, captureState, coverage, storageChanging, storageEvidenceStale, nextExpiry,
     coverageState: coverageCompleteness(coverage, facts.isDemo)};
 }

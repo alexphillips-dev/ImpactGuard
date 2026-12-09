@@ -101,6 +101,7 @@ const (
 	InventoryAliasesAttribute             = "inventory_aliases"
 	DockerNetworkInventoryAttribute       = "docker_network_inventory"
 	DockerNetworkObservedAtAttribute      = "docker_network_observed_at"
+	DockerTemplateNetworkTargetAttribute  = "docker_template_network_target"
 	DockerUnresolvedNetworkEvidenceSource = "Docker unresolved network reference"
 	VMSavedDefinitionAttribute            = "vm_saved_definition"
 )

@@ -2,7 +2,9 @@ package history
 
 import (
 	"slices"
+	"time"
 
+	"github.com/alexphillips-dev/ImpactGuard/internal/analysis"
 	"github.com/alexphillips-dev/ImpactGuard/internal/model"
 )
 
@@ -15,10 +17,10 @@ const (
 	incomparableVMProjection
 )
 
-func comparableVMDefinitions(before, after model.Graph) (model.Graph, model.Graph, bool) {
+func comparableVMDefinitions(before, after model.Graph) (model.Graph, model.Graph, map[string]vmProjection, bool) {
 	hasVM := func(node model.Node) bool { return node.Kind == "vm" }
 	if !slices.ContainsFunc(before.Nodes, hasVM) && !slices.ContainsFunc(after.Nodes, hasVM) {
-		return before, after, false
+		return before, after, nil, false
 	}
 	oldVMs, newVMs := nodesByID(before.Nodes), nodesByID(after.Nodes)
 	oldViews, newViews := vmDefinitionViews(before, oldVMs), vmDefinitionViews(after, newVMs)
@@ -68,7 +70,72 @@ func comparableVMDefinitions(before, after model.Graph) (model.Graph, model.Grap
 	if len(newExcluded) > 0 {
 		after = omitVMDefinitionTargets(after, newOmitted)
 	}
-	return before, after, incomparable
+	return before, after, oldProjection, incomparable
+}
+
+func completeLibvirtAtCapture(g model.Graph) bool {
+	if g.Origin != "unraid-host" {
+		return false
+	}
+	found := false
+	for _, row := range g.Coverage {
+		if row.Source != "libvirt" && row.Source != "libvirt-dependencies" {
+			continue
+		}
+		if row.Status != "complete" || analysis.StorageSourceObservation(g, row.Source, time.Time{}).Recorded(row.ObservedAt) != "current" {
+			return false
+		}
+		found = found || row.Source == "libvirt"
+	}
+	return found
+}
+
+func verifiedVMRemoval(key dependencyKey, prior dependencyFacts, current map[dependencyKey]dependencyFacts,
+	oldNodes, newNodes map[string]model.Node, projection vmProjection,
+) bool {
+	if key.confidence != "observed" || oldNodes[key.from].Kind != "vm" || newNodes[key.from].Kind != "vm" {
+		return false
+	}
+	target := oldNodes[key.to]
+	switch key.relation {
+	case "disk_on":
+		if target.Kind != "storage_path" {
+			return false
+		}
+	case model.WorkloadNetworkMembershipRelation:
+		if target.Kind != "network" || target.Attributes["manager"] != "libvirt" {
+			return false
+		}
+	default:
+		return false
+	}
+	if !vmDefinitionOwnsEdge(prior.edge, projection) {
+		return false
+	}
+	if present, exists := current[key]; exists && !vmDefinitionOwnsEdge(present.edge, projection) {
+		return false
+	}
+	key.confidence = "inferred"
+	_, mayRemain := current[key]
+	return !mayRemain
+}
+
+func vmDefinitionOwnsEdge(edge model.Edge, projection vmProjection) bool {
+	var matches func(model.Evidence) bool
+	switch projection {
+	case savedVMProjection:
+		matches = savedVMFact
+	case currentVMProjection:
+		matches = liveVMFact
+	default:
+		return false
+	}
+	for _, fact := range edge.Evidence {
+		if !matches(fact) {
+			return false
+		}
+	}
+	return len(edge.Evidence) != 0
 }
 
 func hasSavedVMRead(node model.Node) bool {

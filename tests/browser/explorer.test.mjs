@@ -507,7 +507,8 @@ test('same-capture activity and elapsed time invalidate evidence throughout the 
   const path = {id: 'path:direct', kind: 'storage_path', name: '/mnt/cache/example',
     attributes: {storage_resolution: 'verified'}};
   const mount = {...edge, from: path.id, to: first.id, relation: 'hosted_on'};
-  const sources = [{source: 'storage-path-resolution', status: 'complete', observed_at: capturedAt}];
+  const sources = ['storage-path-resolution', 'unraid-storage']
+    .map(source => ({source, status: 'complete', observed_at: capturedAt}));
   const graph = {...initialGraph, origin: 'unraid-host', snapshot_id: id, collected_at: capturedAt,
     nodes: [first, path], edges: [mount], coverage: sources};
   const streams = new Set();
@@ -516,6 +517,8 @@ test('same-capture activity and elapsed time invalidate evidence throughout the 
   let reportedAge = 0;
   let statusMode = 'current';
   let releaseStatus;
+  let releasePositiveStatus;
+  let supersededStatusCanceled = false;
   let graphReads = 0;
   let statusFailures = 0;
   let transientStaleStatusReads = 0;
@@ -548,6 +551,14 @@ test('same-capture activity and elapsed time invalidate evidence throughout the 
           statusFailures++;
           return json(response, {}, 503);
         }
+        if (statusMode === 'held-positive') {
+          statusMode = 'current';
+          response.on('close', () => { supersededStatusCanceled = !response.writableEnded; });
+          await new Promise(resolve => { releasePositiveStatus = resolve; });
+          return json(response, {snapshot_id: id, collected_at: capturedAt, capture_freshness: 'fresh',
+            freshness: 'fresh', coverage: sources, age_seconds: reportedAge},
+          200, headers);
+        }
         const storageChanging = moving || statusMode === 'transient-stale';
         if (statusMode === 'transient-stale') transientStaleStatusReads++;
         return json(response, {snapshot_id: id, collected_at: capturedAt, capture_freshness: captureFreshness,
@@ -560,8 +571,9 @@ test('same-capture activity and elapsed time invalidate evidence throughout the 
         return json(response, {snapshot_id: id, mover: moving ? 'active' : 'idle', pending_storage: moving});
       case 'impact': {
         const selected = graph.nodes.find(node => node.id === searchParams.get('node'));
-        return json(response, {selected, snapshot_id: id, scenario: 'failure', capture_freshness: captureFreshness,
-          risk: 'low', coverage_state: 'complete', impacts: [],
+        return json(response, {selected, snapshot_id: id, scenario: searchParams.get('scenario'), capture_freshness: captureFreshness,
+          freshness: moving ? 'stale' : 'fresh', coverage: sources.map(source => ({...source, stale: expired || moving})),
+          risk: 'low', coverage_state: moving ? 'partial' : 'complete', impacts: [],
         }, 200, headers);
       }
       case 'planner':
@@ -578,14 +590,20 @@ test('same-capture activity and elapsed time invalidate evidence throughout the 
         return json(response, {support: {...diagnosticSummary, snapshot: {...diagnosticSummary.snapshot,
           capture_freshness: captureFreshness, freshness: captureFreshness,
           age: expired ? '15m_to_1h' : reportedAge >= 60 ? '1m_to_15m' : 'under_1m'},
-          coverage: [{source: 'storage-path-resolution', status: 'complete', age: 'under_1m', count: 1, stale: expired}],
+          coverage: sources.map(source => ({...source, age: 'under_1m', count: 1, stale: expired || moving})),
+          inventory_detail: {...diagnosticSummary.inventory_detail,
+            storage_paths: {file_checks: {complete: 1}, file_placements: {
+              unique_on_pools: 'one', unique_elsewhere: 'none', multiple: 'none', unverified: 'none',
+            }},
+            storage_devices: {pool_census: {current: 1, stale: 2}, outcome_observation: {current: 1, not_captured: 2}},
+          },
         }, coverage: sources, collected_at: capturedAt, age_seconds: reportedAge});
       default: return response.writeHead(404).end();
     }
   });
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
-  t.after(() => { releaseStatus?.(); server.close(); server.closeAllConnections(); });
+  t.after(() => { releaseStatus?.(); releasePositiveStatus?.(); server.close(); server.closeAllConnections(); });
   const {cdp, evaluate, runtimeErrors} = await launchBrowser(t);
   const query = selector => `document.querySelector(${JSON.stringify(selector)})`;
   const text = selector => evaluate(`${query(selector)}.textContent`);
@@ -606,20 +624,41 @@ test('same-capture activity and elapsed time invalidate evidence throughout the 
   await until(mapProof, 'The current path did not show its verified backing');
   await click('#diagnostics-tab');
   await until(async () => (await text('#diagnostic-status')).includes('ready'), 'Current diagnostics did not load');
-  assert.equal((await bundle()).server.snapshot.capture_freshness, 'fresh');
+  const beforeStorage = (await bundle()).server;
+  assert.equal(beforeStorage.snapshot.capture_freshness, 'fresh');
+  assert.deepEqual(beforeStorage.inventory_detail.storage_devices.pool_census, {current: 1, stale: 2});
+  assert.ok(beforeStorage.inventory_detail.storage_paths.file_placements);
   await click('#planner-tab');
   await click('[data-planner-action="offline_pool"]');
   await until(planProof, 'Planner did not show verified file impact before storage activity');
   const initialGraphReads = graphReads;
+  await click('#explorer-tab');
   moving = true;
+  await click('#run');
+  await until(async () => (await text('#results-status')).includes('Analysis complete'), 'The same-capture Impact report did not load');
+  assert.equal(await mapProof(), false, 'Impact flagged unusable physical backing');
+  await evaluate(`{
+    const scenario = ${query('#scenario')};
+    scenario.value = 'migration';
+    scenario.dispatchEvent(new Event('change', {bubbles: true}));
+  }`);
+  assert.match(await text('#results-status'), /Run an impact analysis/);
+  assert.equal(await mapProof(), false, 'Changing the scenario must retain the latest storage fence');
   signal();
+  await until(async () => (await text('#native-activity-status')).includes('Mover is active'), 'Native Mover activity did not arrive');
   await until(async () => (await text('#planner-status')).includes('needs rechecking'), 'Activity did not invalidate Planner proof');
   assert.equal(await mapProof(), false);
   assert.equal(await planProof(), false);
+  moving = false;
   await click('#diagnostics-tab');
   await until(async () => diagnosticsReads > 1 && (await text('#diagnostic-status')).includes('ready'), 'Diagnostics did not refresh for Mover');
-  assert.equal((await bundle()).server.coverage[0].stale, true);
-  assert.ok((await bundle()).checks.includes('storage_revalidation_pending'));
+  const pendingStorage = await bundle();
+  assert.ok(pendingStorage.checks.includes('storage_revalidation_pending'));
+  assert.ok(pendingStorage.server.coverage.every(source => source.stale));
+  assert.deepEqual(pendingStorage.server.inventory_detail.storage_devices.pool_census, {stale: 3});
+  assert.deepEqual(pendingStorage.server.inventory_detail.storage_devices.outcome_observation, {stale: 1, not_captured: 2});
+  assert.deepEqual(pendingStorage.server.inventory_detail.storage_paths.file_checks, {stale: 1});
+  assert.equal(pendingStorage.server.inventory_detail.storage_paths.file_placements, undefined);
   await click('#explorer-tab');
 
   statusMode = 'held';
@@ -636,8 +675,17 @@ test('same-capture activity and elapsed time invalidate evidence throughout the 
   signal();
   await until(() => transientStaleStatusReads === 1, 'The idle status did not recheck the temporary storage fence');
   assert.equal(await mapProof(), false, 'A matching response that still fences storage cannot restore physical proof');
-  statusMode = 'current';
+  statusMode = 'held-positive';
   await evaluate(`Date.now = () => ${clock + 20_000}`);
+  signal();
+  await until(() => releasePositiveStatus, 'The older positive status did not begin');
+  moving = true;
+  await click('#run');
+  await until(() => supersededStatusCanceled, 'The newer adverse Impact reply did not cancel the previous status request');
+  releasePositiveStatus();
+  assert.equal(await mapProof(), false, 'An older positive status cannot undo a newer adverse response');
+  moving = false;
+  await evaluate(`Date.now = () => ${clock + 30_000}`);
   signal();
   await until(mapProof, 'The matching status did not restore current storage proof');
   await until(planProof, 'The pinned preview did not recover its proof');
@@ -679,10 +727,12 @@ test('Planner edits and compares ordered synthetic plans on a pinned snapshot', 
   const pool = first;
   const container = second;
   const detached = {id: 'container:detached', kind: 'container', name: 'Standalone fixture service'};
+  const provider = {id: 'container:namespace-provider', kind: 'container', name: 'Fixture namespace provider'};
   const verifiedPath = {id: 'path:direct', kind: 'storage_path', name: '/mnt/cache_apps/test-data',
     attributes: {storage_resolution: 'verified'}};
-  const graph = {...initialGraph, nodes: [...initialGraph.nodes, verifiedPath, detached],
-    edges: [...initialGraph.edges, {...edge, from: verifiedPath.id, to: pool.id, relation: 'hosted_on'}]};
+  const graph = {...initialGraph, nodes: [...initialGraph.nodes, verifiedPath, detached, provider],
+    edges: [...initialGraph.edges, {...edge, from: verifiedPath.id, to: pool.id, relation: 'hosted_on'},
+      {...edge, from: container.id, to: provider.id, relation: 'shares_network_namespace'}]};
   const server = createServer(async (request, response) => {
     const url = new URL(request.url, 'http://localhost');
     if (url.pathname === '/') return response.end(html);
@@ -706,12 +756,14 @@ test('Planner edits and compares ordered synthetic plans on a pinned snapshot', 
         let containerStopped = false;
         let containerRemoved = false;
         let detachedStopped = false;
+        let providerStopped = false;
         let poolOffline = false;
         const timeline = steps.map(item => {
           let blockers;
           switch (item.action) {
             case 'stop_container':
               if (item.node === detached.id) detachedStopped = true;
+              else if (item.node === provider.id) providerStopped = true;
               else containerStopped = true;
               break;
             case 'offline_pool': poolOffline = true; break;
@@ -719,6 +771,7 @@ test('Planner edits and compares ordered synthetic plans on a pinned snapshot', 
             case 'remove_container': containerRemoved = true; break;
             case 'start_container':
               if (containerRemoved) blockers = [{id: item.node, reason: 'target_removed'}];
+              else if (providerStopped) blockers = [{id: provider.id, reason: 'prerequisite_unavailable', provenance: 'plan'}];
               else if (poolOffline) blockers = [{id: pool.id, reason: 'prerequisite_unavailable'}];
               else if (snapshot === future) blockers = [{id: pool.id, reason: 'prerequisite_uncertain'}];
               else containerStopped = false;
@@ -731,6 +784,7 @@ test('Planner edits and compares ordered synthetic plans on a pinned snapshot', 
           else if (poolOffline) components.push({id: container.id, state: 'affected'});
           if (poolOffline) components.push({id: pool.id, state: 'unavailable'});
           if (detachedStopped) components.push({id: detached.id, state: 'unavailable'});
+          if (providerStopped) components.push({id: provider.id, state: 'unavailable'});
           const status = blockers?.[0]?.reason === 'prerequisite_uncertain' ? 'conditional' : blockers ? 'blocked' : 'applied';
           const keeps_access = poolOffline && staleStorageProof ? [{id: pool.id, state: 'keeps_access'}] : undefined;
           return {...item, components, status, blockers, keeps_access};
@@ -777,7 +831,7 @@ test('Planner edits and compares ordered synthetic plans on a pinned snapshot', 
 
   await cdp('Emulation.setDeviceMetricsOverride', {width: 1440, height: 1000, deviceScaleFactor: 1, mobile: false});
   await cdp('Page.navigate', {url: `http://127.0.0.1:${server.address().port}/`});
-  await until(async () => (await read('#node-count')) === '4', 'Synthetic Planner snapshot did not load');
+  await until(async () => (await read('#node-count')) === '5', 'Synthetic Planner snapshot did not load');
   await click('#planner-tab');
   await choose('#planner-target', container.id);
   await add('stop_container');
@@ -866,9 +920,15 @@ test('Planner edits and compares ordered synthetic plans on a pinned snapshot', 
   await click('#planner-reset');
   await choose('#planner-target', container.id);
   await add('stop_container');
+  await choose('#planner-target', provider.id);
+  await add('stop_container');
+  await choose('#planner-target', container.id);
+  await add('start_container');
+  const providerBlocker = /Step 3.*Blocked.*Fixture namespace provider.*A required component is unavailable/s;
+  assert.match(await read('#planner-summary'), providerBlocker);
   await add('remove_container');
   await add('start_container');
-  const definiteBlocker = /Step 3.*Blocked.*The plan already removed this component/s;
+  const definiteBlocker = /Step 5.*Blocked.*The plan already removed this component/s;
   assert.match(await read('#planner-summary'), definiteBlocker);
   await evaluate(`{
     const futureTime = Date.now() + 960_000;
@@ -878,7 +938,10 @@ test('Planner edits and compares ordered synthetic plans on a pinned snapshot', 
   await until(async () => (await read('#planner-status')).includes('Storage evidence needs rechecking'),
     'The age fence did not recheck the plan');
   assert.match(await read('#planner-summary'), definiteBlocker, 'Age must preserve a blocker established by plan order');
+  assert.match(await read('[data-planner-step="4"]'), /Blocked/);
   assert.match(await read('[data-planner-step="2"]'), /Blocked/);
+  await click('[data-planner-step="2"]');
+  await until(async () => providerBlocker.test(await read('#planner-summary')), 'Age erased a blocker established by a planned prerequisite outage');
   assert.deepEqual(runtimeErrors, []);
 });
 
@@ -3724,7 +3787,8 @@ test('dependency map explores exact scenario paths and compares saved snapshots'
           warnings: partial ? ['Source coverage was incomplete, stale, or changed. Missing observations cannot establish removals.'] : [],
           suppressed_removed_resources: 0, suppressed_removed_dependencies: partial ? 1 : 0, details_limited: false};
         if (historyMode === 'held') {
-          releaseComparison = () => json(response, report);
+          releaseComparison = (status = 200) => status === 200
+            ? json(response, report) : json(response, {error: diagnosticsSecret}, status);
           return;
         }
         return json(response, report);
@@ -4161,7 +4225,7 @@ test('dependency map explores exact scenario paths and compares saved snapshots'
   historyMode = 'held';
   await click('#comparison-toggle');
   await waitFor("!document.querySelector('#comparison-run').disabled", 'Comparison did not reopen with saved choices');
-  for (const historyOutcome of ['complete', 'unavailable']) {
+  for (const [historyOutcome, comparisonStatus] of [['complete', 200], ['unavailable', 200], ['complete', 404]]) {
     historyMode = 'held';
     await click('#comparison-run');
     await until(() => releaseComparison, 'Delayed comparison was not requested');
@@ -4171,12 +4235,18 @@ test('dependency map explores exact scenario paths and compares saved snapshots'
     assert.equal(historyReads, heldHistoryReads, 'History reload must wait for the selected comparison');
     assert.match(await textAt('#comparison-status'), /Comparing snapshots/);
     historyMode = historyOutcome;
-    releaseComparison();
+    releaseComparison(comparisonStatus);
     releaseComparison = undefined;
     await until(() => historyReads > heldHistoryReads, 'History was not refreshed after the comparison finished');
     await waitFor("!document.querySelector('#comparison-run').disabled", 'Deferred history refresh did not finish');
-    assert.match(await textAt('#comparison-status'), /Snapshot comparison ready/);
-    assert.match(await textAt('#comparison-results'), /Previous path/);
+    if (comparisonStatus === 200) {
+      assert.match(await textAt('#comparison-status'), /Snapshot comparison ready/);
+      assert.match(await textAt('#comparison-results'), /Previous path/);
+    } else {
+      assert.match(await textAt('#comparison-status'), /one of the selected captures is unavailable/);
+      assert.equal(await textAt('#comparison-results'), '');
+      assert.deepEqual(await state("['comparison-base','comparison-target'].map(id => document.getElementById(id).value)"), [before, after]);
+    }
   }
   historyMode = 'held';
   await click('#comparison-run');
@@ -4197,7 +4267,7 @@ test('dependency map explores exact scenario paths and compares saved snapshots'
   await click('#comparison-run');
   await waitFor("/no longer|missing|unavailable|could not/i.test(document.querySelector('#comparison-status').textContent)", 'Pruned snapshot failure did not render');
   assert.doesNotMatch(await textAt('#snapshot-comparison'), new RegExp(diagnosticsSecret));
-  assert.equal(refreshes, 3, 'Only startup and the explicit refreshes requested an inventory capture');
+  assert.equal(refreshes, 4, 'Only startup and the explicit refreshes requested an inventory capture');
   await click('#diagnostics-tab');
   await waitFor("document.querySelector('#diagnostic-status').textContent.includes('ready')", 'Diagnostics did not load after comparing snapshots');
   const comparisonSupportText = await textAt('#diagnostic-preview');

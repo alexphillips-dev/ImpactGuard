@@ -2,7 +2,10 @@ package graph
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -29,6 +32,37 @@ func TestDecodeRejectsMalformedInput(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			if _, err := Decode(strings.NewReader(tc.data)); err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("expected %q, got %v", tc.want, err)
+			}
+		})
+	}
+}
+
+func TestFromFileRejectsOversizedNormalizedGraph(t *testing.T) {
+	for _, tc := range []struct {
+		name, character string
+		tooLarge        bool
+	}{
+		{name: "normalized control", character: "a"},
+		{name: "escaped label expands past the limit", character: "<", tooLarge: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			label := strings.Repeat(tc.character, 1_800_000)
+			raw := strings.Replace(validEmpty, `"nodes":[]`,
+				`"nodes":[{"id":"fixture","name":"`+label+`","kind":"service"}]`, 1)
+			if len(raw) > MaxBytes {
+				t.Fatal("fixture must fit the input byte limit")
+			}
+			path := filepath.Join(t.TempDir(), "graph.json")
+			if err := os.WriteFile(path, []byte(raw), 0600); err != nil {
+				t.Fatal(err)
+			}
+			g, err := FromFile(path)
+			if tc.tooLarge {
+				if !errors.Is(err, ErrNormalizedTooLarge) || len(g.Nodes) != 0 {
+					t.Fatalf("import accepted a graph too large for the API: %v", err)
+				}
+			} else if err != nil || len(g.Nodes) != 1 || g.Nodes[0].Name != label {
+				t.Fatalf("import rejected the size control: %v", err)
 			}
 		})
 	}

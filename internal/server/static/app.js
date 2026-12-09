@@ -1,5 +1,6 @@
 import {
-  captureStateLabel, currentSnapshotFacts, filterNodes, indexGraph, routeURL, scenarioAllowed, snapshotEvidenceChanged, snapshotFacts,
+  captureStateLabel, currentSnapshotFacts, filterNodes, indexGraph, isStorageEvidenceSource, routeURL, scenarioAllowed,
+  snapshotEvidenceChanged, snapshotFacts,
 } from './explorer.js';
 import {element, kindLabel, renderReport} from './presentation.js';
 import {bindWorkspaceTabs, createDiagnostics} from './diagnostics.js';
@@ -37,7 +38,7 @@ const elements = Object.fromEntries(Object.entries({
 const state = {
   graph: null, index: null, display: null, selected: '', snapshotID: '', legacyIncomplete: true, snapshotRequest: null, analysisRequest: null, updateAffected: null,
   captureFacts: null, facts: null, storageChanging: false, awaitingStorageStatus: false,
-  statusRequest: null, retryStatusAt: 0,
+  statusRequest: null, retryStatusAt: 0, storageFenceRevision: 0,
 };
 let refreshNoticeTimer;
 let evidenceTimer;
@@ -267,12 +268,12 @@ function storageEvidencePending() {
   return state.storageChanging || state.awaitingStorageStatus;
 }
 
-function refreshEvidence() {
+function refreshEvidence({preserveReport = false} = {}) {
   if (!state.captureFacts) return;
   const facts = currentSnapshotFacts(state.captureFacts, storageEvidencePending());
   scheduleEvidenceCheck(facts.nextExpiry);
   if (snapshotEvidenceChanged(state.facts, facts)) {
-    const hadAnalysis = state.analysisRequest || state.updateAffected;
+    const hadAnalysis = !preserveReport && (state.analysisRequest || state.updateAffected);
     if (hadAnalysis) resetReport(t('Run an impact analysis for the selected component.'));
     updateSnapshotFacts(facts);
     dependencyMap.setFacts(facts);
@@ -285,7 +286,7 @@ function refreshEvidence() {
 function matchesStorageStatus(status, graph, snapshotID) {
   if (status?.snapshot_id !== snapshotID || !Array.isArray(status.coverage)) return false;
   return !Array.isArray(graph.coverage) || graph.coverage.every(source =>
-    !['unraid-storage', 'storage-path-resolution'].includes(source.source) || status.coverage.some(row => row?.source === source.source));
+    !isStorageEvidenceSource(source.source) || status.coverage.some(row => row?.source === source.source));
 }
 
 async function refreshSnapshotStatus(snapshotID) {
@@ -309,7 +310,7 @@ async function refreshSnapshotStatus(snapshotID) {
   }
 }
 
-function installGraph(graph, status, snapshotID) {
+function installGraph(graph, status, snapshotID, storageFenceAtRequest) {
   if (!graph || (graph.nodes !== null && !Array.isArray(graph.nodes)) || (graph.edges !== null && !Array.isArray(graph.edges))) {
     detail.validation('graph', 'invalid_response');
     diagnostics.record('graph', 'invalid_response');
@@ -320,15 +321,17 @@ function installGraph(graph, status, snapshotID) {
     throw new Error('Unexpected capture identifier.');
   }
   graph = {...graph, nodes: graph.nodes ?? [], edges: graph.edges ?? [], snapshot_id: snapshotID ?? graph.snapshot_id};
-  state.statusRequest?.abort();
-  state.statusRequest = null;
-  state.captureFacts = snapshotFacts(graph, graph.snapshot_id ? status : null);
-  if (root.dataset.activityEnabled === 'true') {
-    state.awaitingStorageStatus = state.storageChanging || status?.storage_changing === true
-      || !matchesStorageStatus(status, graph, graph.snapshot_id);
+  const captureChanged = state.snapshotID !== (graph.snapshot_id ?? '');
+  if (!state.captureFacts || captureChanged || storageFenceAtRequest === state.storageFenceRevision) {
+    state.statusRequest?.abort();
+    state.statusRequest = null;
+    state.captureFacts = snapshotFacts(graph, graph.snapshot_id ? status : null);
+    if (root.dataset.activityEnabled === 'true' || state.awaitingStorageStatus) {
+      state.awaitingStorageStatus = state.storageChanging || status?.storage_changing === true
+        || !matchesStorageStatus(status, graph, graph.snapshot_id);
+    }
   }
   const facts = currentSnapshotFacts(state.captureFacts, storageEvidencePending());
-  const captureChanged = state.snapshotID !== (graph.snapshot_id ?? '');
   const evidenceChanged = snapshotEvidenceChanged(state.facts, facts);
   state.graph = graph;
   state.index = indexGraph(graph);
@@ -389,6 +392,19 @@ async function analyze() {
     if (report.freshness === 'stale' || report.freshness === 'unknown') state.legacyIncomplete = true;
     const captureFreshness = state.facts.captureState === 'stale' ? 'stale' : report.capture_freshness ?? report.freshness;
     if (sameCapture) {
+      // A newer assessment may detect a storage transition before the activity
+      // poll arrives. Keep the evidence fence when the scenario is cleared.
+      if ((!state.facts.storageEvidenceStale || state.statusRequest || state.snapshotRequest) && Array.isArray(report.coverage)
+        && report.coverage.some(source => isStorageEvidenceSource(source?.source)
+          && (source.stale === true || source.status === 'unavailable'))) {
+        state.storageFenceRevision++;
+        state.statusRequest?.abort();
+        state.statusRequest = null;
+        state.retryStatusAt = 0;
+        state.awaitingStorageStatus = true;
+        refreshEvidence({preserveReport: true});
+        if (!state.storageChanging) void refreshSnapshotStatus(state.snapshotID);
+      }
       if (captureFreshness === 'stale' || captureFreshness === 'unknown') {
         elements.mode.textContent = captureStateLabel(captureFreshness);
       } else if (captureFreshness === 'fresh') {
@@ -428,6 +444,7 @@ async function loadSnapshot({keepPreviousReport = false, quiet = false} = {}) {
   state.snapshotRequest?.abort();
   const request = new AbortController();
   state.snapshotRequest = request;
+  const storageFenceAtRequest = state.storageFenceRevision;
   if (!keepPreviousReport) {
     resetReport(t('Loading the dependency snapshot…'));
     elements.run.disabled = true;
@@ -442,7 +459,7 @@ async function loadSnapshot({keepPreviousReport = false, quiet = false} = {}) {
     if (keepPreviousReport && graph.value?.origin === 'unavailable') {
       throw new Error('No saved snapshot is available.');
     }
-    installGraph(graph.value, status, graph.snapshotID);
+    installGraph(graph.value, status, graph.snapshotID, storageFenceAtRequest);
     if (state.index.nodes.get(state.selected)?.kind === 'docker_template') resetReport(t(savedTemplatePrompt));
     else if (state.selected) {
       if (keepPreviousReport) resetReport('');
@@ -545,7 +562,10 @@ function updateNativeActivity(activity) {
         : logSignal && minutesSinceChange >= 0 && minutesSinceChange < 1
           ? t('Unraid logged recent storage activity.') : '';
   showNativeActivityNotice(message);
-  if (storageChanging && !state.storageChanging) state.retryStatusAt = 0;
+  if (storageChanging && !state.storageChanging) {
+    state.retryStatusAt = 0;
+    state.storageFenceRevision++;
+  }
   state.storageChanging = storageChanging;
   if (storageChanging) {
     state.awaitingStorageStatus = true;

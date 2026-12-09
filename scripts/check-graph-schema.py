@@ -5,7 +5,7 @@ import json
 import sys
 from pathlib import Path
 
-from jsonschema import Draft202012Validator, FormatChecker
+from jsonschema import Draft202012Validator, FormatChecker, ValidationError, validators
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -14,6 +14,18 @@ ROOT = Path(__file__).resolve().parents[1]
 def read_json(path):
     with path.open(encoding="utf-8") as source:
         return json.load(source)
+
+
+def check_utf8_bytes(validator, limit, value, schema):
+    if not validator.is_type(value, "string"):
+        return
+    try:
+        size = len(value.encode("utf-8"))
+    except UnicodeEncodeError:
+        yield ValidationError("invalid Unicode component ID")
+        return
+    if size > limit:
+        yield ValidationError(f"component ID exceeds {limit} UTF-8 bytes")
 
 
 def main():
@@ -30,8 +42,9 @@ def main():
 
     schema = read_json(ROOT / "schemas" / "graph.schema.json")
     Draft202012Validator.check_schema(schema)
+    graph_validator = validators.extend(Draft202012Validator, {"x-maxUtf8Bytes": check_utf8_bytes})
     # Selecting date-time explicitly fails if its optional checker is unavailable.
-    validator = Draft202012Validator(schema, format_checker=FormatChecker(formats=["date-time"]))
+    validator = graph_validator(schema, format_checker=FormatChecker(formats=["date-time"]))
 
     passed = True
     for path in graphs:

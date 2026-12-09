@@ -14,6 +14,21 @@ import (
 
 const MaxBytes = 10 << 20
 
+var ErrNormalizedTooLarge = errors.New("normalized graph exceeds 10 MiB")
+
+// MarshalNormalized applies the same representation and size limit used by
+// the API and snapshot history. The caller must validate and normalize g.
+func MarshalNormalized(g model.Graph) ([]byte, error) {
+	encoded, err := json.Marshal(g)
+	if err != nil {
+		return nil, err
+	}
+	if len(encoded) > MaxBytes {
+		return nil, ErrNormalizedTooLarge
+	}
+	return encoded, nil
+}
+
 func Decode(r io.Reader) (model.Graph, error) {
 	raw, err := io.ReadAll(io.LimitReader(r, MaxBytes+1))
 	if err != nil {
@@ -52,5 +67,12 @@ func FromFile(path string) (model.Graph, error) {
 		return model.Graph{}, err
 	}
 	defer f.Close()
-	return Decode(f)
+	g, err := Decode(f)
+	if err != nil {
+		return model.Graph{}, err
+	}
+	if _, err := MarshalNormalized(g); err != nil {
+		return model.Graph{}, err
+	}
+	return g, nil
 }

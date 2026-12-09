@@ -36,10 +36,14 @@ func TestPlannerRecheckPinnedStorageCapture(t *testing.T) {
 	for _, tc := range []struct {
 		name, mover, behavior, response string
 		status, calls                   int
+		committed                       bool
 	}{
-		{name: "refresh pinned path", mover: "idle", status: 200, calls: 1},
+		{name: "refresh pinned path", mover: "idle", status: 200, calls: 1, committed: true},
 		{name: "mover active", mover: "active", status: 409, response: recheckStorageChanging},
 		{name: "mount changes", mover: "idle", behavior: "remount", status: 409, calls: 1, response: recheckStorageChanging},
+		{name: "mount changes after snapshot commit", mover: "idle", behavior: "late remount", status: 409, calls: 1, response: recheckStorageChanging, committed: true},
+		{name: "mover starts after snapshot commit", mover: "idle", behavior: "late mover", status: 409, calls: 1, response: recheckStorageChanging, committed: true},
+		{name: "receipt cannot be saved", mover: "idle", behavior: "receipt write failed", status: 409, calls: 1, response: recheckPlacementUnavailable, committed: true},
 		{name: "stale digest", behavior: "stale", status: 409, response: recheckSnapshotChanged},
 		{name: "invalid path id", behavior: "other", status: 400, response: recheckInvalid},
 		{name: "no verified observation", mover: "idle", behavior: "no proof", status: 409, calls: 1, response: recheckPlacementUnavailable},
@@ -74,11 +78,28 @@ func TestPlannerRecheckPinnedStorageCapture(t *testing.T) {
 				request.PlannerSnapshot = strings.Repeat("f", 64)
 			case "other":
 				request.PlannerPath = other.ID
+			case "receipt write failed":
+				if err := os.Mkdir(filepath.Join(dir, storageObservationFile), 0700); err != nil {
+					t.Fatal(err)
+				}
 			}
 			var calls int
 			mount := storageMountGeneration{Marker: "fixture", Digest: "native-fixture"}
-			gate := &captureStorageGate{sampleMount: func() storageMountGeneration { return mount },
-				readMover: func() hostevents.Mover { return hostevents.Mover{State: tc.mover} }}
+			snapshotCommitted := func() bool {
+				current, err := os.ReadFile(filename)
+				return err == nil && !bytes.Equal(current, before)
+			}
+			gate := &captureStorageGate{sampleMount: func() storageMountGeneration {
+				if tc.behavior == "late remount" && snapshotCommitted() {
+					return storageMountGeneration{Marker: "late-remount", Digest: mount.Digest}
+				}
+				return mount
+			}, readMover: func() hostevents.Mover {
+				if tc.behavior == "late mover" && snapshotCommitted() {
+					return hostevents.Mover{State: "active"}
+				}
+				return hostevents.Mover{State: tc.mover}
+			}}
 			gate.readPath = func(_ context.Context, paths []model.Node, target string) (model.Graph, error) {
 				calls++
 				if len(paths) != 2 || target != selected.ID {
@@ -103,10 +124,13 @@ func TestPlannerRecheckPinnedStorageCapture(t *testing.T) {
 				t.Fatalf("recheck = %d %s with %d recheck reads and %d workload reads", status, body, calls, workloadCalls)
 			}
 			after, err := os.ReadFile(filename)
-			if err != nil || bytes.Equal(before, after) != (tc.status != 200) {
-				t.Fatalf("only a successful recheck should publish a new generation: %v", err)
+			if err != nil || !bytes.Equal(before, after) != tc.committed {
+				t.Fatalf("unexpected recheck publication for status %d: %v", status, err)
 			}
 			if status != 200 {
+				if proof := readStorageObservation(dir); proof.ObservedAt != "" {
+					t.Fatalf("failed recheck issued a storage receipt: %+v", proof)
+				}
 				return
 			}
 			captured, err := graph.Decode(bytes.NewReader(after))

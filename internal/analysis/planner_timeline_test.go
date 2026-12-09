@@ -28,8 +28,8 @@ func TestPlannerTimelineRestartOrderAndGraphIsolation(t *testing.T) {
 			t.Fatalf("step %d status = %+v, wanted %s", index, timeline[index], status)
 		}
 	}
-	if timeline[2].Blockers[0] != (PlannerBlocker{"pool", "prerequisite_unavailable"}) ||
-		timeline[6].Blockers[0] != (PlannerBlocker{"db", "target_removed"}) || len(timeline[4].Components) != 0 {
+	if timeline[2].Blockers[0] != (PlannerBlocker{"pool", "prerequisite_unavailable", plannerBlockerPlan}) ||
+		timeline[6].Blockers[0] != (PlannerBlocker{"db", "target_removed", plannerBlockerPlan}) || len(timeline[4].Components) != 0 {
 		t.Fatalf("incorrect restart/restore sequence: %+v", timeline)
 	}
 	if result.Action != "start_container" || result.Report.Selected.ID != "db" ||
@@ -86,12 +86,14 @@ func TestPlannerTimelineReplacementAndSecondDiskLoss(t *testing.T) {
 func TestPlannerTimelineChecksCapturedMountsBeforeRestart(t *testing.T) {
 	for _, tc := range []struct {
 		name, resolution, backing, status, blocker string
-		stale, missingTimestamp                    bool
+		stale, missingTimestamp, dockerStale       bool
 	}{
 		{name: "confirmed missing", resolution: "missing", status: "blocked", blocker: "prerequisite_unavailable"},
 		{name: "missing share entry", resolution: "virtual_share", backing: model.StoragePathMissing, status: "blocked", blocker: "prerequisite_unavailable"},
 		{name: "retained missing share entry", resolution: "virtual_share", backing: model.StoragePathMissing, status: "conditional", blocker: "prerequisite_uncertain", stale: true},
 		{name: "untimed missing share entry", resolution: "virtual_share", backing: model.StoragePathMissing, status: "conditional", blocker: "prerequisite_uncertain", missingTimestamp: true},
+		{name: "fresh missing path mapped by retained Docker", resolution: "missing", status: "conditional", blocker: "prerequisite_uncertain", dockerStale: true},
+		{name: "fresh present path mapped by retained Docker", resolution: "verified", status: "conditional", blocker: "prerequisite_uncertain", dockerStale: true},
 		{name: "valid virtual share", resolution: "virtual_share", status: "applied"},
 		{name: "unresolved", resolution: "unresolved", status: "conditional", blocker: "prerequisite_uncertain"},
 		{name: "uncollected", status: "conditional", blocker: "prerequisite_uncertain"},
@@ -108,7 +110,10 @@ func TestPlannerTimelineChecksCapturedMountsBeforeRestart(t *testing.T) {
 				{ID: "path", Kind: "storage_path", Name: "/mnt/fixture/appdata/app",
 					Attributes: map[string]string{"storage_resolution": tc.resolution, model.StorageShareBackingReasonAttribute: tc.backing}},
 			}, Edges: []model.Edge{{From: "app", To: "path", Relation: "mounts", Confidence: "observed"}},
-				Coverage: []model.Coverage{{Source: "storage-path-resolution", Status: "partial", ObservedAt: observed, Stale: tc.stale}}}
+				Coverage: []model.Coverage{
+					{Source: "storage-path-resolution", Status: "partial", ObservedAt: observed, Stale: tc.stale},
+					{Source: "docker", Status: "complete", ObservedAt: plannerTopologyObserved, Stale: tc.dockerStale},
+				}}
 			if tc.resolution == "virtual_share" {
 				g.Nodes[1].Name = "/mnt/user/appdata/app"
 			}
@@ -117,7 +122,11 @@ func TestPlannerTimelineChecksCapturedMountsBeforeRestart(t *testing.T) {
 			if err != nil || timeline[1].Status != tc.status {
 				t.Fatalf("restart failed to represent captured mounting evidence: %+v, %v", timeline, err)
 			}
-			if tc.blocker != "" && (!slices.Contains(timeline[1].Blockers, PlannerBlocker{"path", tc.blocker}) ||
+			provenance := plannerBlockerUncertain
+			if tc.status == "blocked" {
+				provenance = plannerBlockerCapture
+			}
+			if tc.blocker != "" && (!slices.Contains(timeline[1].Blockers, PlannerBlocker{"path", tc.blocker, provenance}) ||
 				!slices.Contains(result.Components, SimulationComponent{"app", "unavailable"})) {
 				t.Fatalf("conditional or blocked restart marked the container as started: %+v", timeline)
 			}
@@ -161,16 +170,46 @@ func TestPlannerRestartUsesCapturedNamespaceProviderState(t *testing.T) {
 		}
 		switch tc.expected {
 		case "blocked":
-			if !slices.Equal(timeline[last].Blockers, []PlannerBlocker{{"provider", "prerequisite_unavailable"}}) {
+			if !slices.Equal(timeline[last].Blockers, []PlannerBlocker{{"provider", "prerequisite_unavailable", plannerBlockerCapture}}) {
 				t.Fatalf("exited provider did not block the restart: %+v", timeline[last])
 			}
 		case "conditional":
-			if !slices.Equal(timeline[last].Blockers, []PlannerBlocker{{"provider", "prerequisite_uncertain"}}) {
+			if !slices.Equal(timeline[last].Blockers, []PlannerBlocker{{"provider", "prerequisite_uncertain", plannerBlockerUncertain}}) {
 				t.Fatalf("uncertain provider was treated as known: %+v", timeline[last])
 			}
 		}
 		if slices.Contains(result.Components, SimulationComponent{"client", "unavailable"}) != (tc.expected != "applied") {
 			t.Fatalf("wrong final client state for namespace state %+v: %+v", tc, result.Components)
+		}
+	}
+}
+
+func TestPlannerRestartKeepsUnresolvedExplicitNamespaceConditional(t *testing.T) {
+	for _, tc := range []struct {
+		networkMode, status string
+	}{
+		{"bridge", "applied"},
+		{"container:missing", "conditional"},
+	} {
+		g := model.Graph{
+			Origin: "unraid-host", CollectedAt: plannerTopologyObserved,
+			Nodes: []model.Node{
+				{ID: "client", Kind: "container", Attributes: map[string]string{"network_mode": tc.networkMode}},
+			},
+			Coverage: []model.Coverage{{Source: "docker", Status: "complete", ObservedAt: plannerTopologyObserved}},
+		}
+		if tc.status == "conditional" {
+			g.Coverage = append(g.Coverage, model.Coverage{Source: "docker-dependencies", Status: "partial", ObservedAt: plannerTopologyObserved})
+		}
+		steps := []PlannerStep{{"client", "stop_container"}, {"client", "start_container"}}
+		result, timeline, err := SimulateTimeline(g, steps, 1, time.Time{}, true)
+		if err != nil || timeline[1].Status != tc.status {
+			t.Fatalf("restart for network mode %q: %+v, %v", tc.networkMode, timeline, err)
+		}
+		if tc.status == "conditional" &&
+			(!slices.Equal(timeline[1].Blockers, []PlannerBlocker{{"client", "prerequisite_uncertain", plannerBlockerUncertain}}) ||
+				!slices.Contains(result.Components, SimulationComponent{"client", "unavailable"})) {
+			t.Fatalf("unresolved namespace no longer qualified restart: %+v", timeline[1])
 		}
 	}
 }
@@ -196,21 +235,33 @@ func TestPlannerRestartDistinguishesPotentialImpactFromUnavailableNamespace(t *t
 		},
 	}
 	for _, tc := range []struct {
-		change                    PlannerStep
-		peerState, status, reason string
+		name                                  string
+		change                                PlannerStep
+		peerState, status, reason, provenance string
+		retained, aged                        bool
 	}{
-		{PlannerStep{"pool", "offline_pool"}, "affected", "conditional", "prerequisite_uncertain"},
-		{PlannerStep{"namespace", "stop_container"}, "unavailable", "blocked", "prerequisite_unavailable"},
+		{"storage impact", PlannerStep{"pool", "offline_pool"}, "affected", "conditional", "prerequisite_uncertain", plannerBlockerUncertain, false, false},
+		{"simulated stop", PlannerStep{"namespace", "stop_container"}, "unavailable", "blocked", "prerequisite_unavailable", plannerBlockerPlan, false, false},
+		{"simulated stop with retained namespace edge", PlannerStep{"namespace", "stop_container"}, "unavailable", "conditional", "prerequisite_uncertain", plannerBlockerUncertain, true, false},
+		{"simulated stop with once-current aged namespace edge", PlannerStep{"namespace", "stop_container"}, "unavailable", "blocked", "prerequisite_unavailable", plannerBlockerPlan, false, true},
 	} {
-		t.Run(tc.status, func(t *testing.T) {
+		t.Run(tc.name, func(t *testing.T) {
 			steps := []PlannerStep{{"web", "stop_container"}, tc.change, {"web", "start_container"}}
-			result, timeline, err := SimulateTimeline(graph, steps, 2, time.Time{}, true)
+			observations := graph
+			observations.Coverage = slices.Clone(graph.Coverage)
+			observations.Coverage[0].Stale = tc.retained
+			var now time.Time
+			if tc.aged {
+				captured, _ := time.Parse(time.RFC3339, graph.CollectedAt)
+				now = captured.Add(time.Hour)
+			}
+			result, timeline, err := SimulateTimeline(observations, steps, 2, now, true)
 			if err != nil {
 				t.Fatal(err)
 			}
 			if !slices.Contains(timeline[1].Components, SimulationComponent{"namespace", tc.peerState}) ||
 				timeline[2].Status != tc.status ||
-				!slices.Equal(timeline[2].Blockers, []PlannerBlocker{{"namespace", tc.reason}}) ||
+				!slices.Equal(timeline[2].Blockers, []PlannerBlocker{{"namespace", tc.reason, tc.provenance}}) ||
 				!slices.Contains(result.Components, SimulationComponent{"web", "unavailable"}) {
 				t.Fatalf("wrong restart status for provider effect %s: %+v", tc.peerState, timeline)
 			}
@@ -254,7 +305,7 @@ func TestPlannerTimelineLogicalRemovalUsesQuickPreviewSemantics(t *testing.T) {
 	}
 	if ordered.StorageAssessment != "pool_outcome_unknown" || !ordered.StorageOutcomeUnknown ||
 		plannerComponentState(ordered.Components, "app") != "uncertain" ||
-		timeline[2].Status != "blocked" || !slices.Contains(timeline[2].Blockers, PlannerBlocker{"slot-a", "target_removed"}) ||
+		timeline[2].Status != "blocked" || !slices.Contains(timeline[2].Blockers, PlannerBlocker{"slot-a", "target_removed", plannerBlockerPlan}) ||
 		timeline[4].Status != "conditional" {
 		t.Fatalf("changed layout qualified another storage action: %+v", timeline)
 	}

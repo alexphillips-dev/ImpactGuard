@@ -176,16 +176,16 @@ func watchConfigPaths(ctx context.Context, configs []string, classify func(strin
 	lastWatch := time.Now()
 	buffer := make([]byte, 32<<10)
 	for ctx.Err() == nil {
+		if time.Since(lastWatch) >= rescanEvery {
+			if watchMissing() {
+				// This directory may have been populated already when it
+				// reappeared, before the new watch attached.
+				emit(Event{Kind: "configuration"})
+			}
+			lastWatch = time.Now()
+		}
 		n, err := syscall.Read(fd, buffer)
 		if errors.Is(err, syscall.EAGAIN) || errors.Is(err, syscall.EINTR) || n == 0 && err == nil {
-			if time.Since(lastWatch) >= rescanEvery {
-				if watchMissing() {
-					// This directory may have been populated already
-					// when it reappeared, before the new watch attached.
-					emit(Event{Kind: "configuration"})
-				}
-				lastWatch = time.Now()
-			}
 			if !wait(ctx, 250*time.Millisecond) {
 				return
 			}

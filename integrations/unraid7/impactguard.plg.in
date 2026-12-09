@@ -349,13 +349,19 @@ if [[ -d $runtime && ! -L $runtime && $(stat -c '%u:%g:%a' -- "$runtime") == '0:
         clean_runtime=true
         # Recheck after waiting for an active capture, before removing anything.
         verify_package_records
-        watcher_lock=$runtime/host-watch.lock
-        if [[ ! -f $record && -f $watcher_lock && ! -L $watcher_lock ]]; then
-            exec 7<"$watcher_lock"
-            if ! flock -x -n 7; then
+    fi
+    # With no installed record or stop script, nothing can shut down a live
+    # watcher below. Do not unlink its lock or retire the registered plugin.
+    watcher_lock=$runtime/host-watch.lock
+    if [[ ( ! -f $record || ( ! -e $watch && ! -L $watch ) ) && -f $watcher_lock && ! -L $watcher_lock ]]; then
+        exec 7<"$watcher_lock"
+        if ! flock -x -n 7; then
+            if [[ -f $record ]]; then
+                printf '%s\n' 'ImpactGuard watcher is running but its stop script is missing. Reinstall the verified package before removing.' >&2
+            else
                 printf '%s\n' 'ImpactGuard package record is missing while the inventory watcher is running. Reinstall the verified package before removing.' >&2
-                exit 1
             fi
+            exit 1
         fi
     fi
 fi
@@ -381,7 +387,7 @@ if [[ -f $record && ( -e $watch || -L $watch ) ]]; then
 fi
 
 if [[ -f $record ]]; then
-    if ! /sbin/removepkg "$package" 8>&- 9>&-; then
+    if ! /sbin/removepkg "$package" 7>&- 8>&- 9>&-; then
         printf '%s\n' 'ImpactGuard could not remove the package.' >&2
         if [[ -n $before_removal ]] && verify_package_records && after_removal=$(installed_state) &&
             [[ $after_removal == "$before_removal" ]] && "$watch" start 8>&- 9>&-; then

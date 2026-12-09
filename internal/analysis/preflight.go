@@ -53,12 +53,17 @@ func preflight(graph model.Graph, coverage map[string]model.Coverage, nodes map[
 		}
 	}
 	checkPrerequisites := scenario == "update" || scenario == "remove" || scenario == "migration" || scenario == "path_change"
+	currentDockerMounts := graph.Origin != "unraid-host" || StorageSourceObservation(graph, "docker", now).state == "current"
 	vmCoverage, vmKnown := coverage["libvirt"]
 	currentVMDefinition := vmKnown && coverageQuality(vmCoverage, graph.Origin) <= coveragePartial
 	for _, edge := range graph.Edges {
 		if checkPrerequisites && edge.From == selected.ID && edge.Confidence == "observed" && nodes[edge.To].Kind == "storage_path" {
 			switch edge.Relation {
-			case "mounts", "disk_on", "reads_from":
+			case "mounts":
+				// The path itself can be checked by a fresh storage probe even
+				// when the workload mapping comes from a retained Docker read.
+				paths[edge.To] = paths[edge.To] || selected.Kind != "container" || currentDockerMounts
+			case "disk_on", "reads_from":
 				paths[edge.To] = true
 			case "configured_for":
 				// A stored VM disk matters to maintenance on the guest. This
@@ -87,11 +92,11 @@ func preflight(graph model.Graph, coverage map[string]model.Coverage, nodes map[
 	storageCoverage := coverage["storage-path-resolution"]
 	storageFresh := currentStoragePaths(graph, coverage, now)
 	var virtualPaths, unresolvedPaths []string
-	for id := range paths {
+	for id, mappingCurrent := range paths {
 		node := nodes[id]
 		resolution := node.Attributes["storage_resolution"]
 		if model.IsObservedMissingStoragePath(node) {
-			if storageFresh {
+			if storageFresh && mappingCurrent {
 				detail := "The collector could not find the configured local path beneath its verified mounted storage."
 				if resolution == "virtual_share" {
 					detail = "The configured share entry is missing."

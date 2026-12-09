@@ -1,6 +1,15 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<PLUGIN name="impactguard" author="alexphillips-dev" version="2026.12.09.17" launch="ImpactGuard" icon="impactguard.png" min="7.2.9" pluginURL="https://raw.githubusercontent.com/alexphillips-dev/ImpactGuard/dev/impactguard.plg" support="https://github.com/alexphillips-dev/ImpactGuard">
+<PLUGIN name="impactguard" author="alexphillips-dev" version="2026.12.09.18" launch="ImpactGuard" icon="impactguard.png" min="7.2.9" pluginURL="https://raw.githubusercontent.com/alexphillips-dev/ImpactGuard/dev/impactguard.plg" support="https://github.com/alexphillips-dev/ImpactGuard">
   <CHANGES>
+### 2026.12.09.18
+- Blank disk state preserves the last complete inventory. VM start and stop transitions keep saved dependencies distinct from verified live attachments. Saved Docker networks using verified IDs or prefixes share the installed network's map node.
+- Recovery verifies saved VM network assignments along with disk mappings. History can report a verified VM dependency removal even when another collector has limited coverage.
+- Planner checks explicit Docker namespace prerequisites and the freshness of mount assignments. Blockers established by plan steps stay visible after storage evidence ages. Placement rechecks report when a remount invalidates their proof.
+- Impact keeps stale storage evidence fenced when the scenario changes. Diagnostics applies the same freshness to coverage and topology counts. Snapshot comparison keeps its error visible during a history reload.
+- Configuration watches recover during continuous unrelated activity. Uninstall protects a live watcher when its shutdown script is missing. Standalone graph imports enforce the normalized size limit, and schema validation checks the UTF-8 byte limit for component IDs.
+
+In Unraid, use **Plugins → Check for Updates**, update ImpactGuard, and hard-refresh the WebGUI. The release is checked with synthetic inventories, Chromium, and an isolated Unraid 7.4.1 lifecycle. Live Docker, VM, and storage behavior still needs on-host confirmation.
+
 ### 2026.12.09.17
 - Malformed Unraid disk or share records no longer replace a complete inventory or produce verified removals. A failed Shares listing can retry independently, and opt-in storage alerts can compare fresh evidence across an incomplete capture.
 - Planner recognizes missing user-share entries and unavailable Docker network namespace providers during a restart. Definite blockers established by plan order stay visible when storage evidence ages. The map keeps checking a pending storage revalidation when a status response is still fenced.
@@ -47,18 +56,6 @@ In Unraid, choose **Plugins → Check for Updates**, update ImpactGuard, and har
 - Local bind and volume references to the same exact host path share a card while retaining the original mount evidence.
 
 In Unraid, choose **Plugins → Check for Updates**, update ImpactGuard, and hard-refresh the WebGUI. Refresh the inventory to reconcile network and path references in a new capture.
-
-### 2026.12.09.11
-Under **Diagnostics → Data coverage → Storage path findings**, missing paths list the workloads and saved templates that reference them. Container labels show their state in the captured inventory. Select a dependent component to open it in Dependency Map.
-
-The sanitized support file includes counts of missing paths referenced by running containers, stopped containers, other workloads, or saved templates. Each path contributes once. Names, paths, and identifiers stay out of the download.
-
-In Unraid, choose **Plugins → Check for Updates**, update ImpactGuard, and hard-refresh the WebGUI.
-
-### 2026.12.09.10
-Open **Diagnostics → Data coverage → Storage path findings** to see the status and evidence for each path. The list opens on **Needs review** when there are paths in that group. Matched share locations and paths outside physical verification appear in separate groups. The Dependency Map and Planner continue to use the captured evidence and its confidence.
-
-In Unraid, select **Plugins → Check for Updates**, update ImpactGuard, and hard-refresh the WebGUI.
   </CHANGES>
 
   <FILE Run="/bin/bash">
@@ -79,7 +76,7 @@ for path in /boot/config/plugins/impactguard /usr/local/libexec/impactguard "$we
         exit 1
     fi
 done
-archive=/boot/config/plugins/impactguard/impactguard-2026.12.09.17-x86_64-1.txz
+archive=/boot/config/plugins/impactguard/impactguard-2026.12.09.18-x86_64-1.txz
 if [[ -L $archive || ( -e $archive && ! -f $archive ) ]]; then
     printf '%s\n' 'ImpactGuard archive cache path is not an ordinary file.' >&2
     exit 1
@@ -87,9 +84,9 @@ fi
     ]]></INLINE>
   </FILE>
 
-  <FILE Name="/boot/config/plugins/impactguard/impactguard-2026.12.09.17-x86_64-1.txz">
-    <URL>https://raw.githubusercontent.com/alexphillips-dev/ImpactGuard/dev/archive/impactguard-2026.12.09.17-x86_64-1.txz</URL>
-    <SHA256>d329b0ff670e35c6eac137b209b25815d41b0b9a48cce96b0316a6c7a098416e</SHA256>
+  <FILE Name="/boot/config/plugins/impactguard/impactguard-2026.12.09.18-x86_64-1.txz">
+    <URL>https://raw.githubusercontent.com/alexphillips-dev/ImpactGuard/dev/archive/impactguard-2026.12.09.18-x86_64-1.txz</URL>
+    <SHA256>dfc04f697f9cac02a89fabea890f52d5669384faf0bfd53538cd3ba43d00a550</SHA256>
   </FILE>
 
   <FILE Run="/bin/bash">
@@ -101,9 +98,9 @@ unset ROOT
 umask 077
 cache=/boot/config/plugins/impactguard
 runtime=/run/impactguard
-package=impactguard-2026.12.09.17-x86_64-1
+package=impactguard-2026.12.09.18-x86_64-1
 archive=$cache/$package.txz
-expected=d329b0ff670e35c6eac137b209b25815d41b0b9a48cce96b0316a6c7a098416e
+expected=dfc04f697f9cac02a89fabea890f52d5669384faf0bfd53538cd3ba43d00a550
 trust_mode=unsigned
 release_signature=''
 release_key=$cache/release-trust.pem
@@ -350,7 +347,7 @@ set -euo pipefail
 export PATH=/usr/bin:/usr/sbin:/bin:/sbin
 unset ROOT
 umask 077
-package=impactguard-2026.12.09.17-x86_64-1
+package=impactguard-2026.12.09.18-x86_64-1
 cache=/boot/config/plugins/impactguard
 runtime=/run/impactguard
 record=/var/lib/pkgtools/packages/$package
@@ -406,13 +403,19 @@ if [[ -d $runtime && ! -L $runtime && $(stat -c '%u:%g:%a' -- "$runtime") == '0:
         clean_runtime=true
         # Recheck after waiting for an active capture, before removing anything.
         verify_package_records
-        watcher_lock=$runtime/host-watch.lock
-        if [[ ! -f $record && -f $watcher_lock && ! -L $watcher_lock ]]; then
-            exec 7<"$watcher_lock"
-            if ! flock -x -n 7; then
+    fi
+    # With no installed record or stop script, nothing can shut down a live
+    # watcher below. Do not unlink its lock or retire the registered plugin.
+    watcher_lock=$runtime/host-watch.lock
+    if [[ ( ! -f $record || ( ! -e $watch && ! -L $watch ) ) && -f $watcher_lock && ! -L $watcher_lock ]]; then
+        exec 7<"$watcher_lock"
+        if ! flock -x -n 7; then
+            if [[ -f $record ]]; then
+                printf '%s\n' 'ImpactGuard watcher is running but its stop script is missing. Reinstall the verified package before removing.' >&2
+            else
                 printf '%s\n' 'ImpactGuard package record is missing while the inventory watcher is running. Reinstall the verified package before removing.' >&2
-                exit 1
             fi
+            exit 1
         fi
     fi
 fi
@@ -438,7 +441,7 @@ if [[ -f $record && ( -e $watch || -L $watch ) ]]; then
 fi
 
 if [[ -f $record ]]; then
-    if ! /sbin/removepkg "$package" 8>&- 9>&-; then
+    if ! /sbin/removepkg "$package" 7>&- 8>&- 9>&-; then
         printf '%s\n' 'ImpactGuard could not remove the package.' >&2
         if [[ -n $before_removal ]] && verify_package_records && after_removal=$(installed_state) &&
             [[ $after_removal == "$before_removal" ]] && "$watch" start 8>&- 9>&-; then

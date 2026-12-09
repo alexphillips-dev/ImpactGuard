@@ -239,6 +239,65 @@ func TestScopeKeepsConfiguredWorkloadNetworksAcrossRuntimeChanges(t *testing.T) 
 	}
 }
 
+func TestVMNetworkScopeDistinguishesSavedConnectionsWithinSameLiveSet(t *testing.T) {
+	now := time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC)
+	when := now.Add(-time.Minute).Format(time.RFC3339)
+	build := func(state, quality string, live, saved []string) model.Graph {
+		g := model.Graph{
+			Origin: "unraid-host", CollectedAt: when,
+			Nodes: []model.Node{
+				{ID: "vm", Kind: "vm", Name: "Fixture guest", Attributes: map[string]string{"state": state, model.VMSavedDefinitionAttribute: quality}},
+				{ID: "bridge-a", Kind: "network", Name: "Fixture A", Attributes: map[string]string{"manager": "libvirt"}},
+				{ID: "bridge-b", Kind: "network", Name: "Fixture B", Attributes: map[string]string{"manager": "libvirt"}},
+			},
+			Coverage: []model.Coverage{{Source: "libvirt", Status: "complete", ObservedAt: when}},
+		}
+		for _, view := range []struct {
+			relation, suffix string
+			networks         []string
+		}{
+			{"attached_to", model.VMCurrentDefinitionSuffix, live},
+			{"configured_for", model.VMSavedDefinitionSuffix, saved},
+		} {
+			for _, id := range view.networks {
+				g.Edges = append(g.Edges, model.Edge{From: "vm", To: id, Relation: view.relation, Confidence: "observed",
+					Evidence: []model.Evidence{{Source: model.LibvirtDefinitionSource, Detail: "Configured host bridge" + view.suffix, ObservedAt: when}}})
+			}
+		}
+		return g
+	}
+	plan := func(g model.Graph, catalog Catalog) Plan {
+		report, err := analysis.AnalyzeAt(g, "vm", "failure", now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return Build(g, report, catalog, now)
+	}
+	both := []string{"bridge-a", "bridge-b"}
+	legacy := fmt.Sprintf("%x", sha256.Sum256([]byte(`{"Version":2,"Selected":"vm","Relations":[{"From":"vm","To":"bridge-a","Relation":"network_membership"},{"From":"vm","To":"bridge-b","Relation":"network_membership"}]}`)))
+	catalog := catalogForScope(legacy, now)
+	matching := build("running", "complete", both, both)
+	stopped := build("shut off", "", nil, both)
+	for _, g := range []model.Graph{matching, stopped} {
+		if same := plan(g, catalog); same.ScopeID != legacy || same.Readiness != "verified_restore" {
+			t.Fatalf("existing matching VM network catalog lost compatibility: %+v", same)
+		}
+	}
+	seen := make(map[string]bool)
+	for _, saved := range [][]string{{"bridge-a"}, {"bridge-b"}, nil} {
+		g := build("running", "complete", both, saved)
+		changed := plan(g, catalog)
+		if changed.ScopeID == legacy || seen[changed.ScopeID] || changed.Readiness != "unknown" || !slices.Equal(changed.Prerequisites, both) {
+			t.Fatalf("divergent next-start connections reused an old scope: %+v", changed)
+		}
+		seen[changed.ScopeID] = true
+		slices.Reverse(g.Edges)
+		if same := plan(g, catalogForScope(changed.ScopeID, now)); same.ScopeID != changed.ScopeID || same.Readiness != "verified_restore" {
+			t.Fatalf("reordered evidence changed the new exact scope: %+v", same)
+		}
+	}
+}
+
 func TestVMDiskScopeIncludesNextStartMappingsAndGatesMissingDefinitions(t *testing.T) {
 	now := time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC)
 	observedAt := now.Add(-time.Minute).Format(time.RFC3339)

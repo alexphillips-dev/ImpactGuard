@@ -82,6 +82,7 @@
 - [x] Distinguish explicit VM Manager disablement, local service failures, timeouts, and a successfully enumerated empty inventory.
 - [x] Re-inspect VM definitions identified by libvirt events, with full inspection on insufficient evidence.
 - [x] Reconcile live-only VM device changes and limit history comparisons to shared definition evidence.
+- [x] Distinguish saved assignments from live dependencies when a VM changes state during inspection.
 - [x] Record live and next-start dependencies for running persistent VMs and keep the roles distinct in maintenance and history.
 - **Accept:** fixture VM vdisk on cache_apps is found; VM under `/mnt/user/domains` remains ambiguous pending share resolution.
 
@@ -182,6 +183,7 @@
 - [x] CLI catalog matches exact artifact SHA-256, dependency scope, location, timestamps, and successful drill results.
 - [x] Require current scoped inventory and bind the versioned recovery scope to recorded mount configuration and start-network prerequisites.
 - [x] Bind VM restore validation to the saved next-start disk configuration when it differs from the active definition.
+- [x] Bind VM restore validation to the saved network assignments when they differ from the live attachments.
 - **Accept:** backup exists but not tested → `backup_present_unverified`, not `verified_restore`.
 
 ### IG-018 — Guided recovery plans and safe approval model

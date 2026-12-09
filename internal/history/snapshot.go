@@ -4,7 +4,6 @@ package history
 import (
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"maps"
 
@@ -26,12 +25,12 @@ func Canonical(g model.Graph) (model.Graph, []byte, error) {
 	g.Coverage = append([]model.Coverage{}, g.Coverage...)
 	g.Warnings = append([]string(nil), g.Warnings...)
 	g.Normalize()
-	encoded, err := json.Marshal(g)
+	encoded, err := graph.MarshalNormalized(g)
+	if errors.Is(err, graph.ErrNormalizedTooLarge) {
+		return model.Graph{}, nil, ErrTooLarge
+	}
 	if err != nil {
 		return model.Graph{}, nil, err
-	}
-	if len(encoded) > graph.MaxBytes {
-		return model.Graph{}, nil, ErrTooLarge
 	}
 	return g, encoded, nil
 }

@@ -40,6 +40,7 @@ jobs:
           schema_python="$RUNNER_TEMP/impactguard-schema/bin/python"
           "$schema_python" -m pip install 'jsonschema==4.26.0' 'rfc3339-validator==0.1.4'
           "$schema_python" scripts/check-graph-schema.py
+          "$schema_python" -B scripts/test_graph_schema.py
           go run ./cmd/impactguard web-query diagnostics "" < fixtures/homelab.json | "$schema_python" scripts/check-diagnostics-schema.py --wire
       - name: Static JS syntax
         run: node --check internal/server/static/app.js

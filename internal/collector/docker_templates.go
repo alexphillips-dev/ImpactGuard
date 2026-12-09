@@ -238,7 +238,8 @@ func collectDockerTemplates(ctx context.Context, docker model.Graph, templates [
 		}
 	}
 	allInstalled := map[string]model.Node{}
-	networkIndex := dockerTemplateNetworkIndex{ids: map[string]string{}, names: map[string]int{}}
+	missingNetworks := map[string]model.Node{}
+	networkIndex := dockerTemplateNetworkIndex{ids: map[string]string{}, names: map[string]string{}}
 	if dockerFresh {
 		for _, node := range docker.Nodes {
 			allInstalled[node.ID] = node
@@ -250,8 +251,16 @@ func collectDockerTemplates(ctx context.Context, docker model.Graph, templates [
 				node.Attributes[model.DockerNetworkInventoryAttribute] == "present" {
 				if id, ok := strings.CutPrefix(node.ID, "docker-network:"); ok && dockerNetworkID.MatchString(id) {
 					networkIndex.ids[id] = node.Name
-					networkIndex.names[node.Name]++
+					if _, duplicate := networkIndex.names[node.Name]; duplicate {
+						networkIndex.names[node.Name] = ""
+					} else {
+						networkIndex.names[node.Name] = id
+					}
 				}
+			}
+			if node.Kind == "network" && node.Attributes["namespace"] == "docker" &&
+				node.Attributes[model.DockerNetworkInventoryAttribute] == "missing" {
+				missingNetworks[node.ID] = node
 			}
 		}
 	}
@@ -337,9 +346,13 @@ func collectDockerTemplates(ctx context.Context, docker model.Graph, templates [
 			}, fmt.Sprintf("Saved bind mount %s (read only: %t)", bind.Destination, bind.ReadOnly))
 		}
 		for _, name := range t.networks {
+			attrs := map[string]string{"namespace": "docker-template"}
+			if resolved, _ := networkIndex.listedReference(name, missingNetworks); resolved != "" && strings.HasPrefix(resolved, name) {
+				attrs[model.DockerTemplateNetworkTargetAttribute] = "docker-network:" + resolved
+			}
 			add(model.Node{
 				ID: model.StableID("docker-template-network", name), Kind: "network", Name: name,
-				Attributes: map[string]string{"namespace": "docker-template"},
+				Attributes: attrs,
 			}, "Saved Docker network assignment.")
 		}
 	}
@@ -360,11 +373,39 @@ func collectDockerTemplates(ctx context.Context, docker model.Graph, templates [
 
 type dockerTemplateNetworkIndex struct {
 	ids   map[string]string
-	names map[string]int
+	names map[string]string
 }
 
 // Docker tries an exact ID, an exact name, then a unique ID prefix. Only
 // a valid Engine-wide network listing can establish absence or uniqueness.
+func (index dockerTemplateNetworkIndex) listedReference(ref string, recorded map[string]model.Node) (string, bool) {
+	switch ref {
+	case "bridge", "host", "none":
+		return index.names[ref], true
+	}
+	if _, exact := index.ids[ref]; exact {
+		return ref, true
+	}
+	if id, exists := index.names[ref]; exists {
+		return id, id != ""
+	}
+	for id, node := range recorded {
+		if node.Attributes[model.DockerNetworkInventoryAttribute] == "missing" && strings.HasPrefix(id, "docker-network:"+ref) {
+			return "", false
+		}
+	}
+	var match string
+	for id := range index.ids {
+		if strings.HasPrefix(id, ref) {
+			if match != "" {
+				return "", false
+			}
+			match = id
+		}
+	}
+	return match, true
+}
+
 func (index dockerTemplateNetworkIndex) canonical(ref string, connections map[string]model.Node) (string, bool) {
 	switch ref {
 	case "bridge", "host", "none":
@@ -373,28 +414,11 @@ func (index dockerTemplateNetworkIndex) canonical(ref string, connections map[st
 	if ref == "" || strings.HasPrefix(ref, "container:") {
 		return ref, true
 	}
-	if name, exact := index.ids[ref]; exact {
-		return name, index.names[name] == 1
-	}
-	if count := index.names[ref]; count > 0 {
-		return ref, count == 1
-	}
-	for id, node := range connections {
-		if node.Attributes[model.DockerNetworkInventoryAttribute] == "missing" && strings.HasPrefix(id, "docker-network:"+ref) {
-			return ref, false
-		}
-	}
-	var name string
-	for id, candidate := range index.ids {
-		if strings.HasPrefix(id, ref) {
-			if name != "" {
-				return ref, false
-			}
-			name = candidate
-		}
-	}
-	if name != "" {
-		return name, index.names[name] == 1
+	if id, known := index.listedReference(ref, connections); !known {
+		return ref, false
+	} else if id != "" {
+		name := index.ids[id]
+		return name, index.names[name] != ""
 	}
 	// Container inspection can identify an exact network ID but cannot
 	// establish whether an ID prefix or an unobserved exact name wins.

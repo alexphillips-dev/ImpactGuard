@@ -385,15 +385,29 @@ func refreshInventoryScoped(parent context.Context, dir string, providers invent
 		return 503, captureUnavailable
 	}
 	outcome = snapshotOutcome(snapshot)
+	var receiptErr error
 	if storageProof.ObservedAt != "" {
-		publishStorageObservation(dir, snapshot, storageProof, gate.sampleMount, gate.readMover)
+		receiptErr = publishStorageObservation(dir, snapshot, storageProof, gate.sampleMount, gate.readMover)
 	}
 	completeCaptureMeasurements(measurements, scope, snapshot.Coverage)
-	if _, err := history.NewStore(filepath.Join(dir, "history")).Save(snapshot); err != nil {
+	_, historyErr := history.NewStore(filepath.Join(dir, "history")).Save(snapshot)
+	if historyErr != nil {
 		historyOutcome = "failed"
+	} else {
+		historyOutcome = "saved"
+	}
+	// A late change can reject the receipt after the snapshot was committed.
+	// Keep the capture history, but do not report a verified placement recheck.
+	if selected.ID != "" && (receiptErr != nil || storageProof.ObservedAt == "") {
+		outcome = "failed"
+		if errors.Is(receiptErr, errStorageChanging) {
+			return 409, recheckStorageChanging
+		}
+		return 409, recheckPlacementUnavailable
+	}
+	if historyErr != nil {
 		return 200, `{"status":"ok","warning":"Inventory refreshed. The history copy could not be saved."}`
 	}
-	historyOutcome = "saved"
 	return 200, `{"status":"ok"}`
 }
 

@@ -72,11 +72,15 @@ func Diff(before, after model.Graph) (Report, error) {
 		BaseSnapshotID: ID(oldJSON), SnapshotID: ID(newJSON),
 		Resources: []ResourceChange{}, Dependencies: []DependencyChange{}, Warnings: []string{},
 	}
-	before, after, incomparableVMs := comparableVMDefinitions(before, after)
+	before, after, comparableVMs, incomparableVMs := comparableVMDefinitions(before, after)
 	canRemove := before.Origin == after.Origin && !incomplete(before.Coverage) && !incomplete(after.Coverage) &&
 		maps.Equal(sourceNames(before), sourceNames(after))
 	currentDockerCoverage := dockerCoverageComplete(before) && dockerCoverageComplete(after)
+	if !completeLibvirtAtCapture(before) || !completeLibvirtAtCapture(after) {
+		comparableVMs = nil
+	}
 	networkInventoryLost, priorAliases := compareDockerNetworkInventory(before, after)
+	before, after = normalizePriorSavedNetworkAliases(before, after), normalizePriorSavedNetworkAliases(after, before)
 	pathAliases := compareStoragePathAliases(before, after)
 	suppressedAttributes := false
 	oldTopology, newTopology := storageTopology(before), storageTopology(after)
@@ -123,7 +127,7 @@ func Diff(before, after model.Graph) (Report, error) {
 	}
 	sort.Slice(report.Resources, func(i, j int) bool { return report.Resources[i].ID < report.Resources[j].ID })
 	diffDependencies(&report, before, after, oldNodes, newNodes, canRemove, currentDockerCoverage, networkInventoryLost,
-		priorAliases, pathAliases, addedMembers, removedMembers)
+		priorAliases, pathAliases, addedMembers, removedMembers, comparableVMs)
 	if report.SuppressedRemovedResources > 0 || report.SuppressedRemovedDependencies > 0 || suppressedAttributes {
 		report.Warnings = append(report.Warnings, "Some missing observations lack current, comparable source coverage. Their removal could not be verified.")
 	}
@@ -214,14 +218,17 @@ type dependencyFacts struct {
 
 func diffDependencies(report *Report, before, after model.Graph, oldNodes, newNodes map[string]model.Node,
 	canRemove, currentDockerCoverage, networkInventoryLost bool, priorAliases, pathAliases map[string]string, addedMembers, removedMembers membershipChanges,
+	comparableVMs map[string]vmProjection,
 ) {
 	old, current := configurationEdges(before, pathAliases), configurationEdges(after, nil)
 	for key, previous := range old {
 		present, exists := current[key]
 		change := DependencyChange{From: key.from, To: key.to, Relation: key.relation, Confidence: key.confidence, Before: &previous.edge}
+		vmVerified := comparableVMs[key.from] != legacyVMProjection &&
+			verifiedVMRemoval(key, previous, current, oldNodes, newNodes, comparableVMs[key.from])
 		if !exists {
 			dockerVerified := currentDockerCoverage && verifiedDockerRemoval(key, previous, current, oldNodes, newNodes)
-			verified := canRemove || dockerVerified
+			verified := canRemove || dockerVerified || vmVerified
 			_, workloadStillPresent := newNodes[key.from]
 			if networkInventoryLost && dockerNetworkNode(oldNodes[key.to]) && (workloadStillPresent || !dockerVerified) {
 				verified = false
@@ -237,7 +244,7 @@ func diffDependencies(report *Report, before, after model.Graph, oldNodes, newNo
 			}
 			continue
 		}
-		canRemoveFacts := canRemove || currentDockerCoverage && key.relation == "mounts" &&
+		canRemoveFacts := canRemove || vmVerified || currentDockerCoverage && key.relation == "mounts" &&
 			verifiedDockerRemoval(key, previous, current, oldNodes, newNodes)
 		if changedFacts(previous.facts, present.facts, canRemoveFacts) {
 			change.Change = "modified"

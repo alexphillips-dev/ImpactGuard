@@ -126,6 +126,12 @@ func collectStorageWithPathRecheck(ctx context.Context, paths []model.Node, prio
 	g := model.Graph{SchemaVersion: "1.0", CollectedAt: now, Origin: "unraid-storage"}
 	nodes := map[string]model.Node{}
 	disks, disksWarning := readStorageINI(ctx, read, unraidDisksFile, diskStateFields)
+	if disksWarning == "" && len(disks) == 0 {
+		// Even an array with no assigned storage has native inventory
+		// records such as boot devices. A blank disk census cannot establish
+		// that the prior disks or pools disappeared.
+		disksWarning = "partial"
+	}
 	volumes := map[string]storageVolume{}
 	for section, fields := range disks {
 		switch fields["type"] {
