@@ -2,6 +2,12 @@ import {locale} from './i18n.js';
 
 const laneGap = 56;
 const rowHeight = 68;
+const denseLayerSize = 10;
+const groupGap = 14;
+const hubColumnGap = 20;
+const layoutPadding = 28;
+const anchorY = 128;
+const layoutAspectRatio = 1.6;
 export const minCardWidth = 174;
 export const cardHeight = 49;
 
@@ -229,7 +235,153 @@ export function groupRelationships(projection, selected) {
   return groups;
 }
 
-export function layoutMap(nodes, slots, widths) {
+export function isDirectHub(nodes, edges, selected) {
+  if (nodes.size <= denseLayerSize + 1 || !nodes.has(selected)) return false;
+  const neighbors = new Set();
+  for (const {from, to} of edges) {
+    if (from !== selected && to !== selected) return false;
+    const neighbor = from === selected ? to : from;
+    if (neighbor !== selected && nodes.has(neighbor)) neighbors.add(neighbor);
+  }
+  return neighbors.size === nodes.size - 1;
+}
+
+function kindOrder(a, b) {
+  return names.compare(a.node.kind, b.node.kind) || compareNodes(a.node, b.node);
+}
+
+function measureBank(cards, horizontal) {
+  const offsets = [];
+  let span = 0;
+  let width = minCardWidth;
+  for (const [index, card] of cards.entries()) {
+    if (index) {
+      span += horizontal ? hubColumnGap : rowHeight - cardHeight;
+      if (cards[index - 1].node.kind !== card.node.kind) span += groupGap;
+    }
+    offsets.push(span);
+    span += horizontal ? card.width : cardHeight;
+    width = Math.max(width, card.width);
+  }
+  return {cards, offsets, span, width};
+}
+
+function denseBounds(positions) {
+  let left = Infinity;
+  let right = -Infinity;
+  let top = Infinity;
+  let bottom = -Infinity;
+  for (const {x, y, width} of positions.values()) {
+    left = Math.min(left, x);
+    right = Math.max(right, x + width);
+    top = Math.min(top, y - cardHeight / 2);
+    bottom = Math.max(bottom, y + cardHeight / 2);
+  }
+  return {positions, dense: true, left: left - layoutPadding, top: top - layoutPadding,
+    width: right - left + layoutPadding * 2, height: bottom - top + layoutPadding * 2};
+}
+
+function fitSize({width, height}) {
+  return Math.max(height, width / layoutAspectRatio);
+}
+
+function layoutHub(anchor, cards) {
+  cards.sort(kindOrder);
+  const crossCounts = new Set([1, 2, ...[0.1, 0.125, 0.15, 0.175, 0.2, 0.225, 0.25].map(share => Math.round(cards.length * share))]);
+  let best;
+  for (const topCount of crossCounts) {
+    const leftCount = Math.floor((cards.length - topCount * 2) / 2);
+    const rightStart = leftCount + topCount;
+    // Walk around the anchor so any type that spans banks stays together.
+    const left = measureBank(cards.slice(0, leftCount).reverse(), false);
+    const top = measureBank(cards.slice(leftCount, rightStart), true);
+    const right = measureBank(cards.slice(rightStart, -topCount), false);
+    const bottom = measureBank(cards.slice(-topCount).reverse(), true);
+    const centreWidth = Math.max(anchor.width, top.span, bottom.span);
+    const centreHeight = Math.max(cardHeight, left.span, right.span);
+    const width = centreWidth + left.width + right.width + laneGap * 2;
+    const height = centreHeight + (cardHeight + laneGap) * 2;
+    const score = fitSize({width, height});
+    if (!best || score < best.score) best = {left, top, right, bottom, centreWidth, centreHeight, score};
+  }
+
+  const positions = new Map([[anchor.id, {x: -anchor.width / 2, y: anchorY, width: anchor.width, layer: 0}]]);
+  for (const side of ['left', 'top', 'right', 'bottom']) {
+    const {cards, offsets, span} = best[side];
+    const horizontal = side === 'top' || side === 'bottom';
+    for (const [index, {id, layer, width}] of cards.entries()) {
+      const x = horizontal ? offsets[index] - span / 2
+        : side === 'left' ? -best.centreWidth / 2 - laneGap - width : best.centreWidth / 2 + laneGap;
+      const y = horizontal ? anchorY + (side === 'top' ? -1 : 1) * (best.centreHeight / 2 + laneGap + cardHeight / 2)
+        : anchorY + offsets[index] + (cardHeight - span) / 2;
+      const port = cards.length > 1 ? 0.7 * (index / (cards.length - 1) - 0.5) : 0;
+      positions.set(id, {x, y, width, layer, side, port});
+    }
+  }
+  return denseBounds(positions);
+}
+
+function layoutDenseLayers(layers) {
+  const positions = new Map();
+  const widestLayer = Math.max(...[...layers.values()].map(cards => cards.length));
+  const rowLimit = Math.max(5, Math.ceil(Math.sqrt(widestLayer * 1.8)));
+  const center = layers.get(0) ?? [];
+  const anchorWidth = center[0]?.width ?? minCardWidth;
+  for (const [offset, {id, width}] of center.entries()) {
+    positions.set(id, {x: -width / 2, y: anchorY + offset * rowHeight, width, layer: 0});
+  }
+  for (const direction of [-1, 1]) {
+    const laneOrder = [...layers.keys()].filter(layer => Math.sign(layer) === direction)
+      .sort((a, b) => Math.abs(a) - Math.abs(b));
+    let outer = anchorWidth / 2;
+    for (const layer of laneOrder) {
+      const cards = layers.get(layer).sort(kindOrder);
+      for (let start = 0; start < cards.length; start += rowLimit) {
+        const column = measureBank(cards.slice(start, start + rowLimit), false);
+        const near = outer + laneGap;
+        const far = near + column.width;
+        for (const [index, {id, width}] of column.cards.entries()) {
+          const x = direction < 0 ? -near - width : near;
+          const y = anchorY + column.offsets[index] + (cardHeight - column.span) / 2;
+          positions.set(id, {x, y, width, layer});
+        }
+        outer = far;
+      }
+    }
+  }
+  return denseBounds(positions);
+}
+
+export function layoutMap(nodes, slots, widths, {hub = false} = {}) {
+  if (nodes.size > denseLayerSize + 1) {
+    const layers = new Map();
+    for (const [id, {node, layer}] of nodes) {
+      if (!layers.has(layer)) layers.set(layer, []);
+      layers.get(layer).push({id, node, layer, width: widths.get(id)});
+    }
+    if (hub || [...layers.values()].some(cards => cards.length > denseLayerSize)) {
+      // Prefer the shorter arrangement as long as unbroken labels still fit
+      // at least as well as they would in a single column per layer.
+      const stackedFit = fitSize(layoutStacked(nodes, new Map(), widths));
+      if (hub && layers.get(0)?.length === 1) {
+        const spread = layoutHub(layers.get(0)[0], [...layers.values()].flat().filter(card => card.layer !== 0));
+        if (fitSize(spread) <= stackedFit) {
+          slots.clear();
+          return spread;
+        }
+      }
+      const wrapped = layoutDenseLayers(layers);
+      if (fitSize(wrapped) <= stackedFit) {
+        slots.clear();
+        return wrapped;
+      }
+    }
+  }
+
+  return layoutStacked(nodes, slots, widths);
+}
+
+function layoutStacked(nodes, slots, widths) {
   const used = new Map();
   for (const [id, {layer}] of nodes) {
     const existing = slots.get(id);
@@ -252,7 +404,7 @@ export function layoutMap(nodes, slots, widths) {
     }
     slots.set(id, {layer, row});
     const width = widths.get(id);
-    const y = (layer === 0 ? 128 : 82) + row * rowHeight;
+    const y = (layer === 0 ? anchorY : 82) + row * rowHeight;
     positions.set(id, {x: 0, y, width, layer});
     laneWidths.set(layer, Math.max(laneWidths.get(layer) ?? minCardWidth, width));
     firstLayer = Math.min(firstLayer, layer);
@@ -282,6 +434,7 @@ export function layoutMap(nodes, slots, widths) {
   return {
     positions,
     left: left - laneGap / 2,
+    top: 0,
     width: right - left + laneGap,
     height,
   };

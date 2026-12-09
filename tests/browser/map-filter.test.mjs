@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {indexGraph} from '../../internal/server/static/explorer.js';
-import {edgeKey, exactEdgeIndex, groupNetworkConnections, groupRelationships, networkLinkRoles, projectMap} from '../../internal/server/static/map-model.js';
+import {cardHeight, edgeKey, exactEdgeIndex, groupNetworkConnections, groupRelationships, isDirectHub, layoutMap,
+  networkLinkRoles, projectMap} from '../../internal/server/static/map-model.js';
 
 function node(id, kind) {
   return {id, name: id, kind};
@@ -17,6 +18,71 @@ function project(graph, {anchor = 'app', filter = {}, trace, hide} = {}) {
 }
 
 const hideInferredDisks = (kind, confidence) => kind === 'disk' && confidence === 'inferred';
+
+test('dense hub placement is deterministic, groups by type and fits every full-width card', () => {
+  const anchor = node('pool', 'pool');
+  const members = Array.from({length: 54}, (_, i) => node(`node-${i}`, ['disk', 'share', 'storage_path'][i % 3]));
+  const graph = {nodes: [anchor, ...members], edges: members.map(member => edge(member.id, anchor.id))};
+  const projection = project(graph, {anchor: anchor.id});
+  const {nodes} = projection;
+  const widths = new Map(graph.nodes.map((node, i) => [node.id, i % 9 === 0 ? 350 : 174]));
+  assert.equal(isDirectHub(nodes, graph.edges, anchor.id), true);
+  assert.equal(isDirectHub(nodes, graph.edges.slice(1), anchor.id), false);
+  assert.equal(isDirectHub(nodes, [...graph.edges, edge(members[0].id, members[1].id)], anchor.id), false);
+  const layout = layoutMap(nodes, new Map(), widths, {hub: true});
+  const reordered = layoutMap(new Map([...nodes].reverse()), new Map(), widths, {hub: true});
+  assert.deepEqual(reordered, layout);
+  assert.ok(layout.dense && layout.positions.size === nodes.size);
+  assert.deepEqual(new Set(members.map(member => layout.positions.get(member.id).side)), new Set(['left', 'right', 'top', 'bottom']));
+  const ordered = [...layout.positions].slice(1).flatMap(([id, position]) => [[nodes.get(id).node.kind, position]]);
+  for (let i = 0; i < ordered.length; i++) {
+    const [kind, a] = ordered[i];
+    if (i && a.side === ordered[i - 1][1].side && kind !== ordered[i - 1][0]) {
+      const b = ordered[i - 1][1];
+      const separatingGap = a.side === 'top' || a.side === 'bottom' ? a.x - (b.x + b.width) : a.y - b.y - cardHeight;
+      assert.ok(separatingGap >= 30);
+    }
+    assert.ok(a.x >= layout.left && a.x + a.width <= layout.left + layout.width);
+    assert.ok(a.y - cardHeight / 2 >= layout.top && a.y + cardHeight / 2 <= layout.top + layout.height);
+    for (const b of layout.positions.values()) {
+      if (a === b) continue;
+      assert.ok(a.x + a.width <= b.x || b.x + b.width <= a.x || Math.abs(a.y - b.y) >= cardHeight);
+    }
+  }
+  assert.ok(layout.height < 0.6 * members.length * 68);
+});
+
+test('dense indirect layers wrap into centered columns in signed depth order', () => {
+  const selected = node('pool', 'pool');
+  const disk = node('disk', 'disk');
+  const paths = Array.from({length: 27}, (_, i) => node(`path-${i}`, 'storage_path'));
+  const clients = paths.map((_, i) => node(`client-${i}`, 'container'));
+  const graph = {nodes: [selected, disk, ...paths, ...clients], edges: [edge(selected.id, disk.id),
+    ...paths.flatMap((path, i) => [edge(path.id, selected.id), edge(clients[i].id, path.id)])]};
+  const {nodes} = project(graph, {anchor: selected.id});
+  const widths = new Map(graph.nodes.map(node => [node.id, 174]));
+  const layout = layoutMap(nodes, new Map(), widths);
+  const positions = items => items.map(({id}) => layout.positions.get(id));
+  assert.ok(layout.dense);
+  assert.equal(layout.positions.size, graph.nodes.length);
+  assert.ok(new Set(positions(paths).map(({x}) => x)).size > 1);
+  assert.ok(Math.max(...positions(clients).map(({x, width}) => x + width)) < Math.min(...positions(paths).map(({x}) => x)));
+  assert.ok(layout.positions.get(disk.id).x > layout.positions.get(selected.id).x);
+  assert.ok(positions(paths).some(({y}) => y < layout.positions.get(selected.id).y));
+  assert.ok(positions(paths).some(({y}) => y > layout.positions.get(selected.id).y));
+});
+
+test('very wide labels keep their one-line widths without making Fit worse', () => {
+  const anchor = node('pool', 'pool');
+  const paths = Array.from({length: 48}, (_, i) => node(`path-${i}`, 'storage_path'));
+  const graph = {nodes: [anchor, ...paths], edges: paths.map(path => edge(path.id, anchor.id))};
+  const {nodes} = project(graph, {anchor: anchor.id});
+  const widths = new Map(graph.nodes.map(node => [node.id, node === anchor ? 174 : 4200]));
+  const layout = layoutMap(nodes, new Map(), widths, {hub: true});
+  assert.equal(layout.positions.size, graph.nodes.length);
+  assert.ok(paths.every(path => layout.positions.get(path.id).width === 4200));
+  assert.ok(layout.width < 5000, 'Wide labels should share horizontal space');
+});
 
 test('inferred disks and their disconnected branches are hidden while verified routes survive', () => {
   const graph = {

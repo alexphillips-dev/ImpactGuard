@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026.12.09.13 — Group crowded dependency diagrams
+
+Busy hubs arrange connected resources by type around the selected component. Deeper maps wrap wide layers into shorter columns, and PDF overviews use the same grouped layout. See the [release notes](docs/releases/2026.12.09.13.md).
+
 ## 2026.12.09.12 — Reconcile verified resource identities
 
 Select one verified Docker network and see its live, configured, saved, and unconfirmed connections. Matched templates appear on their installed containers, and exact local path references share one card. See the [release notes](docs/releases/2026.12.09.12.md).

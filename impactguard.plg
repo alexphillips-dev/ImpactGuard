@@ -1,6 +1,13 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<PLUGIN name="impactguard" author="alexphillips-dev" version="2026.12.09.12" launch="ImpactGuard" icon="impactguard.png" min="7.2.9" pluginURL="https://raw.githubusercontent.com/alexphillips-dev/ImpactGuard/dev/impactguard.plg" support="https://github.com/alexphillips-dev/ImpactGuard">
+<PLUGIN name="impactguard" author="alexphillips-dev" version="2026.12.09.13" launch="ImpactGuard" icon="impactguard.png" min="7.2.9" pluginURL="https://raw.githubusercontent.com/alexphillips-dev/ImpactGuard/dev/impactguard.plg" support="https://github.com/alexphillips-dev/ImpactGuard">
   <CHANGES>
+### 2026.12.09.13
+- Select a busy resource such as a Docker network or a storage pool to see matching resource types grouped around it. Large direct groups can use all four sides of the selected card, and crowded layers in deeper maps wrap into shorter columns.
+- Connections spread across the selected card’s edges. Each component and relationship remains individually selectable, including in Maintenance Planner. Filters compact the layout to the visible resources.
+- The full-map PDF overview uses the same grouped layout. Current-viewport PDFs capture the arrangement shown in the browser.
+
+In Unraid, choose **Plugins → Check for Updates**, update ImpactGuard, and hard-refresh the WebGUI. Open **Dependency Map → Diagram** and select a busy network or pool.
+
 ### 2026.12.09.12
 - Docker’s read-only network inventory now reconciles references to the same verified network. Select one Docker bridge to see its live attachments, stored assignments, saved templates, and references to absent network IDs.
 - Diagram, List, Planner, and PDF reports preserve the different network connection types and their source evidence. Docker and VM networks with the same name have distinct labels.
@@ -64,14 +71,6 @@ In Unraid, choose **Plugins → Check for Updates**, update ImpactGuard, and har
 - Jump directly to a section with PDF bookmarks or find a component or path in the searchable report text. The download is generated in the browser and includes the names and paths displayed in the view.
 
 In Unraid, choose **Plugins → Check for Updates**, update ImpactGuard, and hard-refresh the WebGUI. Open **Dependency Map** or **Planner** and choose **Download PDF**.
-
-### 2026.12.09.02
-- Add ordered maintenance steps and compare two plans on the same capture. Select a step to see its diagram, preflight checks, and restart blockers.
-- See the dependency chain and the recorded evidence behind affected components. Recheck a selected user-share path in Unraid and review the newer capture before applying it to the plan.
-- Simulate a pool disk replacement, a second failure while redundancy is reduced, and a completed rebuild. Forecasts depend on current, supported ZFS or Btrfs topology.
-- Simulations are read-only. File placement and pool health help establish storage access. Application health requires separate evidence.
-
-In Unraid, choose **Plugins → Check for Updates**, update ImpactGuard, and hard-refresh the WebGUI. In **Planner**, try a disk failure, inspect a marked connection, and add steps to compare two plans.
   </CHANGES>
 
   <FILE Run="/bin/bash">
@@ -92,7 +91,7 @@ for path in /boot/config/plugins/impactguard /usr/local/libexec/impactguard "$we
         exit 1
     fi
 done
-archive=/boot/config/plugins/impactguard/impactguard-2026.12.09.12-x86_64-1.txz
+archive=/boot/config/plugins/impactguard/impactguard-2026.12.09.13-x86_64-1.txz
 if [[ -L $archive || ( -e $archive && ! -f $archive ) ]]; then
     printf '%s\n' 'ImpactGuard archive cache path is not an ordinary file.' >&2
     exit 1
@@ -100,9 +99,9 @@ fi
     ]]></INLINE>
   </FILE>
 
-  <FILE Name="/boot/config/plugins/impactguard/impactguard-2026.12.09.12-x86_64-1.txz">
-    <URL>https://raw.githubusercontent.com/alexphillips-dev/ImpactGuard/dev/archive/impactguard-2026.12.09.12-x86_64-1.txz</URL>
-    <SHA256>83f251d022397dd127124e809d75bf6496c396030205a3ee519602225b9e9327</SHA256>
+  <FILE Name="/boot/config/plugins/impactguard/impactguard-2026.12.09.13-x86_64-1.txz">
+    <URL>https://raw.githubusercontent.com/alexphillips-dev/ImpactGuard/dev/archive/impactguard-2026.12.09.13-x86_64-1.txz</URL>
+    <SHA256>28b7a6b946f18123290e4b8a1de7805425fa479cd0781c31c2144a2ec16bada7</SHA256>
   </FILE>
 
   <FILE Run="/bin/bash">
@@ -114,9 +113,9 @@ unset ROOT
 umask 077
 cache=/boot/config/plugins/impactguard
 runtime=/run/impactguard
-package=impactguard-2026.12.09.12-x86_64-1
+package=impactguard-2026.12.09.13-x86_64-1
 archive=$cache/$package.txz
-expected=83f251d022397dd127124e809d75bf6496c396030205a3ee519602225b9e9327
+expected=28b7a6b946f18123290e4b8a1de7805425fa479cd0781c31c2144a2ec16bada7
 trust_mode=unsigned
 release_signature=''
 release_key=$cache/release-trust.pem
@@ -334,7 +333,7 @@ set -euo pipefail
 export PATH=/usr/bin:/usr/sbin:/bin:/sbin
 unset ROOT
 umask 077
-package=impactguard-2026.12.09.12-x86_64-1
+package=impactguard-2026.12.09.13-x86_64-1
 cache=/boot/config/plugins/impactguard
 runtime=/run/impactguard
 record=/var/lib/pkgtools/packages/$package

@@ -2936,6 +2936,8 @@ test('hide results filters inferred disks across the diagram, list, and impact r
   const originalTotals = await textAt('.impact-metrics');
   assert.ok((await displayedTargets()).includes(possible.id));
   const sharePosition = await position(lastShare.id);
+  const pathPosition = await position(path.id);
+  const originalSeparation = Math.hypot(sharePosition[0] - pathPosition[0], sharePosition[1] - pathPosition[1]);
   const initialScale = await scale();
   await evaluate(`document.querySelector(${JSON.stringify(card(certain.id))}).dispatchEvent(
     new KeyboardEvent('keydown', {key: 'ArrowDown', bubbles: true, cancelable: true}))`);
@@ -2950,7 +2952,10 @@ test('hide results filters inferred disks across the diagram, list, and impact r
   assert.ok(!(await displayedTargets()).includes(possible.id));
   assert.ok((await displayedTargets()).includes(certain.id));
   assert.match(await textAt('#graph-scope'), /16 components hidden by filters/);
-  assert.ok((await position(lastShare.id))[1] < sharePosition[1] - 800, 'The remaining share should move up through the vacated rows');
+  const compactShare = await position(lastShare.id);
+  const compactPath = await position(path.id);
+  assert.ok(Math.hypot(compactShare[0] - compactPath[0], compactShare[1] - compactPath[1]) < originalSeparation,
+    'The remaining share should move closer to its related path after removing the intervening cards');
   assert.ok(await scale() > initialScale, 'The compact diagram should be fitted to the same viewport immediately');
   assert.deepEqual(await position(certain.id), movedPosition, 'Keep a card where the user moved it');
   assert.doesNotMatch(await textAt(rows), /Possible member/);
@@ -2988,6 +2993,147 @@ test('hide results filters inferred disks across the diagram, list, and impact r
     box.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true, cancelable: true}));
   }`);
   assert.equal(await evaluate("!document.querySelector('#result-filters').open && document.activeElement.matches('#result-filters summary')"), true);
+  assert.deepEqual(runtimeErrors, []);
+});
+
+test('dense diagrams group resource kinds around the selected component and preserve all connections', {timeout: 25_000}, async t => {
+  const network = {id: 'docker-network:dense', name: 'Dense fixture network', kind: 'network',
+    attributes: {namespace: 'docker', docker_network_inventory: 'present'}};
+  const members = Array.from({length: 48}, (_, index) => {
+    const kind = ['container', 'docker_template', 'container', 'container', 'vm'][index % 5];
+    return {id: `${kind}:member-${index}`, kind, name: `Fixture member ${index + 1}`};
+  });
+  const pathNodes = Array.from({length: 35}, (_, index) => ({id: `path:dense-${index}`, name: `/mnt/user/fixture/${index + 1}`,
+    kind: 'storage_path'}));
+  const disk = {id: 'disk:dense', name: 'Fixture member disk', kind: 'disk'};
+  const link = (from, to, relation, confidence = 'observed') => ({from: from.id, to: to.id, relation, confidence,
+    evidence: [{source: 'fixture collector', detail: `Evidence for ${from.name}`, observed_at: capture}]});
+  const networkEdges = members.map((node, index) => link(node, network, node.kind === 'container' ? 'attached_to' : 'configured_for',
+    index % 8 === 7 ? 'inferred' : 'observed'));
+  const graph = {...initialGraph, nodes: [network, first, disk, ...members, ...pathNodes],
+    edges: [...networkEdges, ...pathNodes.map(node => link(node, first, 'hosted_on')), link(first, disk, 'pool_member'),
+      link(pathNodes[0], pathNodes[1], 'requires', 'inferred')]};
+  const html = await readFile(new URL('index.html', assets), 'utf8');
+  const server = createServer(async (request, response) => {
+    const {pathname} = new URL(request.url, 'http://localhost');
+    if (pathname === '/') return response.writeHead(200, {'Content-Type': 'text/html'}).end(html);
+    if (pathname === '/api/v1/graph') return json(response, graph);
+    if (pathname === '/api/v1/status') return json(response, {freshness: 'fresh', coverage});
+    if (pathname === '/api/v1/impact') return json(response, {selected: network, impacts: []});
+    if (!(await serveBrowserAsset(pathname, response))) response.writeHead(404).end();
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => { server.close(); server.closeAllConnections(); });
+  const {cdp, evaluate, runtimeErrors} = await launchBrowser(t);
+  const query = selector => `document.querySelector(${JSON.stringify(selector)})`;
+  const click = selector => evaluate(`${query(selector)}.dispatchEvent(new MouseEvent('click', {bubbles: true}))`);
+  const choose = (selector, value) => evaluate(`{
+    const select = ${query(selector)};
+    select.value = ${JSON.stringify(value)};
+    select.dispatchEvent(new Event('change', {bubbles: true}));
+  }`);
+  const snapshot = () => evaluate(`{
+    const canvas = document.querySelector('#network-svg');
+    const plot = document.querySelector('#network-plot');
+    const cards = [...plot.querySelectorAll('.map-node')].map(node => ({
+      id: node.dataset.nodeId, kind: node.dataset.kind,
+      ...node.querySelector('.map-node-box').getBoundingClientRect().toJSON(),
+    }));
+    ({scale: plot.getCTM().a, canvas: canvas.getBoundingClientRect().toJSON(), cards,
+      edges: [...plot.querySelectorAll('.map-edge')].map(edge => [edge.dataset.edgeFrom, edge.dataset.edgeTo])});
+  }`);
+  const assertFits = ({canvas, cards}) => {
+    for (const [i, card] of cards.entries()) {
+      assert.ok(card.left >= canvas.left && card.right <= canvas.right && card.top >= canvas.top && card.bottom <= canvas.bottom,
+        `${card.id} should fit inside the canvas`);
+      assert.ok(cards.slice(i + 1).every(other => card.right <= other.left || card.left >= other.right
+        || card.bottom <= other.top || card.top >= other.bottom), `${card.id} should not overlap another card`);
+    }
+  };
+  const inspectEdge = id => `#network-plot .map-edge[data-edge-from="${id}"]`;
+  const pathData = id => evaluate(`${query(`${inspectEdge(id)} .edge-line`)}.getAttribute('d')`);
+
+  await cdp('Emulation.setDeviceMetricsOverride', {width: 1440, height: 1000, deviceScaleFactor: 1, mobile: false});
+  await cdp('Page.navigate', {url: `http://127.0.0.1:${server.address().port}/`});
+  await until(() => evaluate(`document.querySelectorAll('#component option').length === ${graph.nodes.length}`), 'Dense fixture did not load');
+  await choose('#component', network.id);
+  await click('[data-map-mode="diagram"]');
+  await evaluate("document.querySelector('#map-diagram').scrollIntoView({block: 'center'})");
+  await click('#map-fit');
+  const fitted = await snapshot();
+  assert.deepEqual(fitted.cards.map(card => card.id).sort(), [network.id, ...members.map(node => node.id)].sort());
+  assert.deepEqual(fitted.edges.sort(), networkEdges.map(({from, to}) => [from, to]).sort());
+  assertFits(fitted);
+  const anchor = fitted.cards.find(card => card.id === network.id);
+  assert.ok(fitted.cards.some(card => card.right < anchor.left), 'Expected cards to the left of the hub');
+  assert.ok(fitted.cards.some(card => card.left > anchor.right), 'Expected cards to the right of the hub');
+  assert.ok(fitted.cards.some(card => card.bottom < anchor.top), 'Expected cards above the hub');
+  assert.ok(fitted.cards.some(card => card.top > anchor.bottom), 'Expected cards below the hub');
+  assert.ok(fitted.scale > 0.25, `The dense hub should fit above 25% zoom (actual ${fitted.scale})`);
+  const intersections = await evaluate(`{
+    const boxes = ${JSON.stringify(fitted.cards)};
+    const collisions = [];
+    for (const edge of document.querySelectorAll('#network-plot .map-edge')) {
+      const line = edge.querySelector('.edge-line');
+      const matrix = line.getScreenCTM();
+      const length = line.getTotalLength();
+      const samples = Math.ceil(length * matrix.a / 2);
+      const unrelated = boxes.filter(card => card.id !== edge.dataset.edgeFrom && card.id !== edge.dataset.edgeTo);
+      for (let i = 1; i < samples; i++) {
+        const {x, y} = line.getPointAtLength(length * i / samples).matrixTransform(matrix);
+        const crossing = unrelated.find(card => x > card.left + 1 && x < card.right - 1 && y > card.top + 1 && y < card.bottom - 1);
+        if (crossing) {
+          collisions.push([edge.dataset.edgeFrom, edge.dataset.edgeTo, crossing.id]);
+          break;
+        }
+      }
+    }
+    collisions;
+  }`);
+  assert.deepEqual(intersections, [], 'A hub connection should not cross the interior of an unrelated card');
+
+  // A same-kind neighbor shares a row or column and is close enough to be in the same bank.
+  const neighbors = fitted.cards.filter(card => card.id !== network.id && fitted.cards.some(other => card !== other && card.kind === other.kind
+    && ((Math.abs(card.left - other.left) < 1 && Math.abs(card.top - other.top) < card.height * 2.3)
+      || (Math.abs(card.top - other.top) < 1 && Math.abs(card.left - other.left) < card.width * 2.3))));
+  assert.ok(neighbors.length >= members.length * 0.75, 'Most cards should have an adjacent card of the same resource kind');
+
+  const moved = fitted.cards.find(card => card.id !== network.id && card.right < anchor.left && Math.abs(card.top - anchor.top) < 100);
+  assert.ok(moved, 'Expected an accessible card in the left bank');
+  await click(inspectEdge(moved.id));
+  await until(() => evaluate("document.querySelector('#map-evidence').textContent.includes('Evidence for Fixture member')"),
+    'A dense-map relationship did not open its original evidence');
+  const before = await pathData(moved.id);
+  const start = {x: moved.left + moved.width / 2, y: moved.top + moved.height / 2};
+  const finish = {x: start.x + 24, y: start.y + 20};
+  await cdp('Input.dispatchMouseEvent', {type: 'mousePressed', ...start, button: 'left', buttons: 1, clickCount: 1});
+  await cdp('Input.dispatchMouseEvent', {type: 'mouseMoved', ...finish, button: 'left', buttons: 1});
+  await until(async () => await pathData(moved.id) !== before, 'Dragging a densely grouped card did not move its line');
+  await cdp('Input.dispatchMouseEvent', {type: 'mouseReleased', ...finish, button: 'left', buttons: 0, clickCount: 1});
+
+  await choose('#map-confidence', 'inferred');
+  const filtered = await snapshot();
+  assert.equal(filtered.cards.length, 7);
+  assert.equal(filtered.edges.length, 6);
+  await choose('#map-confidence', '');
+  assert.equal((await snapshot()).cards.length, fitted.cards.length);
+  await choose('#component', first.id);
+  await click('#map-fit');
+  const storage = await snapshot();
+  assert.equal(storage.cards.length, pathNodes.length + 2);
+  assert.equal(storage.edges.length, pathNodes.length + 2);
+  assertFits(storage);
+  assert.ok(new Set(storage.cards.filter(card => card.kind === 'storage_path').map(card => Math.round(card.left))).size > 1,
+    'A broad storage layer should use more than one column');
+  await click('#map-zoom-in');
+  await choose('#map-confidence', 'observed');
+  const refitted = await snapshot();
+  assert.equal(refitted.cards.length, storage.cards.length, 'Filtering the cross-link should keep every card');
+  assert.equal(refitted.edges.length, storage.edges.length - 1);
+  assertFits(refitted);
+  await click('#map-fit');
+  assert.deepEqual((await snapshot()).cards, refitted.cards, 'The switch from wrapped layers to a hub should automatically fit');
   assert.deepEqual(runtimeErrors, []);
 });
 
@@ -3663,7 +3809,7 @@ test('dependency map explores exact scenario paths and compares saved snapshots'
   assert.deepEqual(await diagramItems(), completeWideMap, 'Clearing the filters must restore all relationships without expanding branches');
   await cdp('Emulation.setDeviceMetricsOverride', {width: 1440, height: 320, deviceScaleFactor: 1, mobile: false});
   await click('#map-fit');
-  assert.ok(await state("document.querySelector('#network-plot').getCTM().a < 0.05"), 'Fit should zoom out below 5% for a tall topology');
+  assert.ok(await state("document.querySelector('#network-plot').getCTM().a > 0.05"), 'A wide topology should fit more legibly than the former single stack');
   assert.equal(await state(`{
     const canvas = document.querySelector('#network-svg').getBoundingClientRect();
     return [...document.querySelectorAll('#network-plot .map-node-box')].filter(card => {

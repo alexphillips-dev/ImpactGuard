@@ -3,7 +3,7 @@ import {componentName, coverageReasonLabel, coverageSourceLabel, coverageStateLa
 import {direction, locale, number, p, t} from './i18n.js';
 import {componentEvidenceFacts, dockerTemplateStatusLabel, isComparableDockerTemplate} from './map-evidence-facts.js';
 import {element, kindLabel} from './presentation.js';
-import {cardHeight, compareNodes, edgeKey, exactEdgeIndex, groupNetworkConnections, groupRelationships, layoutMap, liveNetworkIDs, minCardWidth, networkLinkRoles, projectMap} from './map-model.js';
+import {cardHeight, compareNodes, edgeKey, exactEdgeIndex, groupNetworkConnections, groupRelationships, isDirectHub, layoutMap, liveNetworkIDs, minCardWidth, networkLinkRoles, projectMap} from './map-model.js';
 import {createMapViewport, maxMapScale} from './map-viewport.js';
 import {pdfSectionBlocks, pdfSections} from './pdf-content.js';
 import {buildPDFGraph, capturePDFViewport} from './pdf-graph.js';
@@ -194,7 +194,12 @@ function connection(from, to, offset, broken = false) {
   const toRight = to.x + to.width;
   const fromCenter = from.x + from.width / 2;
   const toCenter = to.x + to.width / 2;
-  if (Math.max(to.x - fromRight, from.x - toRight) > arrowClearance) {
+  const peer = from.side ? from : to.side ? to : null;
+  const anchor = peer === from ? to : from;
+  const verticalSpace = Math.abs(to.y - from.y) > cardHeight + arrowClearance;
+  const verticalBank = verticalSpace && (peer?.side === 'top' && peer.y < anchor.y
+    || peer?.side === 'bottom' && peer.y > anchor.y);
+  if (!verticalBank && Math.max(to.x - fromRight, from.x - toRight) > arrowClearance) {
     const towardRight = to.x > from.x;
     const direction = towardRight ? 1 : -1;
     const start = towardRight ? fromRight : from.x;
@@ -202,19 +207,23 @@ function connection(from, to, offset, broken = false) {
     const tip = target - direction * arrowGap;
     const base = target - direction * arrowClearance;
     const middle = (start + base) / 2;
-    const y1 = from.y + offset;
-    const y2 = to.y + offset;
+    const port = peer?.side === 'left' || peer?.side === 'right' ? peer.port * cardHeight : 0;
+    const limit = cardHeight / 2 - 4;
+    const anchorOffset = Math.max(-limit, Math.min(limit, offset + port));
+    const y1 = from.y + (peer && anchor === from ? anchorOffset : offset);
+    const y2 = to.y + (peer && anchor === to ? anchorOffset : offset);
     return connectionPaths([tip, y2], [[base, y2], [middle, y2], [middle, y1], [start, y1]], broken);
   }
-  if (Math.abs(to.y - from.y) > cardHeight + arrowClearance) {
+  if (verticalSpace) {
     const direction = Math.sign(to.y - from.y);
     const start = from.y + direction * cardHeight / 2;
     const target = to.y - direction * cardHeight / 2;
     const tip = target - direction * arrowGap;
     const base = target - direction * arrowClearance;
     const middle = (start + base) / 2;
-    const x1 = fromCenter + offset;
-    const x2 = toCenter + offset;
+    const port = verticalBank ? peer.port * anchor.width : 0;
+    const x1 = fromCenter + offset + (anchor === from ? port : 0);
+    const x2 = toCenter + offset + (anchor === to ? port : 0);
     return connectionPaths([x2, tip], [[x2, base], [x2, middle], [x1, middle], [x1, start]], broken);
   }
 
@@ -910,7 +919,7 @@ export function createDependencyMap(root, {
   }
 
   function diagramBounds() {
-    const bounds = {left: layout.left, top: 0, right: layout.left + layout.width, bottom: layout.height};
+    const bounds = {left: layout.left, top: layout.top, right: layout.left + layout.width, bottom: layout.top + layout.height};
     for (const {x, y, width} of layout.positions.values()) {
       bounds.left = Math.min(bounds.left, x);
       bounds.right = Math.max(bounds.right, x + width);
@@ -955,7 +964,7 @@ export function createDependencyMap(root, {
     const content = document.createDocumentFragment();
     const labels = measureLabels(projection.nodes);
     const widths = new Map([...labels].map(([id, label]) => [id, label.cardWidth]));
-    layout = layoutMap(projection.nodes, slots, widths);
+    layout = layoutMap(projection.nodes, slots, widths, {hub: connectionView.hub});
     for (const [id, position] of layout.positions) Object.assign(position, movedCards.get(id));
     const pairs = new Map();
     for (const pair of connectionView.edges) {
@@ -1624,9 +1633,11 @@ export function createDependencyMap(root, {
     setVisibility();
     const filter = {confidence: confidence.value, relation: relation.value};
     const previousNodes = projection?.nodes;
+    const previousHub = connectionView?.hub;
     projection = projectMap(index, edges, selection, filter, activeTrace(), highlights, isResultHidden);
     connectionView = {...groupNetworkConnections(projection.edges, index.nodes, liveNetworks), reachable: projection.reachable};
-    const layoutChanged = reflow && previousNodes && (previousNodes.size !== projection.nodes.size
+    connectionView.hub = isDirectHub(projection.nodes, connectionView.byKey.values(), selection);
+    const layoutChanged = reflow && previousNodes && (previousHub !== connectionView.hub || previousNodes.size !== projection.nodes.size
       || [...projection.nodes].some(([id, {layer}]) => previousNodes.get(id)?.layer !== layer));
     if (layoutChanged) {
       slots.clear();

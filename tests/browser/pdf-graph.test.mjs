@@ -52,6 +52,56 @@ test('small graphs fit on one page and connect evidence references', () => {
   assert.ok(result[0].diagram.commands.some(cmd => cmd.type === 'text' && cmd.text === 'E1'));
 });
 
+test('dense hub overview fits connected resources on four sides and keeps the detail destinations', () => {
+  const selected = {id: 'N1', kind: 'pool', label: 'Pool alias', layer: 0};
+  const nodes = [selected, ...Array.from({length: 48}, (_, index) => ({
+    id: `N${index + 2}`, kind: index < 40 ? 'storage_path' : 'share',
+    label: `Resource alias ${index + 1}`, layer: -1,
+  }))];
+  const edges = nodes.slice(1).map((node, index) => ({
+    id: `E${index + 1}`, from: node.id, to: selected.id,
+    confidence: index < 40 ? 'observed' : 'inferred', ref: `E${index + 1}`,
+    target: `evidence-E${index + 1}`, state: index === 0 ? 'broken' : undefined,
+  }));
+  const [overview, ...detail] = buildPDFGraph({nodes, edges, selected: selected.id});
+  assert.equal(overview.nodeIDs.size, nodes.length);
+  assert.equal(overview.edgeIDs.size, edges.length);
+  assert.deepEqual(detail.flatMap(page => [...page.edgeIDs]), edges.map(edge => edge.id));
+  const {commands, width, height, marks} = overview.diagram;
+  const cards = commands.filter(command => command.type === 'rect' && command.stroke);
+  const [anchor] = cards;
+  assert.equal(cards.length, nodes.length);
+  for (const card of cards) {
+    assert.ok(card.x >= 0 && card.y >= 0 && card.x + card.width <= width && card.y + card.height <= height);
+  }
+
+  const destinations = new Set(detail.map(page => page.id));
+  assert.equal(marks.length, cards.length);
+  assert.ok(marks.every(mark => destinations.has(mark.target)));
+  const arrowheads = commands.filter(command => command.type === 'path' && command.fill
+    && command.points.map(point => point[0]).join('') === 'MLLZ');
+  assert.equal(arrowheads.length, edges.length);
+  const sides = new Map();
+  for (const {points: [[, baseX, baseY], [, tipX, tipY]]} of arrowheads) {
+    const horizontal = tipY > anchor.y && tipY < anchor.y + anchor.height;
+    const side = horizontal ? tipX < anchor.x ? 'left' : 'right' : tipY < anchor.y ? 'top' : 'bottom';
+    if (horizontal) {
+      assert.ok(Math.abs(tipX - (side === 'left' ? anchor.x : anchor.x + anchor.width)) < 3.01);
+      assert.equal(Math.sign(tipX - baseX), side === 'left' ? 1 : -1);
+    } else {
+      assert.ok(tipX > anchor.x && tipX < anchor.x + anchor.width);
+      assert.ok(Math.abs(tipY - (side === 'top' ? anchor.y : anchor.y + anchor.height)) < 3.01);
+      assert.equal(Math.sign(tipY - baseY), side === 'top' ? 1 : -1);
+    }
+    const ports = sides.get(side) ?? new Set();
+    ports.add(horizontal ? tipY : tipX);
+    sides.set(side, ports);
+  }
+  assert.deepEqual([...sides.keys()].sort(), ['bottom', 'left', 'right', 'top']);
+  assert.ok([...sides.values()].every(ports => ports.size > 1));
+  assert.equal(commands.filter(command => command.type === 'line' && command.stroke === '#9b332c').length, 2);
+});
+
 test('PDF overview and detail tiles distinguish grouped network roles and link to their evidence', () => {
   const nodes = [{id: 'N1', kind: 'network', label: 'Network alias', layer: 0}];
   const cases = [

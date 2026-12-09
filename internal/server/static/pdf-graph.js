@@ -1,4 +1,5 @@
 import {direction, t} from './i18n.js';
+import {isDirectHub, layoutMap} from './map-model.js';
 import {kindLabel} from './presentation.js';
 import {cropViewport, includeContent, kindColors, networkConnectorStyles, overlapsViewport, printColors, simulationColors} from './pdf-diagram.js';
 
@@ -173,14 +174,18 @@ function connectorMark(scene, edge, x, y, radius) {
 
 function graphEdge(scene, edge, from, to, scale, showReference) {
   const style = connectorStyle(edge, false, scale);
-  const horizontal = from.x !== to.x;
+  const bank = from.side ?? to.side;
+  const horizontal = bank ? bank === 'left' || bank === 'right' : from.x !== to.x;
   const direction = Math.sign(horizontal ? to.x - from.x : to.y - from.y) || 1;
   const gap = 3 * scale;
   const arrow = connectionLength * scale;
-  const startX = horizontal ? from.x + (direction > 0 ? from.width : 0) : from.x + from.width / 2;
-  const endX = horizontal ? to.x + (direction < 0 ? to.width : 0) - direction * (gap + arrow) : to.x + to.width / 2;
-  const startY = horizontal ? from.y + from.height / 2 : from.y + (direction > 0 ? from.height : 0);
-  const endY = horizontal ? to.y + to.height / 2 : to.y + (direction < 0 ? to.height : 0) - direction * (gap + arrow);
+  // Each bank card carries the connection's offset on the hub.
+  const fromPort = to.port ?? 0;
+  const toPort = from.port ?? 0;
+  const startX = horizontal ? from.x + (direction > 0 ? from.width : 0) : from.x + from.width * (0.5 + fromPort);
+  const endX = horizontal ? to.x + (direction < 0 ? to.width : 0) - direction * (gap + arrow) : to.x + to.width * (0.5 + toPort);
+  const startY = horizontal ? from.y + from.height * (0.5 + fromPort) : from.y + (direction > 0 ? from.height : 0);
+  const endY = horizontal ? to.y + to.height * (0.5 + toPort) : to.y + (direction < 0 ? to.height : 0) - direction * (gap + arrow);
   const middleX = (startX + endX) / 2;
   const middleY = (startY + endY) / 2;
   const start = ['M', startX, startY];
@@ -208,8 +213,14 @@ function graphEdge(scene, edge, from, to, scale, showReference) {
     const gapY = horizontal ? middleY : middleY - direction * offset;
     const afterX = horizontal ? middleX + direction * offset : middleX;
     const afterY = horizontal ? middleY : middleY + direction * offset;
-    path(scene, [start, ['C', gapX, startY, gapX, gapY, gapX, gapY]], style);
-    path(scene, [['M', afterX, afterY], ['C', afterX, afterY, afterX, endY, endX, endY]], style);
+    const first = horizontal
+      ? ['C', gapX, startY, gapX, gapY, gapX, gapY]
+      : ['C', startX, gapY, gapX, gapY, gapX, gapY];
+    const second = horizontal
+      ? ['C', afterX, afterY, afterX, endY, endX, endY]
+      : ['C', afterX, afterY, endX, afterY, endX, endY];
+    path(scene, [start, first], style);
+    path(scene, [['M', afterX, afterY], second], style);
   } else {
     const curve = horizontal
       ? ['C', middleX, startY, middleX, endY, endX, endY]
@@ -221,7 +232,20 @@ function graphEdge(scene, edge, from, to, scale, showReference) {
   edgeReference(middleX + (horizontal ? 0 : 19 * scale), middleY - 11 * scale);
 }
 
-function overviewPositions(nodes) {
+function overviewPositions(nodes, edges, selected) {
+  const resources = new Map([...nodes].map(([id, node]) => [id, {
+    node: {id, kind: node.kind, name: node.label}, layer: node.layer ?? 0,
+  }]));
+  const widths = new Map([...nodes.keys()].map(id => [id, cardWidth]));
+  const layout = layoutMap(resources, new Map(), widths, {hub: isDirectHub(resources, edges, selected)});
+  if (layout.dense) {
+    const {left, top, width, height} = layout;
+    const positions = new Map([...layout.positions].map(([id, box]) => [id, {
+      x: box.x - left, y: box.y - top - cardHeight / 2, width: box.width, height: cardHeight, side: box.side, port: box.port,
+    }]));
+    return {positions, width, height};
+  }
+
   const grouped = new Map();
   const rowsPerColumn = Math.max(6, Math.ceil(Math.sqrt(nodes.size * 0.65)));
   for (const node of nodes.values()) {
@@ -253,7 +277,7 @@ function overviewDiagram(nodes, edges, selected, layout, home, needsDetails) {
   const scale = Math.min(1, 1050 / layout.width, 580 / layout.height);
   const diagram = newScene(layout.width * scale, layout.height * scale);
   const positions = new Map([...layout.positions].map(([id, box]) => [id, {
-    x: box.x * scale, y: box.y * scale, width: box.width * scale, height: box.height * scale,
+    x: box.x * scale, y: box.y * scale, width: box.width * scale, height: box.height * scale, side: box.side, port: box.port,
   }]));
   for (const edge of edges) graphEdge(diagram, edge, positions.get(edge.from), positions.get(edge.to), scale, !needsDetails);
   for (const node of nodes.values()) {
@@ -395,7 +419,7 @@ export function buildPDFGraph(input) {
   const nodes = new Map(input.nodes.map(node => [node.id, node]));
   if (!nodes.size) return [];
   const edges = input.edges.filter(edge => nodes.has(edge.from) && nodes.has(edge.to));
-  const layout = overviewPositions(nodes);
+  const layout = overviewPositions(nodes, edges, input.selected);
   const needsDetails = layout.width > 1000 || layout.height > 520 || edges.length > 12
     || new Set(edges.map(edge => JSON.stringify([edge.from, edge.to].sort()))).size !== edges.length;
   const {tiles, home} = needsDetails ? detailTiles(nodes, edges, input.selected) : {tiles: [], home: new Map()};
