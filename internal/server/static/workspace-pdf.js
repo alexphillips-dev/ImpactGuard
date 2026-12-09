@@ -1,6 +1,6 @@
 import {direction, locale, number, t} from './i18n.js';
 import {createPDF, supportsPDFText} from './pdf-format.js';
-import {loadPDFArtwork} from './pdf-diagram.js';
+import {loadPDFArtwork, networkConnectorStyles} from './pdf-diagram.js';
 
 const pageWidth = 1120;
 const pageHeight = 792;
@@ -22,6 +22,11 @@ const tones = {
   warning: {ink: '#835014', fill: '#fbf0e1'},
   danger: {ink: '#9c392c', fill: '#f9ece7'},
 };
+const legendDashes = new Map([
+  ['dashed', [5, 4]], ['network-configured', networkConnectorStyles.get('configured').dash],
+  ['dotted', networkConnectorStyles.get('template').dash], ['unconfirmed', networkConnectorStyles.get('unconfirmed').dash],
+]);
+const legendMarks = new Map([['broken', '×'], ['warning', '?'], ['check', '✓'], ['unconfirmed', '?']]);
 const fonts = {
   masthead: '700 15px system-ui, sans-serif',
   title: '750 46px system-ui, sans-serif',
@@ -376,13 +381,11 @@ export async function renderWorkspacePDF({title, subject, brief, facts = [], met
     for (const {lines, width, offset, row, style, tone} of entries) {
       const lineY = top + row * 21;
       const {ink: color} = styleFor(tone);
-      if (['broken', 'warning', 'check'].includes(style)) {
-        const mark = {broken: '×', warning: '?', check: '✓'}[style];
-        box(offset, lineY + 1, 16, 16, {stroke: color, radius: 8});
-        put(mark, offset + 4, 10, lineY, fonts.label, color);
-      } else if (style === 'dot') {
+      const dash = legendDashes.get(style);
+      const mark = legendMarks.get(style);
+      if (style === 'dot') {
         box(offset + 7, lineY + 6, 7, 7, {fill: color, radius: 3.5});
-      } else {
+      } else if (!mark || dash) {
         context.save();
         context.beginPath();
         const x = physical(offset, 23);
@@ -390,9 +393,14 @@ export async function renderWorkspacePDF({title, subject, brief, facts = [], met
         context.lineTo(x + 23, lineY + 9);
         context.strokeStyle = color;
         context.lineWidth = 2;
-        if (style === 'dashed') context.setLineDash([5, 4]);
+        if (dash) context.setLineDash(dash);
         context.stroke();
         context.restore();
+      }
+      if (mark) {
+        const markerOffset = offset + (dash ? 12 : 0);
+        box(markerOffset, lineY + 1, 16, 16, {fill: paper, stroke: color, radius: 8});
+        put(mark, markerOffset + 4, 10, lineY, fonts.label, color);
       }
       lines.forEach((line, index) => put(line, offset + 32, width - 31, lineY + index * 21, fonts.small, color));
     }

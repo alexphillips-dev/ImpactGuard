@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026.12.09.12 — Reconcile verified resource identities
+
+Select one verified Docker network and see its live, configured, saved, and unconfirmed connections. Matched templates appear on their installed containers, and exact local path references share one card. See the [release notes](docs/releases/2026.12.09.12.md).
+
 ## 2026.12.09.11 — Show workloads that use missing paths
 
 Storage path findings now show which captured workloads reference missing paths and link to those components. The sanitized diagnostics file counts missing paths by consumer category. See the [release notes](docs/releases/2026.12.09.11.md).

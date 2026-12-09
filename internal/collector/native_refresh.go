@@ -23,7 +23,15 @@ func nativeDockerRun(ctx context.Context, _ string, args ...string) ([]byte, err
 // reinspects changed containers and new identities. The coordinator runs the
 // full collector if the cached and fresh relationships cannot be combined.
 func RefreshUnraidDocker(ctx context.Context, cached model.Graph, changed []string) (model.Graph, error) {
-	return refreshUnraidDocker(ctx, cached, changed, nativeDockerRun)
+	return refreshUnraidDockerWithNetworks(ctx, cached, changed, nativeDockerRun)
+}
+
+func refreshUnraidDockerWithNetworks(ctx context.Context, cached model.Graph, changed []string, run commandRunner) (model.Graph, error) {
+	graph, err := refreshUnraidDocker(ctx, withoutDockerNetworkInventory(cached), changed, run)
+	if err == nil {
+		observeDockerNetworks(ctx, &graph, run)
+	}
+	return graph, err
 }
 
 func refreshUnraidDocker(ctx context.Context, cached model.Graph, changed []string, run commandRunner) (model.Graph, error) {

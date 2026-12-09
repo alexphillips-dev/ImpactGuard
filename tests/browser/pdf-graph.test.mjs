@@ -52,6 +52,39 @@ test('small graphs fit on one page and connect evidence references', () => {
   assert.ok(result[0].diagram.commands.some(cmd => cmd.type === 'text' && cmd.text === 'E1'));
 });
 
+test('PDF overview and detail tiles distinguish grouped network roles and link to their evidence', () => {
+  const nodes = [{id: 'N1', kind: 'network', label: 'Network alias', layer: 0}];
+  const cases = [
+    ['live', ['live', 'configured'], 'Live attachment · Configured connection', '#24693f', undefined],
+    ['configured', ['configured'], 'Configured connection', '#0f655a', [10, 4]],
+    ['template', ['template'], 'Saved template connection', '#58635e', [2, 4]],
+    ['unconfirmed', ['unconfirmed'], 'Unconfirmed reference', '#915215', [2, 5]],
+  ];
+  const edges = cases.map(([networkRole, networkRoles, label], index) => {
+    const id = `N${index + 2}`;
+    const ref = `E${index + 1}`;
+    nodes.push({id, kind: 'container', label: `Container alias ${index + 1}`, layer: index + 1});
+    return {id: ref, from: id, to: 'N1', networkRole, networkRoles, label, ref, target: `evidence-${ref}`,
+      confidence: networkRole === 'live' ? 'observed' : 'inferred'};
+  });
+  const [overview, detail] = buildPDFGraph({nodes, edges, selected: 'N1'});
+  assert.equal(overview.edgeIDs.size, edges.length);
+  assert.deepEqual(detail.edgeIDs, overview.edgeIDs);
+  const overviewPaths = overview.diagram.commands.filter(cmd => cmd.type === 'path' && cmd.stroke && !cmd.points.some(point => point[0] === 'Z'));
+  const detailPaths = detail.diagram.commands.filter(cmd => cmd.type === 'path' && cmd.stroke && !cmd.points.some(point => point[0] === 'Z'));
+  assert.equal(overviewPaths.length, cases.length);
+  assert.equal(detailPaths.length, cases.length);
+  cases.forEach(([, , caption, stroke, dash], index) => {
+    assert.equal(overviewPaths[index].stroke, stroke);
+    assert.equal(Boolean(overviewPaths[index].dash), Boolean(dash));
+    assert.equal(detailPaths[index].stroke, stroke);
+    assert.deepEqual(detailPaths[index].dash, dash);
+    assert.ok(detail.diagram.commands.some(cmd => cmd.type === 'text' && cmd.text === `E${index + 1} · ${caption}`));
+    assert.equal(detail.diagram.marks.filter(mark => mark.target === `evidence-E${index + 1}`).length, 1);
+  });
+  assert.ok([overview, detail].every(page => page.diagram.commands.filter(cmd => cmd.type === 'text' && cmd.text === '?').length === 1));
+});
+
 function bounds(left, top, width, height) {
   return {left, top, width, height, right: left + width, bottom: top + height};
 }
@@ -92,20 +125,30 @@ test('viewport uses live positions and zoom, clips links, and emits only mapped 
   const badge = element({r: 8}, {left: 340, top: 220, scale});
   const edge = element({}, {
     className: 'map-edge', dataset: {edgeKey: 'raw-fixture-edge'},
-    rect: bounds(237, 217, 414, 31), branch: [line, tail], children: {'.map-simulation-glyph circle, .map-stale-edge': badge},
+    rect: bounds(237, 217, 414, 31), branch: [line, tail], children: {'.map-simulation-glyph circle': badge},
   });
-  const svg = element({}, {rect: viewport, branch: [edge, node, outside], children: {':scope > g': card}});
+  const roleGeometry = {left: 275, top: 75, scale};
+  const roleLine = element({d: 'M 190 10 L 0 10', 'marker-start': 'url(#irrelevant)'}, roleGeometry);
+  const role = element({}, {
+    className: 'map-edge', dataset: {edgeKey: 'raw-fixture-network', networkRole: 'ignored DOM role'},
+    rect: bounds(275, 85, 285, 10), branch: [roleLine],
+    children: {'.map-network-role-glyph circle': element({cx: 45, cy: 10, r: 8}, roleGeometry)},
+  });
+  const svg = element({}, {rect: viewport, branch: [edge, role, node, outside], children: {':scope > g': card}});
   const scene = capturePDFViewport(svg, {
     nodes: [
       {id: 'N1', kind: 'disk', kindLabel: 'Disk alias', label: 'Anonymous disk', ref: 'N1', target: 'evidence-N1'},
       {id: 'N2', kind: 'pool', label: 'Outside viewport'},
     ],
-    edges: [{id: 'E1', ref: 'E1', target: 'evidence-E1', state: 'broken', confidence: 'observed'}],
+    edges: [
+      {id: 'E1', ref: 'E1', target: 'evidence-E1', state: 'broken', confidence: 'observed', networkRole: 'live'},
+      {id: 'E2', ref: 'E2', target: 'evidence-E2', confidence: 'observed', networkRole: 'unconfirmed'},
+    ],
     viewportNodeID: id => id === 'raw-fixture-node' ? 'N1' : 'N2',
-    viewportEdgeID: id => id === 'raw-fixture-edge' ? 'E1' : undefined,
+    viewportEdgeID: id => ({'raw-fixture-edge': 'E1', 'raw-fixture-network': 'E2'})[id],
   });
   assert.deepEqual([...scene.visibleNodeIDs], ['N1']);
-  assert.deepEqual([...scene.visibleEdgeIDs], ['E1']);
+  assert.deepEqual([...scene.visibleEdgeIDs], ['E1', 'E2']);
   const activeCard = scene.commands.find(cmd => cmd.type === 'rect' && cmd.width === 240);
   assert.equal(activeCard.height, 73.5);
   const name = scene.commands.find(cmd => cmd.type === 'text' && cmd.text === 'Anonymous disk');
@@ -114,6 +157,12 @@ test('viewport uses live positions and zoom, clips links, and emits only mapped 
   assert.equal(name.size, 18);
   assert.equal(scene.commands.filter(cmd => cmd.type === 'path' && cmd.stroke === '#9b332c').length, 2);
   assert.equal(scene.commands.filter(cmd => cmd.type === 'line' && cmd.stroke === '#9b332c').length, 2);
+  assert.deepEqual(scene.commands.find(cmd => cmd.type === 'path' && cmd.stroke === '#915215').dash, [3, 7.5]);
+  assert.ok(scene.commands.some(cmd => cmd.type === 'text' && cmd.text === '?'));
+  const question = scene.commands.find(cmd => cmd.type === 'circle' && cmd.stroke === '#915215');
+  const roleReference = scene.commands.find(cmd => cmd.type === 'text' && cmd.text === 'E2');
+  assert.ok(roleReference.y + 4 * scale < question.y - question.radius);
   assert.ok(scene.marks.some(mark => mark.target === 'evidence-N1'));
-  assert.doesNotMatch(JSON.stringify(scene), /raw-fixture|raw-offscreen|Outside viewport/);
+  assert.ok(scene.marks.some(mark => mark.target === 'evidence-E2'));
+  assert.doesNotMatch(JSON.stringify(scene), /raw-fixture|raw-offscreen|Outside viewport|ignored DOM role/);
 });

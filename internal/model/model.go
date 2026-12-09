@@ -88,6 +88,13 @@ type Graph struct {
 const VirtualShareBackingWarning = "Virtual user-share views do not identify where a file is physically stored."
 
 const (
+	InventoryAliasesAttribute             = "inventory_aliases"
+	DockerNetworkInventoryAttribute       = "docker_network_inventory"
+	DockerNetworkObservedAtAttribute      = "docker_network_observed_at"
+	DockerUnresolvedNetworkEvidenceSource = "Docker unresolved network reference"
+)
+
+const (
 	StorageUnresolvedReasonAttribute   = "storage_unresolved_reason"
 	StorageShareBackingReasonAttribute = "storage_share_backing_reason"
 	StorageInvalidPath                 = "invalid_path"

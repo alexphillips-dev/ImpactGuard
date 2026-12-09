@@ -22,6 +22,7 @@ const backendMessages = new Set([
   msg('Saved Docker templates could not be read.'),
   msg('Some saved Docker templates or settings could not be verified.'),
   msg('Saved Docker network assignment.'),
+  msg('The recorded Docker network ID is absent from the current inventory.'),
   msg('Saved Docker engine storage location.'),
   msg('The local Docker data root is backed by this loop image.'),
   msg('The local Docker data root is backed by this directory bind mount.'),

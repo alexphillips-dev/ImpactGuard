@@ -17,13 +17,14 @@ export function componentName(node) {
   return node?.id === 'service:docker-engine' ? coverageSourceLabel('docker-engine') : node?.name;
 }
 
-export function filterNodes(nodes, search, kind) {
+export function filterNodes(nodes, search, kind, labels) {
   const text = search.trim();
   const query = text.toLowerCase();
   const localizedQuery = text.toLocaleLowerCase(locale);
   return nodes.filter(node => (!kind || node.kind === kind)
     && (`${node.name} ${node.kind.replaceAll('_', ' ')} ${node.id}`.toLowerCase().includes(query)
-      || `${componentName(node)} ${displayLabel(node.kind)} ${node.id}`.toLocaleLowerCase(locale).includes(localizedQuery)));
+      || `${componentName(node)} ${displayLabel(node.kind)} ${node.id}`.toLocaleLowerCase(locale).includes(localizedQuery)
+      || labels?.get(node.id)?.toLocaleLowerCase(locale).includes(localizedQuery)));
 }
 
 export function indexGraph({nodes, edges}) {
@@ -84,6 +85,7 @@ const coverageSourceLabels = new Map([
 const evidenceSourceLabels = new Map([
   ['docker inspect', msg('docker inspect')], ['libvirt domain XML', msg('libvirt domain XML')],
   ['Unraid Docker template', msg('Unraid Docker template')],
+  ['Docker unresolved network reference', msg('Docker unresolved network reference')],
   ['Unraid Docker configuration', msg('Unraid Docker configuration')],
   ['Docker engine mount', msg('Docker engine mount')],
   ['Operator declaration', msg('Operator declaration')],

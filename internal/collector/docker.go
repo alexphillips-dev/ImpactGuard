@@ -80,17 +80,13 @@ type dockerBinding struct{ HostIP, HostPort string }
 
 // CollectDocker reads the operator-selected Docker CLI context for development.
 func CollectDocker(ctx context.Context) (model.Graph, error) {
-	return collectDocker(ctx, realRun)
+	return collectDockerWithNetworks(ctx, realRun)
 }
 
 // CollectUnraidDocker pins the local socket and excludes inherited Docker CLI
 // configuration, contexts and credentials from the privileged helper.
 func CollectUnraidDocker(ctx context.Context) (model.Graph, error) {
-	return collectDocker(ctx, func(ctx context.Context, _ string, args ...string) ([]byte, error) {
-		const socket = "unix:///var/run/docker.sock"
-		env := []string{"LANG=C", "PATH=/usr/bin:/bin", "DOCKER_CONFIG=/run/impactguard/docker-cli", "HOME=/"}
-		return runBounded(ctx, dockerInspectLimit, env, "/usr/bin/docker", append([]string{"--host", socket}, args...)...)
-	})
+	return collectDockerWithNetworks(ctx, nativeDockerRun)
 }
 
 func collectDocker(ctx context.Context, run commandRunner) (model.Graph, error) {
@@ -203,14 +199,14 @@ func collectDocker(ctx context.Context, run commandRunner) (model.Graph, error) 
 				continue
 			}
 			target := model.StableID("docker-network-name", name)
-			if dockerID.MatchString(net.NetworkID) {
+			if dockerNetworkID.MatchString(net.NetworkID) {
 				target = "docker-network:" + net.NetworkID
 			}
 			if nodes[target].ID == "" || name < nodes[target].Name {
 				nodes[target] = model.Node{ID: target, Kind: "network", Name: name, Attributes: map[string]string{"namespace": "docker"}}
 			}
 			relation, detail := "configured_for", "Stored Docker network assignment: "+name
-			if c.Running && dockerID.MatchString(net.NetworkID) && dockerID.MatchString(net.EndpointID) {
+			if c.Running && dockerNetworkID.MatchString(net.NetworkID) && dockerID.MatchString(net.EndpointID) {
 				relation, detail = "attached_to", "Active Docker endpoint on "+name
 			}
 			addEdge(id, target, relation, detail)

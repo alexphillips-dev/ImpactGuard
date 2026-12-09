@@ -145,6 +145,18 @@
                       <marker id="ig-unknown-arrow" markerUnits="userSpaceOnUse" markerWidth="12" markerHeight="12" refX="0" refY="6" orient="auto-start-reverse">
                         <path d="M 0 0 L 12 6 L 0 12 z" class="arrow-unknown"/>
                       </marker>
+                      <marker id="ig-network-live-arrow" markerUnits="userSpaceOnUse" markerWidth="12" markerHeight="12" refX="0" refY="6" orient="auto-start-reverse">
+                        <path d="M 0 0 L 12 6 L 0 12 z" class="network-arrow" data-network-role="live"/>
+                      </marker>
+                      <marker id="ig-network-configured-arrow" markerUnits="userSpaceOnUse" markerWidth="12" markerHeight="12" refX="0" refY="6" orient="auto-start-reverse">
+                        <path d="M 0 0 L 12 6 L 0 12 z" class="network-arrow" data-network-role="configured"/>
+                      </marker>
+                      <marker id="ig-network-template-arrow" markerUnits="userSpaceOnUse" markerWidth="12" markerHeight="12" refX="0" refY="6" orient="auto-start-reverse">
+                        <path d="M 0 0 L 12 6 L 0 12 z" class="network-arrow" data-network-role="template"/>
+                      </marker>
+                      <marker id="ig-network-unconfirmed-arrow" markerUnits="userSpaceOnUse" markerWidth="12" markerHeight="12" refX="0" refY="6" orient="auto-start-reverse">
+                        <path d="M 0 0 L 12 6 L 0 12 z" class="network-arrow" data-network-role="unconfirmed"/>
+                      </marker>
                     </defs>
                     <g id="network-plot"></g>
                   </svg>
@@ -155,7 +167,7 @@
                 </section>
                 <div class="graph-footer">
                   <span id="graph-scope" role="status">Waiting for snapshot</span>
-                  <div class="legend" aria-label="Relationship confidence"><span><i aria-hidden="true"></i> Observed</span><span><i class="inferred" aria-hidden="true"></i> Inferred</span></div>
+                  <div class="legend" aria-label="Relationships"><span><i aria-hidden="true"></i> Observed</span><span><i class="inferred" aria-hidden="true"></i> Inferred</span></div>
                 </div>
                 <section id="map-impacts" class="map-impacts" aria-label="Affected components" hidden></section>
               </div>

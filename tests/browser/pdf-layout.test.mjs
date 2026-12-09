@@ -14,7 +14,7 @@ function recordCanvas(t) {
     restore() {},
     moveTo() {},
     lineTo() {},
-    setLineDash() {},
+    setLineDash(dash) { page.push({type: 'dash', dash}); },
     fillRect() {},
     roundRect() {},
     measureText(text) {
@@ -87,6 +87,24 @@ test('PDF layout maximizes the diagram on a dedicated page between the summary a
   for (const label of ['Dependency diagram', 'Current view at 112% zoom.', 'Inferred', 'Simulated break', 'Page 2']) {
     assert.ok(text[1].includes(label), `Missing ${label}`);
   }
+});
+
+test('PDF legend includes distinct swatches for each supplied network role', async t => {
+  const pages = recordCanvas(t);
+  const legend = [
+    {label: 'Live attachment', style: 'solid'},
+    {label: 'Configured connection', style: 'network-configured'},
+    {label: 'Saved template connection', style: 'dotted'},
+    {label: 'Unconfirmed reference', style: 'unconfirmed', tone: 'warning'},
+  ];
+  await renderWorkspacePDF({title: 'Dependency Map', sections: [{
+    title: 'Diagram', figure: {diagram: fixtureDiagram(800, 540), legend},
+  }]});
+  assert.equal(pages.length, 2);
+  const figure = pages[1];
+  assert.deepEqual(figure.filter(op => op.type === 'dash').map(op => op.dash), [[10, 4], [2, 4], [2, 5]]);
+  assert.ok(figure.some(op => op.type === 'text' && op.text === '?'));
+  for (const {label} of legend) assert.ok(figure.some(op => op.type === 'text' && op.text === label));
 });
 
 test('PDF layout uses the full available height for a tall diagram and adds no trailing blank page', async t => {

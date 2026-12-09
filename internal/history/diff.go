@@ -1,6 +1,7 @@
 package history
 
 import (
+	"encoding/json"
 	"maps"
 	"slices"
 	"sort"
@@ -74,6 +75,7 @@ func Diff(before, after model.Graph) (Report, error) {
 	canRemove := before.Origin == after.Origin && !incomplete(before.Coverage) && !incomplete(after.Coverage) &&
 		maps.Equal(sourceNames(before), sourceNames(after))
 	currentDockerCoverage := dockerCoverageComplete(before) && dockerCoverageComplete(after)
+	networkInventoryLost, priorAliases := compareDockerNetworkInventory(before, after)
 	suppressedAttributes := false
 	oldTopology, newTopology := storageTopology(before), storageTopology(after)
 	addedMembers := verifiedMembershipChanges(newTopology, oldTopology)
@@ -84,6 +86,9 @@ func Diff(before, after model.Graph) (Report, error) {
 		current, exists := newNodes[id]
 		if !exists {
 			verified := canRemove
+			if networkInventoryLost && dockerNetworkNode(old) {
+				verified = false
+			}
 			if poolMemberDisk(old) {
 				verified = removedMembers.disks[id]
 			}
@@ -101,12 +106,13 @@ func Diff(before, after model.Graph) (Report, error) {
 		}
 	}
 	for id, current := range newNodes {
-		if _, exists := oldNodes[id]; !exists && (!poolMemberDisk(current) || addedMembers.disks[id]) {
+		if _, exists := oldNodes[id]; !exists && priorAliases[id] == "" && (!poolMemberDisk(current) || addedMembers.disks[id]) {
 			report.Resources = append(report.Resources, ResourceChange{ID: id, Change: "added", After: &current})
 		}
 	}
 	sort.Slice(report.Resources, func(i, j int) bool { return report.Resources[i].ID < report.Resources[j].ID })
-	diffDependencies(&report, before, after, oldNodes, newNodes, canRemove, currentDockerCoverage, addedMembers, removedMembers)
+	diffDependencies(&report, before, after, oldNodes, newNodes, canRemove, currentDockerCoverage, networkInventoryLost,
+		priorAliases, addedMembers, removedMembers)
 	if report.SuppressedRemovedResources > 0 || report.SuppressedRemovedDependencies > 0 || suppressedAttributes {
 		report.Warnings = append(report.Warnings, "Some missing observations lack current, comparable source coverage. Their removal could not be verified.")
 	}
@@ -120,6 +126,7 @@ func configurationNodes(nodes []model.Node, ownTopology, otherTopology topologyO
 			"unraid_api_array_state", "unraid_api_disk_status", "unraid_api_docker_state", "unraid_api_vm_state",
 			"storage_health", "storage_array_access", "storage_smart", "storage_smart_observed_at", "storage_topology_observed_at", "storage_member_outcome",
 			model.PoolMembershipObservedAtAttribute, model.StoragePoolFaultModelAttribute,
+			model.DockerNetworkInventoryAttribute, model.DockerNetworkObservedAtAttribute, model.InventoryAliasesAttribute,
 		} {
 			delete(node.Attributes, transient)
 		}
@@ -191,7 +198,7 @@ type dependencyFacts struct {
 }
 
 func diffDependencies(report *Report, before, after model.Graph, oldNodes, newNodes map[string]model.Node,
-	canRemove, currentDockerCoverage bool, addedMembers, removedMembers membershipChanges,
+	canRemove, currentDockerCoverage, networkInventoryLost bool, priorAliases map[string]string, addedMembers, removedMembers membershipChanges,
 ) {
 	old, current := configurationEdges(before), configurationEdges(after)
 	for key, previous := range old {
@@ -199,6 +206,9 @@ func diffDependencies(report *Report, before, after model.Graph, oldNodes, newNo
 		change := DependencyChange{From: key.from, To: key.to, Relation: key.relation, Confidence: key.confidence, Before: &previous.edge}
 		if !exists {
 			verified := canRemove || currentDockerCoverage && verifiedDockerRemoval(key, previous, current, oldNodes, newNodes)
+			if networkInventoryLost && dockerNetworkNode(oldNodes[key.to]) {
+				verified = false
+			}
 			if key.relation == "pool_member" {
 				verified = removedMembers.links[poolMembershipKey{key.from, key.to}]
 			}
@@ -219,6 +229,13 @@ func diffDependencies(report *Report, before, after model.Graph, oldNodes, newNo
 		}
 	}
 	for key, present := range current {
+		if previousTarget := priorAliases[key.to]; previousTarget != "" {
+			previousKey := key
+			previousKey.to = previousTarget
+			if _, existed := old[previousKey]; existed {
+				continue
+			}
+		}
 		if _, exists := old[key]; !exists &&
 			(key.relation != "pool_member" || addedMembers.links[poolMembershipKey{key.from, key.to}]) {
 			report.Dependencies = append(report.Dependencies, DependencyChange{
@@ -233,6 +250,46 @@ func diffDependencies(report *Report, before, after model.Graph, oldNodes, newNo
 			[]string{b.From, b.To, b.Relation, b.Confidence},
 		) < 0
 	})
+}
+
+func dockerNetworkNode(node model.Node) bool {
+	return node.Kind == "network" && node.Attributes["namespace"] == "docker"
+}
+
+func hasDockerNetworkInventory(g model.Graph) bool {
+	return dockerCoverageComplete(g) && slices.ContainsFunc(g.Nodes, func(node model.Node) bool {
+		return dockerNetworkNode(node) && node.Attributes[model.DockerNetworkInventoryAttribute] == "present"
+	})
+}
+
+func compareDockerNetworkInventory(before, after model.Graph) (bool, map[string]string) {
+	if !hasDockerNetworkInventory(before) || hasDockerNetworkInventory(after) {
+		return false, nil
+	}
+	unconfirmed := make(map[string]bool)
+	for _, node := range after.Nodes {
+		if node.Kind == "network" && (node.Attributes["namespace"] == "docker" || node.Attributes["namespace"] == "docker-template") &&
+			node.Attributes[model.DockerNetworkInventoryAttribute] != "present" {
+			unconfirmed[node.ID] = true
+		}
+	}
+	// A reference can reappear under its original ID when the Engine list is
+	// unavailable. Use prior aliases to suppress duplicate additions only.
+	aliases := make(map[string]string)
+	for _, node := range before.Nodes {
+		if !dockerNetworkNode(node) || node.Attributes[model.DockerNetworkInventoryAttribute] != "present" {
+			continue
+		}
+		var ids []string
+		if json.Unmarshal([]byte(node.Attributes[model.InventoryAliasesAttribute]), &ids) == nil {
+			for _, id := range ids {
+				if unconfirmed[id] {
+					aliases[id] = node.ID
+				}
+			}
+		}
+	}
+	return true, aliases
 }
 
 func dockerCoverageComplete(g model.Graph) bool {
@@ -317,6 +374,9 @@ func configurationEdges(g model.Graph) map[dependencyKey]dependencyFacts {
 		}
 		record.edge.Evidence = append(record.edge.Evidence, edge.Evidence...)
 		for _, evidence := range edge.Evidence {
+			if evidence.Source == model.DockerUnresolvedNetworkEvidenceSource {
+				continue
+			}
 			evidence.ObservedAt = ""
 			switch {
 			case dockerNetwork && evidence.Source == "docker inspect":

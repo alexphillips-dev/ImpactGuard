@@ -6,7 +6,80 @@ export const minCardWidth = 174;
 export const cardHeight = 49;
 
 export function edgeKey(edge) {
-  return JSON.stringify([edge.from, edge.to, edge.relation, edge.confidence]);
+  const fields = [edge.from, edge.to, edge.relation, edge.confidence];
+  if (edge.savedTemplateId) fields.push(edge.savedTemplateId);
+  return JSON.stringify(fields);
+}
+
+export const networkRoles = ['live', 'configured', 'template', 'unconfirmed'];
+
+export function isTemplateConnection(edge, nodes) {
+  return Boolean(edge.savedTemplateId || nodes.get(edge.from)?.kind === 'docker_template');
+}
+
+export function networkRole(edge, nodes, liveNetworks) {
+  const target = nodes.get(edge.to);
+  if (target?.kind !== 'network' || !['attached_to', 'configured_for'].includes(edge.relation)) return;
+  if (edge.evidence?.some(item => item.source === 'Docker unresolved network reference')
+    || target.id.startsWith('docker-network-name:') || target.attributes?.namespace === 'docker-template'
+    || edge.confidence !== 'observed') return 'unconfirmed';
+  if (edge.relation === 'attached_to' && nodes.get(edge.from)?.kind === 'container') return 'live';
+  const inventory = target.attributes?.docker_network_inventory;
+  if (inventory === 'missing' || target.attributes?.namespace === 'docker' && target.id.startsWith('docker-network:')
+    && inventory !== 'present' && !liveNetworks?.has(edge.to)) return 'unconfirmed';
+  if (isTemplateConnection(edge, nodes)) return 'template';
+  return 'configured';
+}
+
+export function networkLinkRoles(edge, nodes, liveNetworks) {
+  const role = networkRole(edge, nodes, liveNetworks);
+  if (!role) return [];
+  if (role === 'unconfirmed' && isTemplateConnection(edge, nodes)) return [role, 'template'];
+  if (role === 'unconfirmed' && edge.relation === 'configured_for') return [role, 'configured'];
+  return [role];
+}
+
+export function liveNetworkIDs(edges, nodes) {
+  const ids = new Set();
+  for (const edge of edges) {
+    if (networkRole(edge, nodes) === 'live') ids.add(edge.to);
+  }
+  return ids;
+}
+
+// Collapse network endpoint pairs in the filtered view. Each exact edge remains
+// available separately for traversal, evidence, and analysis/simulation state.
+export function groupNetworkConnections(entries, nodes, liveNetworks) {
+  const visible = new Map();
+  const grouped = new Map();
+  for (const [key, edge] of entries) {
+    const roles = networkLinkRoles(edge, nodes, liveNetworks);
+    const [role] = roles;
+    if (!role) {
+      visible.set(key, edge);
+      continue;
+    }
+    const pair = JSON.stringify([edge.from, edge.to, 'network-connection']);
+    if (!grouped.has(pair)) {
+      grouped.set(pair, []);
+      visible.set(pair, null);
+    }
+    grouped.get(pair).push({key, edge, role, roles});
+  }
+  const aliases = new Map();
+  for (const [pair, members] of grouped) {
+    const roles = networkRoles.filter(role => members.some(member => member.role === role));
+    const matchingRole = members.filter(member => member.role === roles[0]);
+    const {edge: primary} = matchingRole.find(member => member.edge.confidence === 'observed') ?? matchingRole[0];
+    const primaryRole = roles[0];
+    for (const role of networkRoles) {
+      if (!roles.includes(role) && members.some(member => member.roles.includes(role))) roles.push(role);
+    }
+    visible.set(pair, {...primary, networkRole: primaryRole, networkRoles: roles, members,
+      evidence: members.flatMap(member => member.edge.evidence ?? [])});
+    for (const {key} of members) aliases.set(key, pair);
+  }
+  return {edges: [...visible], aliases, byKey: visible};
 }
 
 const names = new Intl.Collator(locale, {numeric: true, sensitivity: 'base'});

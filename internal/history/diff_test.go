@@ -77,6 +77,73 @@ func TestDiffReportsObservedChangesDeterministically(t *testing.T) {
 	}
 }
 
+func TestDiffKeepsDockerNetworkObservationSeparateFromConfiguration(t *testing.T) {
+	before := capture("2026-12-07T10:00:00Z")
+	after := capture("2026-12-07T11:00:00Z")
+	before.Nodes[1].Attributes[model.DockerNetworkInventoryAttribute] = "missing"
+	before.Nodes[1].Attributes[model.DockerNetworkObservedAtAttribute] = before.CollectedAt
+	before.Edges[0].Evidence = append(before.Edges[0].Evidence, model.Evidence{
+		Source: model.DockerUnresolvedNetworkEvidenceSource, Detail: "The recorded Docker network ID is absent from the current inventory.",
+		ObservedAt: before.CollectedAt,
+	})
+	after.Nodes[1].Attributes[model.DockerNetworkInventoryAttribute] = "present"
+	after.Nodes[1].Attributes[model.DockerNetworkObservedAtAttribute] = after.CollectedAt
+	after.Nodes[1].Attributes[model.InventoryAliasesAttribute] = `["legacy-network"]`
+	report := requireDiff(t, before, after)
+	if len(report.Resources)+len(report.Dependencies)+len(report.Warnings) != 0 {
+		t.Fatalf("inventory provenance appeared as a configuration change: %+v", report)
+	}
+	if after.Nodes[1].Attributes[model.InventoryAliasesAttribute] == "" {
+		t.Fatal("diff modified its input network")
+	}
+	after.Nodes[1].Name = "Renamed network"
+	report = requireDiff(t, before, after)
+	if len(report.Resources) != 1 || report.Resources[0].Change != "modified" {
+		t.Fatalf("a verified network rename was hidden: %+v", report)
+	}
+}
+
+func TestDiffSuppressesNetworkRemovalWhenEngineInventoryIsUnavailable(t *testing.T) {
+	before := capture("2026-12-07T10:00:00Z")
+	after := capture("2026-12-07T11:00:00Z")
+	before.Origin, after.Origin = "unraid-host", "unraid-host"
+	before.Nodes[1].Attributes[model.DockerNetworkInventoryAttribute] = "present"
+	after.Nodes = after.Nodes[:1]
+	after.Edges = nil
+	report := requireDiff(t, before, after)
+	if len(report.Resources)+len(report.Dependencies) != 0 ||
+		report.SuppressedRemovedResources != 1 || report.SuppressedRemovedDependencies != 1 {
+		t.Fatalf("missing Engine inventory was treated as a verified removal: %+v", report)
+	}
+	after.Nodes = append(after.Nodes, model.Node{ID: "other", Kind: "network", Name: "Other", Attributes: map[string]string{
+		"namespace": "docker", model.DockerNetworkInventoryAttribute: "present",
+	}})
+	report = requireDiff(t, before, after)
+	if len(report.Resources) != 2 || len(report.Dependencies) != 1 || report.Dependencies[0].Change != "removed" {
+		t.Fatalf("complete Engine inventory did not confirm a removal: %+v", report)
+	}
+}
+
+func TestDiffDistinguishesReturnedAliasesFromVerifiedNewNetworkIDs(t *testing.T) {
+	before := capture("2026-12-07T10:00:00Z")
+	after := capture("2026-12-07T11:00:00Z")
+	before.Origin, after.Origin = "unraid-host", "unraid-host"
+	before.Nodes[1].Attributes[model.DockerNetworkInventoryAttribute] = "present"
+	before.Nodes[1].Attributes[model.InventoryAliasesAttribute] = `["stored-network"]`
+	after.Nodes[1].ID = "stored-network"
+	after.Edges[0].To = "stored-network"
+	report := requireDiff(t, before, after)
+	if len(report.Resources)+len(report.Dependencies) != 0 ||
+		report.SuppressedRemovedResources != 1 || report.SuppressedRemovedDependencies != 1 {
+		t.Fatalf("known reference was described as a network replacement: %+v", report)
+	}
+	after.Nodes[1].Attributes[model.DockerNetworkInventoryAttribute] = "present"
+	report = requireDiff(t, before, after)
+	if len(report.Resources) != 2 || len(report.Dependencies) != 2 || len(report.Warnings) != 0 {
+		t.Fatalf("a verified network ID replacement was hidden: %+v", report)
+	}
+}
+
 func TestDiffIgnoresAddedStorageDiagnosticObservations(t *testing.T) {
 	before := capture("2026-12-07T10:00:00Z")
 	after := capture("2026-12-07T11:00:00Z")

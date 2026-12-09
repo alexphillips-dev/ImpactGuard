@@ -39,6 +39,7 @@
 - [x] Separate evidence identity, captured component facts, direct relationships, recorded observations, and source coverage in the inspector.
 - [x] Show Unraid’s cached Docker artwork on container cards and keep column headings in List view.
 - [x] Render full storage paths and component names on one line, with layout, connections, and Fit based on each card’s width.
+- [x] Group live and configured network observations by verified endpoints across Diagram, List, Planner, and PDF with distinct patterns and source evidence. Show a uniquely matched saved Docker template on the installed component.
 - **Accept:** no graph element relies on color alone; no user-supplied string enters `innerHTML`.
 
 ### IG-004 — Docker collector hardening
@@ -48,6 +49,7 @@
 - [x] Capture local user templates separately from installed containers. Compare supported path, port, and network settings and represent saved-only settings without introducing live impact edges.
 - [x] Read Unraid Docker image/directory intent and verify active engine backing with local mount evidence. Link installed containers only with a complete current Docker inventory.
 - [x] Re-inspect workloads affected by observed Docker runtime events and fall back to a complete source capture when a targeted update cannot be reconciled.
+- [x] Reconcile same-name Docker network references using the current read-only Engine inventory. Preserve distinct network IDs and record references to absent IDs.
 - **Accept:** sanitized real lab capture plus fixture tests; at least 2 containers with shared network and **no peer edge**.
 
 ### IG-005 — Storage/path collector (critical correctness item)
@@ -64,6 +66,7 @@
 - [x] Record fixed share-level reason codes for the first failed backing check. Preserve the distinction between multiple locations, unavailable metadata, and an unverified direct path.
 - [x] Verify each reported exact-entry backing candidate within a capture budget and show share placement and Mover policy separately. Recognize covering SMB, NFS and supported local mounts, managed symlink targets and the existing parent of a missing path.
 - [x] Verify regular file locations under configured user-share paths within a separate capture budget. Preserve bounded aggregate evidence across the snapshot and show positively verified file impact for a simulated pool outage.
+- [x] Share one identity for Docker bind and volume references to the same exact local path while retaining each mount relationship and its evidence.
 - [x] Capture supported ZFS and Btrfs topology, mounted array emulation, and bounded observations from Unraid's existing SMART cache.
 - **Accept:** test cache_apps and cache_data, multi-pool share, share with mover, symbolic link; no false pool attribution.
 

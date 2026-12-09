@@ -1,6 +1,6 @@
 import {direction, t} from './i18n.js';
 import {kindLabel} from './presentation.js';
-import {cropViewport, includeContent, kindColors, overlapsViewport, printColors, simulationColors} from './pdf-diagram.js';
+import {cropViewport, includeContent, kindColors, networkConnectorStyles, overlapsViewport, printColors, simulationColors} from './pdf-diagram.js';
 
 const cardWidth = 220;
 const cardHeight = 48;
@@ -77,9 +77,11 @@ function cardStyle(node, focus, scale = 1) {
 
 function connectorStyle(edge, focus, scale = 1) {
   const outcome = simulationColors.get(edge.state);
-  const dash = edge.state === 'uncertain' ? [4, 4] : dashPatterns[edge.confidence];
+  const networkStyle = networkConnectorStyles.get(edge.networkRole);
+  const confidenceColor = edge.confidence === 'inferred' ? printColors.warning : focus ? printColors.highlight : printColors.quiet;
+  const dash = edge.state === 'uncertain' ? [4, 4] : networkStyle && !outcome ? networkStyle.dash : dashPatterns[edge.confidence];
   return {
-    stroke: outcome ?? (edge.confidence === 'inferred' ? printColors.warning : focus ? printColors.highlight : printColors.quiet),
+    stroke: outcome ?? networkStyle?.stroke ?? confidenceColor,
     lineWidth: (focus ? 3.5 : outcome ? 2.6 : 1.8) * scale,
     dash: dash?.map(value => value * scale),
   };
@@ -165,6 +167,7 @@ function graphCard(scene, node, x, y, width, height, {selected, continuation, sc
 
 function connectorMark(scene, edge, x, y, radius) {
   if (['broken', 'partial', 'uncertain'].includes(edge.state)) simulationMark(scene, x, y, radius, edge.state);
+  else if (edge.networkRole === 'unconfirmed') simulationMark(scene, x, y, radius, 'uncertain');
   else if (edge.stale) circle(scene, x, y, radius / 2, printColors.warning, printColors.paper, radius / 8);
 }
 
@@ -515,12 +518,29 @@ function viewportEdge(scene, group, edge, crop) {
       referencePoint = [...geometry.point(point.x, point.y), geometry.scale];
     }
   }
-  svgCircle(scene, group.querySelector('.map-simulation-glyph circle, .map-stale-edge'), crop, (x, y, r) => {
-    connectorMark(scene, edge, x, y, group.querySelector('.map-stale-edge') ? r * 2 : r);
-  });
-  if (referencePoint && edge.ref) {
+  const staleBadge = group.querySelector('.map-stale-edge');
+  const marker = group.querySelector('.map-simulation-glyph circle') ?? group.querySelector('.map-network-role-glyph circle') ?? staleBadge;
+  let badgePosition;
+  const drawMarker = (x, y, r) => {
+    connectorMark(scene, edge, x, y, r);
+    badgePosition = {x, y, r};
+  };
+  if (marker) {
+    svgCircle(scene, marker, crop, (x, y, r) => drawMarker(x, y, marker === staleBadge ? r * 2 : r));
+  } else if (referencePoint && edge.networkRole === 'unconfirmed') {
     const [x, y, scale] = referencePoint;
+    drawMarker(x, y, 7 * scale);
+  }
+  if (referencePoint && edge.ref) {
+    const [x, centerY, scale] = referencePoint;
     const width = (String(edge.ref).length * 5 + 10) * scale;
+    const overlapsBadge = badgePosition && Math.abs(x - badgePosition.x) < badgePosition.r + width / 2
+      && centerY + 4 * scale > badgePosition.y - badgePosition.r && centerY - 11 * scale < badgePosition.y + badgePosition.r;
+    let y = centerY;
+    if (overlapsBadge) {
+      const above = badgePosition.y - badgePosition.r - 5 * scale;
+      y = above >= 12 * scale ? above : badgePosition.y + badgePosition.r + 12 * scale;
+    }
     rect(scene, x - width / 2, y - 11 * scale, width, 15 * scale, printColors.paper);
     reference(scene, x, y, edge.ref, {align: 'center', scale, size: 8, width, target: edge.target});
   }

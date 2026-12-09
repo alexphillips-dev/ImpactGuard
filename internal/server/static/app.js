@@ -1,4 +1,4 @@
-import {captureStateLabel, componentName, filterNodes, indexGraph, routeURL, scenarioAllowed, snapshotFacts} from './explorer.js';
+import {captureStateLabel, filterNodes, indexGraph, routeURL, scenarioAllowed, snapshotFacts} from './explorer.js';
 import {element, kindLabel, renderReport} from './presentation.js';
 import {bindWorkspaceTabs, createDiagnostics} from './diagnostics.js';
 import {createDependencyMap} from './map.js';
@@ -10,6 +10,8 @@ import {msg, number, p, t} from './i18n.js';
 import {watchNativeActivity} from './native-activity.js';
 import {createStorageCoverageDetails} from './storage-coverage-details.js';
 import {createDockerTemplateIssues} from './docker-template-issues.js';
+import {componentOptionLabels, displayGraph} from './resource-identity.js';
+import {exactEdgeIndex, groupNetworkConnections, liveNetworkIDs} from './map-model.js';
 
 const historyCopyWarning = msg('Inventory refreshed. The history copy could not be saved.');
 const savedTemplatePrompt = msg('Saved templates are available for configuration review.');
@@ -30,7 +32,7 @@ const elements = Object.fromEntries(Object.entries({
 }).map(([name, id]) => [name, root.querySelector(`#${id}`)]));
 
 const state = {
-  graph: null, index: null, selected: '', snapshotID: '', legacyIncomplete: true, snapshotRequest: null, analysisRequest: null, updateAffected: null,
+  graph: null, index: null, display: null, selected: '', snapshotID: '', legacyIncomplete: true, snapshotRequest: null, analysisRequest: null, updateAffected: null,
 };
 let refreshNoticeTimer;
 const diagnostics = createDiagnostics(root, async (route, signal) => {
@@ -71,7 +73,7 @@ const comparison = createSnapshotComparison(root, {
   request: async (route, parameters, signal) => (await fetchJSON(apiURL(route, parameters), {signal}, route)).value,
   detail,
   selectComponent: {
-    available: id => state.index?.nodes.has(id),
+    available: id => state.index?.nodes.has(state.display.aliases.get(id) ?? id),
     open: dependencyMap.focusComponent,
   },
 });
@@ -199,10 +201,11 @@ function syncSelection(force = false, restoreFocus) {
 }
 
 function updateOptions(preferred = state.selected, restoreFocus) {
-  const options = filterNodes(state.graph?.nodes ?? [], elements.search.value, elements.kind.value);
+  const options = filterNodes(state.display?.graph.nodes ?? [], elements.search.value, elements.kind.value, state.display?.labels);
+  preferred = state.display?.aliases.get(preferred) ?? preferred;
   elements.component.replaceChildren();
   for (const node of options) {
-    const option = element('option', t('{name} · {kind}', {name: componentName(node), kind: kindLabel(node.kind)}));
+    const option = element('option', state.display.labels.get(node.id));
     option.dir = 'auto';
     option.value = node.id;
     elements.component.append(option);
@@ -220,16 +223,19 @@ function chooseFromGraph(id, restoreFocus) {
 }
 
 function openStorageDependent(id) {
-  if (!state.index?.nodes.has(id)) return;
+  if (!state.index?.nodes.has(state.display.aliases.get(id) ?? id)) return;
   root.querySelector('#explorer-tab').click();
   dependencyMap.focusComponent(id);
 }
 
 function summarize(graph) {
+  const {nodes} = graph === state.graph ? state.index : indexGraph(graph);
+  const edges = exactEdgeIndex(graph, {nodes});
+  const connections = groupNetworkConnections(edges, nodes, liveNetworkIDs(edges.values(), nodes)).edges;
   elements.nodeCount.textContent = number(graph.nodes.length);
-  elements.edgeCount.textContent = number(graph.edges.length);
-  elements.observedCount.textContent = number(graph.edges.filter(edge => edge.confidence === 'observed').length);
-  elements.inferredCount.textContent = number(graph.edges.filter(edge => edge.confidence === 'inferred').length);
+  elements.edgeCount.textContent = number(connections.length);
+  elements.observedCount.textContent = number(connections.filter(([, edge]) => edge.confidence === 'observed').length);
+  elements.inferredCount.textContent = number(connections.filter(([, edge]) => edge.confidence === 'inferred').length);
 }
 
 function installGraph(graph, status, snapshotID) {
@@ -247,11 +253,13 @@ function installGraph(graph, status, snapshotID) {
   const captureChanged = state.snapshotID !== (graph.snapshot_id ?? '');
   state.graph = graph;
   state.index = indexGraph(graph);
+  state.display = displayGraph(graph);
+  state.display.labels = componentOptionLabels(state.display.graph.nodes);
   state.snapshotID = graph.snapshot_id ?? '';
   state.legacyIncomplete = !facts.isDemo && (facts.captureState !== 'fresh' || facts.coverageState !== 'complete');
   elements.mode.textContent = facts.isDemo ? t('Synthetic demo')
     : facts.captureState === 'stale' ? captureStateLabel(facts.captureState) : t('Read-only snapshot');
-  summarize(graph);
+  summarize(state.display.graph);
   showRefreshNotice('');
   dependencyMap.setSnapshot(graph, state.index, facts);
   planner.setLatest(graph, state.index, facts);
@@ -259,7 +267,7 @@ function installGraph(graph, status, snapshotID) {
   showDockerTemplateIssues(graph.coverage);
 
   const kindBefore = elements.kind.value;
-  const kinds = [...new Set(graph.nodes.map(node => node.kind))].sort();
+  const kinds = [...new Set(state.display.graph.nodes.map(node => node.kind))].sort();
   resultFilters.setKinds(kinds);
   elements.kind.replaceChildren(new Option(t('All types'), ''));
   for (const kind of kinds) {

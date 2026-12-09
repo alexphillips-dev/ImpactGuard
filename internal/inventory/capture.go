@@ -146,6 +146,14 @@ func CaptureScoped(ctx context.Context, dir string, providers Providers, capture
 			}
 		}
 	}
+	pathAliases := storagePathAliases(paths)
+	paths = slices.DeleteFunc(paths, func(node model.Node) bool {
+		if pathAliases[node.ID] == "" {
+			return false
+		}
+		delete(currentPaths, node.ID)
+		return true
+	})
 	storage, available := currentSource(previous, "storage", "unraid-storage", captured)
 	if scope.DeferStorage {
 		storage, err = model.Graph{}, errors.New("storage verification deferred during native activity")
@@ -154,6 +162,7 @@ func CaptureScoped(ctx context.Context, dir string, providers Providers, capture
 	}
 	stagedStorage := stage(previous, sourceResult{"storage", storage, err}, "unraid-storage", timestamp)
 	if !stagedStorage.cache {
+		carryRetainedStoragePaths(&stagedStorage.graph, currentPaths)
 		pruneOldStoragePaths(&stagedStorage.graph, currentPaths)
 	}
 	sources = append(sources, stagedStorage)
@@ -198,6 +207,7 @@ func CaptureScoped(ctx context.Context, dir string, providers Providers, capture
 		g.Normalize()
 		mergeUnraidAPI(ctx, &g, providers.UnraidAPI)
 	}
+	reconcileIdentities(&g, pathAliases)
 	g.Normalize()
 	if err := g.Validate(); err != nil {
 		return model.Graph{}, errors.New("combined inventory validation failed")

@@ -12,6 +12,7 @@ const relations = new Set([
 const confidences = new Set(['observed', 'inferred']);
 const sourceCategories = new Map([
   ['docker', 'docker'], ['docker inspect', 'docker'], ['docker-dependencies', 'docker-dependencies'],
+  ['Docker unresolved network reference', 'docker-dependencies'],
   ['docker-engine', 'docker-engine'], ['Docker engine mount', 'docker-engine'], ['Unraid Docker configuration', 'docker-engine'],
   ['docker-templates', 'docker-templates'], ['Unraid Docker template', 'docker-templates'],
   ['libvirt', 'libvirt'], ['libvirt domain XML', 'libvirt'], ['libvirt-dependencies', 'libvirt-dependencies'],

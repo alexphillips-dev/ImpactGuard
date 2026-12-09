@@ -21,6 +21,12 @@ const simulationColors = new Map([
   ['uncertain', printColors.warning], ['keeps_access', printColors.success],
   ['removed', printColors.inactive], ['unavailable', printColors.inactive],
 ]);
+const networkConnectorStyles = new Map([
+  ['live', {stroke: printColors.success}],
+  ['configured', {stroke: printColors.highlight, dash: [10, 4]}],
+  ['template', {stroke: printColors.quiet, dash: [2, 4]}],
+  ['unconfirmed', {stroke: printColors.warning, dash: [2, 5]}],
+]);
 
 function overlapsViewport(bounds, viewport, bleed = 0) {
   return bounds.right > viewport.left - bleed && bounds.left < viewport.right + bleed
@@ -62,7 +68,7 @@ function cropViewport(viewport, content) {
   return {x: 0, y: 0, width, height, trimmed: false};
 }
 
-export {printColors, kindColors, simulationColors, overlapsViewport, includeContent, cropViewport};
+export {printColors, kindColors, simulationColors, networkConnectorStyles, overlapsViewport, includeContent, cropViewport};
 async function artworkPixels(source, signal) {
   try {
     const url = new URL(source, location.href);

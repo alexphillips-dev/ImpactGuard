@@ -171,7 +171,7 @@ func matchCaddyUpstreams(docker model.Graph, from model.Node, hosts map[string]b
 		}
 		if n.Kind == "network" && n.Attributes["namespace"] == "docker" {
 			id, verified := strings.CutPrefix(n.ID, "docker-network:")
-			if verified && dockerID.MatchString(id) {
+			if verified && dockerNetworkID.MatchString(id) && n.Attributes[model.DockerNetworkInventoryAttribute] != "missing" {
 				switch n.Name {
 				case "", "bridge", "host", "none", "ingress":
 				default:

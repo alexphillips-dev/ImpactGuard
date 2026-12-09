@@ -4,6 +4,7 @@ import {createDependencyMap} from './map.js';
 import {compareNodes} from './map-model.js';
 import {plannerPDFBrief} from './pdf-brief.js';
 import {element, kindLabel, preflightSection} from './presentation.js';
+import {componentOptionLabels} from './resource-identity.js';
 
 const operations = {
   stop_container: {kind: 'container', label: msg('Simulate container stop'), title: msg('Stop container'), quick: true},
@@ -150,6 +151,7 @@ export function createPlanner(root, {request, reloadSnapshot, containerIconURL, 
   let latest;
   let baseline;
   let candidates = [];
+  let targetLabels = new Map();
   let plan = {kind: '', node: '', action: '', lists: [[]], active: 0, step: -1};
   let previousPlans = [];
   let pending;
@@ -231,7 +233,7 @@ export function createPlanner(root, {request, reloadSnapshot, containerIconURL, 
 
   function renderTargets() {
     const options = targetsFor(plan.kind).map(node => {
-      const option = new Option(t('{name} · {kind}', {name: componentName(node), kind: kindLabel(node.kind)}), node.id);
+      const option = new Option(targetLabels.get(node.id), node.id);
       option.dir = 'auto';
       return option;
     });
@@ -772,6 +774,7 @@ export function createPlanner(root, {request, reloadSnapshot, containerIconURL, 
     previousPlans = [];
     clearComparison();
     candidates = [...baseline.index.nodes.values()].filter(node => supportedKinds.has(node.kind)).sort(compareNodes);
+    targetLabels = componentOptionLabels(candidates);
     const kinds = new Set(candidates.map(node => node.kind));
     const options = [...kinds].map(kind => new Option(kindLabel(kind), kind));
     options.sort((a, b) => a.text.localeCompare(b.text, locale));

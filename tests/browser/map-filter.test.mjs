@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {indexGraph} from '../../internal/server/static/explorer.js';
-import {edgeKey, exactEdgeIndex, groupRelationships, projectMap} from '../../internal/server/static/map-model.js';
+import {edgeKey, exactEdgeIndex, groupNetworkConnections, groupRelationships, networkLinkRoles, projectMap} from '../../internal/server/static/map-model.js';
 
 function node(id, kind) {
   return {id, name: id, kind};
@@ -89,4 +89,49 @@ test('an exact trace does not reinsert hidden resources or disconnected trace ho
   const observedHidden = project(graph, {trace, filter: {confidence: 'observed'}, hide: hideInferredDisks});
   assert.deepEqual([...observedHidden.hidden].sort(), ['consumer', 'disk', 'upstream']);
   assert.equal(observedHidden.active.size, 0);
+});
+
+test('network connection grouping preserves exact traces and filters out underlying records independently', () => {
+  const network = {...node('docker-network:bridge', 'network'), attributes: {namespace: 'docker'}};
+  const installed = edge('app', network.id, 'observed', 'configured_for');
+  const live = {...edge('app', network.id, 'observed', 'attached_to'), evidence: [{source: 'docker inspect'}]};
+  const template = {...installed, savedTemplateId: 'template:app', evidence: [{source: 'Unraid Docker template'}]};
+  const inferred = {...installed, confidence: 'inferred'};
+  const graph = {nodes: [node('app', 'container'), network], edges: [installed, live, template, inferred]};
+  const index = indexGraph(graph);
+  const liveNetworks = new Set([network.id]);
+  const trace = {path: ['app', network.id], hops: [live]};
+  const unfiltered = project(graph, {anchor: network.id, trace});
+  const grouped = groupNetworkConnections(unfiltered.edges, index.nodes, liveNetworks);
+  assert.deepEqual(unfiltered.active, new Set([edgeKey(live)]));
+  assert.equal(grouped.edges.length, 1);
+  const [[key, connection]] = grouped.edges;
+  assert.deepEqual(connection.networkRoles, ['live', 'configured', 'template', 'unconfirmed']);
+  assert.deepEqual(connection.evidence.map(item => item.source).sort(), ['Unraid Docker template', 'docker inspect']);
+  assert.equal(connection.members.length, 4);
+  assert.ok(connection.members.every(member => grouped.aliases.get(member.key) === key));
+  assert.notEqual(edgeKey(template), edgeKey(installed));
+
+  const onlyConfigured = project(graph, {anchor: network.id, trace, filter: {confidence: 'observed', relation: 'configured_for'}});
+  const [[filteredKey, filtered]] = groupNetworkConnections(onlyConfigured.edges, index.nodes, liveNetworks).edges;
+  assert.equal(filteredKey, key);
+  assert.equal(onlyConfigured.active.size, 0);
+  assert.deepEqual(filtered.networkRoles, ['configured', 'template']);
+  assert.deepEqual(filtered.evidence.map(item => item.source), ['Unraid Docker template']);
+});
+
+test('unknown network targets preserve saved provenance and VM definitions remain configured', () => {
+  const namespace = 'docker';
+  const unknown = {...node('docker-network:stored', 'network'), attributes: {namespace}};
+  const present = {...node('docker-network:current', 'network'), attributes: {namespace, docker_network_inventory: 'present'}};
+  const placeholder = {...node('docker-template-network:bridge', 'network'), attributes: {namespace: 'docker-template'}};
+  const {nodes} = indexGraph({nodes: [node('app', 'container'), node('vm', 'vm'), node('saved', 'docker_template'),
+    node('libvirt-net', 'network'), unknown, present, placeholder], edges: []});
+  const assignments = [
+    [edge('app', unknown.id, 'observed', 'configured_for'), ['unconfirmed', 'configured']],
+    [edge('saved', placeholder.id, 'observed', 'configured_for'), ['unconfirmed', 'template']],
+    [edge('saved', present.id, 'observed', 'configured_for'), ['template']],
+    [edge('vm', 'libvirt-net', 'observed', 'attached_to'), ['configured']],
+  ];
+  for (const [link, roles] of assignments) assert.deepEqual(networkLinkRoles(link, nodes), roles);
 });

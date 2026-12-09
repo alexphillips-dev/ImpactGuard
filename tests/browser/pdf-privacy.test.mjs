@@ -49,6 +49,9 @@ test('shared PDF evidence comes from observed relationships with fixed source an
   assert.deepEqual(privacy.evidence({...edge, evidence: [null, 'raw evidence', {detail: 'raw description'}]}, capturedAt), []);
   assert.equal(privacy.evidence(edge, null)[0].timing, 'Observation time unavailable');
   assert.equal(privacy.evidence(edge, '2026-12-09T15:00:00Z')[0].timing, 'After capture');
+  assert.deepEqual(privacy.evidence({...edge, relation: 'configured_for', evidence: [
+    {source: 'Docker unresolved network reference', detail: 'private old network identity', observed_at: observedAt},
+  ]}, capturedAt), [{source: 'Docker dependencies', detail: '', timing: '1 to 15 minutes'}]);
   const encoded = JSON.stringify(privacy.evidence(edge, capturedAt));
   for (const secret of [nodes[0].id, nodes[0].name, nodes[0].attributes.token, nodes[1].name, observedAt, capturedAt, 'private-context', 'secret', 'private-host']) {
     assert.ok(!encoded.includes(secret), `found identifying value ${secret}`);

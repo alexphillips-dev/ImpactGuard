@@ -1,13 +1,14 @@
 import {backendText} from './backend-text.js';
-import {componentName, coverageReasonLabel, coverageSourceLabel, coverageStateLabel, dateText, displayLabel, evidenceSourceLabel, filterNodes} from './explorer.js';
+import {componentName, coverageReasonLabel, coverageSourceLabel, coverageStateLabel, dateText, displayLabel, evidenceSourceLabel, filterNodes, indexGraph} from './explorer.js';
 import {direction, locale, number, p, t} from './i18n.js';
 import {componentEvidenceFacts, dockerTemplateStatusLabel, isComparableDockerTemplate} from './map-evidence-facts.js';
 import {element, kindLabel} from './presentation.js';
-import {cardHeight, compareNodes, edgeKey, exactEdgeIndex, groupRelationships, layoutMap, minCardWidth, projectMap} from './map-model.js';
+import {cardHeight, compareNodes, edgeKey, exactEdgeIndex, groupNetworkConnections, groupRelationships, layoutMap, liveNetworkIDs, minCardWidth, networkLinkRoles, projectMap} from './map-model.js';
 import {createMapViewport, maxMapScale} from './map-viewport.js';
 import {pdfSectionBlocks, pdfSections} from './pdf-content.js';
 import {buildPDFGraph, capturePDFViewport} from './pdf-graph.js';
 import {createPDFPrivacy} from './pdf-privacy.js';
+import {componentKindLabel, componentOptionLabels, displayGraph} from './resource-identity.js';
 import {bindWorkspacePDF} from './workspace-pdf.js';
 
 const svgNS = 'http://www.w3.org/2000/svg';
@@ -29,6 +30,7 @@ const kindGroups = new Map([
 ]);
 const evidenceSources = new Map([
   ['docker inspect', ['docker']], ['libvirt domain XML', ['libvirt', 'libvirt-dependencies']],
+  ['Docker unresolved network reference', ['docker', 'docker-dependencies']],
   ['Unraid Docker template', ['docker-templates']],
   ['Unraid Docker configuration', ['docker-engine']],
   ['Docker engine mount', ['docker-engine']],
@@ -43,6 +45,13 @@ const evidenceSources = new Map([
 const confidenceValues = new Set(['observed', 'inferred']);
 const pathLabels = {observed: t('observed path'), inferred: t('inferred path'), unknown: t('unknown path')};
 const sourceStates = new Set(['complete', 'partial', 'unavailable', 'demo']);
+const networkStyles = {
+  live: {label: t('Live network attachment'), style: 'solid', tone: 'success'},
+  configured: {label: t('Configured network assignment'), style: 'network-configured', tone: 'info'},
+  template: {label: t('Saved template network'), style: 'dotted', tone: 'neutral'},
+  unconfirmed: {label: t('Unconfirmed network reference'), style: 'unconfirmed', tone: 'warning'},
+};
+const statePriority = ['broken', 'partial', 'uncertain', 'affected'];
 const simulationStates = {
   broken: {symbol: '×', label: t('Simulated break')},
   affected: {symbol: '!', label: t('Potentially affected')},
@@ -102,14 +111,14 @@ function fileVerificationSection(verification, pathName, cumulative = false) {
   return section;
 }
 
-function evidenceIdentity(title, kind, badges) {
+function evidenceIdentity(title, kind, badges, label = kindLabel(kind)) {
   const identity = element('div', undefined, 'map-evidence-identity');
   const heading = element('h4', title);
   heading.dir = 'auto';
   const tags = element('div', undefined, 'map-evidence-badges');
   if (kind) {
     identity.dataset.kind = kind;
-    tags.append(element('span', kindLabel(kind), 'map-evidence-kind'));
+    tags.append(element('span', label, 'map-evidence-kind'));
   }
   tags.append(...badges);
   identity.append(heading, tags);
@@ -225,6 +234,12 @@ function simulationGlyph(state, radius = 8) {
   return badge;
 }
 
+function uncertainNetworkGlyph() {
+  const badge = svgElement('g', {class: 'map-network-role-glyph', 'aria-hidden': true});
+  badge.append(svgElement('circle', {r: 8}), svgElement('text', {y: 0}, '?'));
+  return badge;
+}
+
 function simulationBadge(state) {
   const badge = element('span', simulationStates[state].label, 'map-status map-simulation-status');
   badge.dataset.simulationState = state;
@@ -237,6 +252,15 @@ export function createDependencyMap(root, {
 }) {
   const find = id => root.querySelector(`#${idPrefix}${id}`);
   const topology = find('map-topology');
+  const legend = topology.querySelector('.legend');
+  const networkLegend = new Map(Object.entries(networkStyles).map(([role, {label}]) => {
+    const entry = element('span');
+    const sample = element('i', role === 'unconfirmed' ? '?' : undefined);
+    sample.setAttribute('aria-hidden', 'true');
+    entry.dataset.networkRole = role;
+    entry.append(sample, element('span', label));
+    return [role, entry];
+  }));
   const diagram = find('map-diagram');
   const svg = find('network-svg');
   const plot = find('network-plot');
@@ -273,6 +297,9 @@ export function createDependencyMap(root, {
   const diagramConnections = new Map();
   let index = {nodes: new Map(), connected: new Map()};
   let edges = new Map();
+  let liveNetworks = new Set();
+  let resourceAliases = new Map();
+  let savedTemplates = new Map();
   let overviewNodes = [];
   let overviewKind = '';
   let overviewStart = 0;
@@ -295,6 +322,8 @@ export function createDependencyMap(root, {
   let highlightedNodes = new Set();
   let impactPage = impactPageSize;
   let projection;
+  let connectionView;
+  let resourceLabels = new Map();
   let isResultHidden;
   let layout;
   let mode;
@@ -323,7 +352,7 @@ export function createDependencyMap(root, {
       overviewSearchActive: Boolean(overviewSearch.value.trim()), overviewMatches,
       exclusionsActive: Boolean(isResultHidden),
       visibleComponents: overviewOpen ? overviewRows.children.length : projection?.nodes.size,
-      visibleRelationships: overviewOpen ? 0 : projection?.edges.length,
+      visibleRelationships: overviewOpen ? 0 : connectionView?.edges.length,
       hiddenComponents: overviewOpen ? 0 : projection?.hidden.size,
       movedCards: movedCards.size, inspectType: overviewOpen ? undefined : inspection?.type,
       traceActive: !overviewOpen && Boolean(activeTrace()),
@@ -400,7 +429,7 @@ export function createDependencyMap(root, {
           for (const key of [...shownNodes, ...shownEdges]) returns.set(key, 'diagram');
         }
       }
-      const relationships = projection.edges.filter(([key]) => shownEdges.has(connections.get(key).id));
+      const relationships = connectionView.edges.filter(([key]) => shownEdges.has(connections.get(key).id));
       if (full || (!diagram.hidden && sections.some(section => section.figure))) {
         if (relationships.length) sections.push({
           title: full ? t('Relationships in the filtered map') : t('Relationships in the viewport'),
@@ -424,15 +453,17 @@ export function createDependencyMap(root, {
     const connections = new Map();
     for (const [key, {node, layer}] of projection.nodes) {
       const ref = `N${nodes.size + 1}`;
-      nodes.set(key, {id: ref, label: privacy.alias(key), kind: privacy.kindCode(node.kind), kindLabel: privacy.kind(node.kind),
+      nodes.set(key, {id: ref, label: privacy.shared ? privacy.alias(key) : visibleResourceName(node),
+        kind: privacy.kindCode(node.kind), kindLabel: privacy.shared ? privacy.kind(node.kind) : componentKindLabel(node),
         layer, state: simulatedNodes.get(key), stale: stale(nodeSources(node)), ref, target: `evidence-${ref}`,
         artwork: !privacy.shared && node.kind === 'container' ? containerArtwork(node) : undefined});
     }
-    for (const [key, edge] of projection.edges) {
+    for (const [key, edge] of connectionView.edges) {
       const ref = `E${connections.size + 1}`;
       const confidence = confidenceOf(edge);
       connections.set(key, {id: ref, from: nodes.get(edge.from).id, to: nodes.get(edge.to).id,
-        label: privacy.relation(edge.relation), confidence, state: simulatedEdges.get(key),
+        label: relationshipLabel(edge, privacy.relation), confidence, state: connectionState(key, edge),
+        networkRole: edge.networkRole, networkRoles: edge.networkRoles,
         stale: stale(edgeSources(edge)), ref, target: `evidence-${ref}`});
     }
     return {nodes, connections, graph: {
@@ -465,23 +496,24 @@ export function createDependencyMap(root, {
       ], rows: components,
     }]});
     const relationships = [];
-    for (const [key, edge] of projection.edges) {
+    for (const [key, edge] of connectionView.edges) {
       const record = connections.get(key);
       if (!shownEdges.has(record.id)) continue;
-      const records = privacy.evidence(edge, facts.capturedAt);
-      const identity = t('{from} → {to} · {relation} · {confidence}', {
-        from: privacy.alias(edge.from), to: privacy.alias(edge.to), relation: record.label,
-        confidence: privacy.confidence(record.confidence),
-      });
-      const description = [record.ref, identity, simulationStates[record.state]?.label,
-        record.stale && t('Stale evidence')].filter(Boolean).join(' · ');
-      for (const [i, item] of (records.length ? records : [null]).entries()) {
-        relationships.push([
-          i === 0 ? {anchor: record.target, text: description} : description,
-          item ? [item.source, item.detail].filter(Boolean).join(' · ') : '',
-          item?.timing ?? '',
-          link(record),
-        ]);
+      let first = true;
+      for (const member of edge.members ?? [{key, edge}]) {
+        const records = privacy.evidence(member.edge, facts.capturedAt);
+        const identity = t('{from} → {to} · {relation} · {confidence}', {
+          from: pdfEvidenceEndpoint(edge.from, nodes, privacy), to: pdfEvidenceEndpoint(edge.to, nodes, privacy),
+          relation: relationshipLabel(member.edge, privacy.relation),
+          confidence: privacy.confidence(confidenceOf(member.edge)),
+        });
+        const description = [record.ref, identity, simulationStates[simulatedEdges.get(member.key)]?.label,
+          stale(edgeSources(member.edge)) && t('Stale evidence')].filter(Boolean).join(' · ');
+        for (const item of records.length ? records : [null]) {
+          relationships.push([first ? {anchor: record.target, text: description} : description,
+            item ? [item.source, item.detail].filter(Boolean).join(' · ') : '', item?.timing ?? '', link(record)]);
+          first = false;
+        }
       }
     }
     if (relationships.length) sections.push({title: t('Relationship evidence'), blocks: [{
@@ -493,19 +525,24 @@ export function createDependencyMap(root, {
     return sections;
   }
 
+  function pdfEvidenceEndpoint(id, nodes, privacy) {
+    const node = index.nodes.get(id);
+    return !privacy.shared && node.kind === 'network' ? nodeName(node) : nodes.get(id).label;
+  }
+
   function graphPDFMetrics() {
     if (simulation) {
       const affected = simulation.components.filter(item => ['affected', 'partial', 'unavailable'].includes(item.state)).length;
       const uncertain = simulation.components.filter(item => item.state === 'uncertain').length;
-      const broken = [...simulatedEdges.values()].filter(state => state === 'broken').length;
+      const broken = connectionView.edges.filter(([key, edge]) => connectionState(key, edge) === 'broken').length;
       return [
         {label: t('Potentially affected components'), value: number(affected), tone: affected ? 'info' : 'neutral'},
         {label: t('Uncertain impact'), value: number(uncertain), tone: uncertain ? 'warning' : 'neutral'},
         {label: t('Broken relationships'), value: number(broken), tone: broken ? 'danger' : 'neutral'},
       ];
     }
-    const observed = projection.edges.filter(([, edge]) => confidenceOf(edge) === 'observed').length;
-    const inferred = projection.edges.filter(([, edge]) => confidenceOf(edge) === 'inferred').length;
+    const observed = connectionView.edges.filter(([, edge]) => confidenceOf(edge) === 'observed').length;
+    const inferred = connectionView.edges.filter(([, edge]) => confidenceOf(edge) === 'inferred').length;
     return [
       {label: t('Components in graph'), value: number(projection.nodes.size), tone: 'info'},
       {label: t('Observed relationships'), value: number(observed)},
@@ -518,6 +555,7 @@ export function createDependencyMap(root, {
     const shown = [...nodes.filter(node => !visibleNodeIDs || visibleNodeIDs.has(node.id)),
       ...edges.filter(edge => !visibleEdgeIDs || visibleEdgeIDs.has(edge.id))];
     const states = new Set(shown.map(record => record.state));
+    for (const role of new Set(shown.map(record => record.networkRole).filter(Boolean))) legend.push(networkStyles[role]);
     if (states.has('broken')) legend.push({label: simulationStates.broken.label, style: 'broken', tone: 'danger'});
     if (states.has('uncertain')) legend.push({label: simulationStates.uncertain.label, style: 'warning', tone: 'warning'});
     if (states.has('partial')) legend.push({label: simulationStates.partial.label, style: 'solid', tone: 'danger'});
@@ -531,7 +569,7 @@ export function createDependencyMap(root, {
 
   function pdfResource(id, privacy) {
     const node = index.nodes.get(id);
-    return {text: t('{name} · {kind}', {name: privacy.alias(id), kind: privacy.kind(node?.kind)}),
+    return {text: privacy.shared ? t('{name} · {kind}', {name: privacy.alias(id), kind: privacy.kind(node?.kind)}) : nodeName(node),
       mono: !privacy.shared && node?.kind === 'storage_path'};
   }
 
@@ -551,13 +589,13 @@ export function createDependencyMap(root, {
       const label = displayLabel(confidence);
       const possibleBacking = confidence === 'inferred' && edge.relation === 'hosted_on'
         && index.nodes.get(edge.from)?.attributes?.storage_resolution === 'virtual_share';
-      const relation = [privacy.relation(edge.relation), possibleBacking && t('Possible backing')].filter(Boolean).join(' · ');
+      const relation = [record.label, possibleBacking && t('Possible backing')].filter(Boolean).join(' · ');
       const row = [{text: record.ref, target: record.target}, pdfResource(edge.from, privacy), relation, pdfResource(edge.to, privacy), {
         text: isStale ? t('{label} · stale', {label}) : label,
         tone: isStale || confidence === 'inferred' ? 'warning' : 'neutral',
       }];
       if (simulation) {
-        const state = simulatedEdges.get(key);
+        const state = record.state;
         row.push({
           text: simulationStates[state]?.label ?? '—',
           tone: state === 'broken' || state === 'partial' ? 'danger' : state === 'uncertain' ? 'warning' : 'neutral',
@@ -569,7 +607,7 @@ export function createDependencyMap(root, {
   }
 
   function relationshipListPDF(privacy, connections) {
-    const groups = groupRelationships(projection, selection);
+    const groups = groupRelationships(connectionView, selection);
     const blocks = [];
     for (const [key, label] of [['prerequisites', t('Prerequisites')], ['dependents', t('Dependents')]]) {
       for (const [depth, scope] of [['direct', t('Direct')], ['indirect', t('Indirect')]]) {
@@ -593,8 +631,9 @@ export function createDependencyMap(root, {
     const rows = [...overviewRows.querySelectorAll('[data-overview-node]')].map(entry => {
       const node = index.nodes.get(entry.dataset.overviewNode);
       const status = !privacy.shared && node.kind === 'docker_template' ? dockerTemplateStatusLabel(node.attributes?.template_status) : undefined;
-      const label = [privacy.alias(node.id), status].filter(Boolean).join(' · ');
-      return [{text: label, mono: !privacy.shared && node.kind === 'storage_path'}, privacy.kind(node.kind),
+      const label = [privacy.shared ? privacy.alias(node.id) : visibleResourceName(node), status].filter(Boolean).join(' · ');
+      const kind = privacy.shared ? privacy.kind(node.kind) : componentKindLabel(node);
+      return [{text: label, mono: !privacy.shared && node.kind === 'storage_path'}, kind,
         ...[...entry.querySelectorAll('.map-overview-link-count strong')].map(count => count.textContent)];
     });
     return [{type: 'table', columns, rows}];
@@ -619,22 +658,62 @@ export function createDependencyMap(root, {
       storage_path: ['storage-path-resolution'],
     };
     if (node.id === 'service:docker-engine') return [coverage.get('docker-engine')].filter(Boolean);
-    return (Object.hasOwn(sources, node.kind) ? sources[node.kind] : []).map(id => coverage.get(id)).filter(Boolean);
+    const ids = Object.hasOwn(sources, node.kind) ? sources[node.kind] : [];
+    return [...ids, ...(savedTemplates.has(node.id) ? ['docker-templates'] : [])].map(id => coverage.get(id)).filter(Boolean);
   }
 
   function stale(sources) {
     return facts.captureState === 'stale' || sources.some(source => source.stale === true);
   }
 
+  function connectionKey(key) {
+    return connectionView?.aliases.get(key) ?? key;
+  }
+
+  function connectionFor(key) {
+    return connectionView?.byKey.get(connectionKey(key)) ?? edges.get(key);
+  }
+
+  function connectionKeys(key, edge) {
+    return edge.members?.map(member => member.key) ?? [key];
+  }
+
+  function connectionSimulationKey(key, edge) {
+    const keys = connectionKeys(key, edge);
+    for (const state of statePriority) {
+      const match = keys.find(candidate => simulatedEdges.get(candidate) === state);
+      if (match) return match;
+    }
+    return keys.find(candidate => simulatedEdgePaths.has(candidate)) ?? key;
+  }
+
+  function connectionState(key, edge) {
+    return simulatedEdges.get(connectionSimulationKey(key, edge));
+  }
+
+  function relationshipLabel(edge, relationLabel = kindLabel) {
+    const roles = edge.networkRoles ?? networkLinkRoles(edge, index.nodes, liveNetworks);
+    if (roles.length) return roles.map(value => networkStyles[value].label).join(' · ');
+    const label = relationLabel(edge.relation);
+    return edge.savedTemplateId ? [label, t('Saved Docker template')].join(' · ') : label;
+  }
+
   function edgeName(edge) {
     return t('{from} → {to} · {relation} · {confidence}', {
-      from: componentName(index.nodes.get(edge.from)), to: componentName(index.nodes.get(edge.to)),
-      relation: kindLabel(edge.relation), confidence: displayLabel(confidenceOf(edge)),
+      from: visibleResourceName(index.nodes.get(edge.from)), to: visibleResourceName(index.nodes.get(edge.to)),
+      relation: relationshipLabel(edge), confidence: displayLabel(confidenceOf(edge)),
     });
   }
 
   function nodeName(node) {
-    return t('{name} · {kind}', {name: componentName(node), kind: kindLabel(node.kind)});
+    return resourceLabels.get(node.id) ?? t('{name} · {kind}', {name: componentName(node), kind: componentKindLabel(node)});
+  }
+
+  function visibleResourceName(node) {
+    const name = componentName(node);
+    const standardLabel = t('{name} · {kind}', {name, kind: componentKindLabel(node)});
+    const label = resourceLabels.get(node.id);
+    return label && label !== standardLabel ? label : name;
   }
 
   function containerArtwork(node) {
@@ -650,7 +729,7 @@ export function createDependencyMap(root, {
   function focusedMapControl() {
     const focused = document.activeElement;
     if (!focused || focused.closest('[hidden]')) return;
-    const {nodeId, edgeFrom, edgeTo, edgeRelation, confidence, inspectorFocus, overviewKind, overviewNode, impactId} = focused.dataset;
+    const {nodeId, edgeKey, inspectorFocus, overviewKind, overviewNode, impactId} = focused.dataset;
     if (inspector.contains(focused)) return {surface: 'inspector', key: inspectorFocus};
     if (overview.contains(focused)) {
       if (overviewKind !== undefined) return {surface: 'overview', attribute: 'overviewKind', key: overviewKind};
@@ -658,7 +737,7 @@ export function createDependencyMap(root, {
     }
     if (impactPanel.contains(focused) && impactId !== undefined) return {surface: 'impact', key: impactId};
     if (plot.contains(focused) || peerList.contains(focused) || relationshipList.contains(focused)) {
-      const key = nodeId ? `node:${nodeId}` : `edge:${edgeKey({from: edgeFrom, to: edgeTo, relation: edgeRelation, confidence})}`;
+      const key = nodeId ? `node:${nodeId}` : `edge:${edgeKey}`;
       return {surface: 'topology', key};
     }
   }
@@ -686,15 +765,20 @@ export function createDependencyMap(root, {
   }
 
   function syncInspection() {
+    const inspectedKey = inspection?.type === 'edge' ? connectionKey(inspection.key) : inspection?.key;
     for (const [key, matches] of controls) {
-      const pressed = inspection && (key === `${inspection.type}:${inspection.key}`
-        || (!graphList.hidden && inspection.listRow && key === `edge:${inspection.listRow}`));
+      const pressed = inspection && (key === `${inspection.type}:${inspectedKey}`
+        || (!graphList.hidden && inspection.listRow && key === `edge:${connectionKey(inspection.listRow)}`));
       for (const match of matches) match.setAttribute('aria-pressed', String(Boolean(pressed)));
     }
   }
 
   function activeTrace() {
-    if (inspection?.type === 'edge') return simulatedEdgePaths.get(inspection.key) ?? trace;
+    if (inspection?.type === 'edge') {
+      const {key} = inspection;
+      const edge = connectionFor(key);
+      return simulatedEdgePaths.get(key) ?? (edge && simulatedEdgePaths.get(connectionSimulationKey(key, edge))) ?? trace;
+    }
     if (inspection?.type === 'node') return simulatedPaths.get(inspection.key) ?? trace;
     return trace;
   }
@@ -717,24 +801,27 @@ export function createDependencyMap(root, {
       mode = display;
       setVisibility();
     }
-    selectComponent(id, restoreFocus || display);
+    selectComponent(resourceAliases.get(id) ?? id, restoreFocus || display);
   }
 
   function drawEdge(key, edge, offset) {
     const isStale = stale(edgeSources(edge));
     const confidence = confidenceOf(edge);
-    const state = simulatedEdges.get(key);
+    const state = connectionState(key, edge);
+    const keys = connectionKeys(key, edge);
     const label = state ? [edgeName(edge), simulationStates[state].label].join(' · ') : edgeName(edge);
     const group = svgControl({
       class: 'map-edge', 'data-edge-from': edge.from, 'data-edge-to': edge.to, 'data-edge-relation': edge.relation,
       'data-edge-key': key,
-      'data-confidence': confidence, 'data-stale': isStale, 'data-highlighted': highlights.has(key),
-      'data-active-path': projection.active.has(key),
+      'data-confidence': confidence, 'data-stale': isStale, 'data-highlighted': keys.some(candidate => highlights.has(candidate)),
+      'data-active-path': keys.some(candidate => projection.active.has(candidate)),
     }, isStale ? t('{label} · stale evidence', {label}) : label, () => inspect('edge', key, media.matches));
+    if (edge.networkRole) group.dataset.networkRole = edge.networkRole;
     const hit = svgElement('path', {class: 'edge-hit', 'aria-hidden': true});
-    const line = svgElement('path', {class: 'edge-line', 'marker-start': `url(#${idPrefix}ig-${confidence}-arrow)`, 'aria-hidden': true});
+    const arrow = !state && edge.networkRole ? `network-${edge.networkRole}` : confidence;
+    const line = svgElement('path', {class: 'edge-line', 'marker-start': `url(#${idPrefix}ig-${arrow}-arrow)`, 'aria-hidden': true});
     const tail = state === 'broken' ? svgElement('path', {class: 'edge-line edge-break-tail', 'aria-hidden': true}) : null;
-    const marker = ['broken', 'uncertain', 'partial'].includes(state) ? simulationGlyph(state) : null;
+    const marker = ['broken', 'uncertain', 'partial'].includes(state) ? simulationGlyph(state) : edge.networkRole === 'unconfirmed' ? uncertainNetworkGlyph() : null;
     const badge = isStale && !marker ? svgElement('circle', {r: 4, class: 'map-stale-edge', 'aria-hidden': true}) : null;
     group.append(hit, line);
     if (state) group.dataset.simulationState = state;
@@ -845,9 +932,9 @@ export function createDependencyMap(root, {
       const x = node.kind === 'container' ? 38 : 11;
       const kindX = node.kind === 'container' ? x : 21;
       // A legal filename can contain a line break. Keep its card on one line.
-      const name = element('div', componentName(node).replaceAll('\n', '␊').replaceAll('\r', '␍'), 'map-node-name');
+      const name = element('div', visibleResourceName(node).replaceAll('\n', '␊').replaceAll('\r', '␍'), 'map-node-name');
       name.dir = 'auto';
-      const kindName = kindLabel(node.kind);
+      const kindName = componentKindLabel(node);
       const kind = svgElement('text', {y: 17, class: 'map-node-kind', direction, 'aria-hidden': true},
         stale(nodeSources(node)) ? t('{kind} · stale', {kind: kindName}) : kindName);
       kindProbe.append(kind);
@@ -871,7 +958,7 @@ export function createDependencyMap(root, {
     layout = layoutMap(projection.nodes, slots, widths);
     for (const [id, position] of layout.positions) Object.assign(position, movedCards.get(id));
     const pairs = new Map();
-    for (const pair of projection.edges) {
+    for (const pair of connectionView.edges) {
       const [, edge] = pair;
       const endpoints = JSON.stringify([edge.from, edge.to].sort());
       if (!pairs.has(endpoints)) pairs.set(endpoints, []);
@@ -891,8 +978,8 @@ export function createDependencyMap(root, {
   function listResource(node) {
     const resource = element('span', undefined, 'map-list-resource');
     resource.dataset.kind = node.kind;
-    const name = element('bdi', componentName(node), 'map-list-name');
-    resource.append(name, element('span', kindLabel(node.kind), 'map-list-kind'));
+    const name = element('bdi', visibleResourceName(node), 'map-list-name');
+    resource.append(name, element('span', componentKindLabel(node), 'map-list-kind'));
     const status = node.kind === 'docker_template' ? dockerTemplateStatusLabel(node.attributes?.template_status) : undefined;
     if (status) resource.append(element('span', status, 'map-list-caption'));
     return resource;
@@ -950,16 +1037,19 @@ export function createDependencyMap(root, {
 
   function listRelationship([key, edge], direct) {
     const isStale = stale(edgeSources(edge));
-    const state = simulatedEdges.get(key);
+    const state = connectionState(key, edge);
+    const keys = connectionKeys(key, edge);
     const label = state ? [edgeName(edge), simulationStates[state].label].join(' · ') : edgeName(edge);
     const confidence = confidenceOf(edge);
     const entry = button(undefined, () => inspect('edge', key, compactList.matches), 'component-button map-list-row');
     entry.setAttribute('aria-label', isStale ? t('{label} · stale', {label}) : label);
     entry.setAttribute('aria-controls', inspector.id);
     Object.assign(entry.dataset, {
-      edgeFrom: edge.from, edgeTo: edge.to, edgeRelation: edge.relation, confidence,
-      stale: String(isStale), highlighted: String(highlights.has(key)), activePath: String(projection.active.has(key)),
+      edgeKey: key, edgeFrom: edge.from, edgeTo: edge.to, edgeRelation: edge.relation, confidence,
+      stale: String(isStale), highlighted: String(keys.some(candidate => highlights.has(candidate))),
+      activePath: String(keys.some(candidate => projection.active.has(candidate))),
     });
+    if (edge.networkRole) entry.dataset.networkRole = edge.networkRole;
     const from = index.nodes.get(edge.from);
     const to = index.nodes.get(edge.to);
     if (direct) entry.append(listResource(edge.from === selection ? to : from));
@@ -970,7 +1060,7 @@ export function createDependencyMap(root, {
       route.append(listResource(from), arrow, listResource(to));
       entry.append(route);
     }
-    entry.append(element('span', kindLabel(edge.relation), 'map-list-relation'));
+    entry.append(element('span', relationshipLabel(edge), 'map-list-relation'));
     const status = element('span', undefined, 'map-list-confidence');
     status.append(element('span', displayLabel(confidence), `map-status confidence-${confidence}`));
     if (state) {
@@ -999,7 +1089,7 @@ export function createDependencyMap(root, {
   }
 
   function renderList() {
-    const groups = groupRelationships(projection, selection);
+    const groups = groupRelationships(connectionView, selection);
     peerList.replaceChildren(listHeader(groups));
     const relationships = document.createDocumentFragment();
     const columnLabels = () => {
@@ -1077,15 +1167,25 @@ export function createDependencyMap(root, {
     parent.append(section);
   }
 
-  function renderEdgeEvidence(edge) {
+  function relationshipEvidenceRecords(key, edge, peer) {
+    return (edge.members ?? [{key, edge}]).flatMap(member => {
+      const context = edge.members || peer ? [relationshipLabel(member.edge), peer && visibleResourceName(peer),
+        edge.members && displayLabel(confidenceOf(member.edge)), simulationStates[simulatedEdges.get(member.key)]?.label,
+      ].filter(Boolean).join(' · ') : undefined;
+      return (member.edge.evidence ?? []).map(item => ({item, context}));
+    });
+  }
+
+  function renderEdgeEvidence(key, edge) {
     const content = document.createDocumentFragment();
     const confidence = confidenceOf(edge);
     const sources = edgeSources(edge);
     const badges = [element('span', displayLabel(confidence), `confidence confidence-${confidence}`)];
     if (stale(sources)) badges.push(element('span', t('Stale evidence'), 'map-status map-status-stale'));
-    const state = simulatedEdges.get(edgeKey(edge));
+    const simulationKey = simulatedEdgePaths.has(key) ? key : connectionSimulationKey(key, edge);
+    const state = simulatedEdges.get(simulationKey);
     if (state) badges.push(simulationBadge(state));
-    content.append(evidenceIdentity(kindLabel(edge.relation), null, badges));
+    content.append(evidenceIdentity(relationshipLabel(edge), null, badges));
     if (state && state !== 'partial') {
       const description = state === 'broken' ? t('The selected action interrupts this connection in the preview.')
         : state === 'uncertain' ? t('The captured evidence leaves the outcome of this connection uncertain.')
@@ -1098,12 +1198,12 @@ export function createDependencyMap(root, {
       const proof = backing || consumption;
       content.append(fileVerificationSection(proof, nodeName(index.nodes.get(proof.path_id)), Boolean(simulation?.timeline)));
     }
-    appendSimulationEvidence(content, simulatedEdgePaths.get(edgeKey(edge)), [edge.from, edge.to]);
+    appendSimulationEvidence(content, simulatedEdgePaths.get(simulationKey), [edge.from, edge.to]);
     const endpoints = element('dl', undefined, 'map-evidence-endpoints map-inspector-actions');
     for (const [label, id] of [[t('From'), edge.from], [t('To'), edge.to]]) {
       const row = element('div');
       const value = element('dd');
-      const control = button(nodeName(index.nodes.get(id)), () => inspect('node', id, true, edgeKey(edge)), 'component-button');
+      const control = button(nodeName(index.nodes.get(id)), () => inspect('node', id, true, key), 'component-button');
       control.dataset.inspectorFocus = JSON.stringify(['endpoint', label, id]);
       control.dir = 'auto';
       value.append(control);
@@ -1111,7 +1211,8 @@ export function createDependencyMap(root, {
       endpoints.append(row);
     }
     content.append(evidenceSection('endpoints', t('Connection'), endpoints));
-    evidenceRecords(content, (edge.evidence ?? []).map(item => ({item})), 12);
+    const records = relationshipEvidenceRecords(key, edge);
+    evidenceRecords(content, records, edge.members ? records.length : 12);
     sourceDetails(content, sources);
     return content;
   }
@@ -1131,10 +1232,10 @@ export function createDependencyMap(root, {
       control.dataset.evidencePeer = peer.id;
       control.dataset.evidenceRelation = edge.relation;
       control.setAttribute('aria-label', edgeName(edge));
-      const name = element('strong', componentName(peer));
+      const name = element('strong', visibleResourceName(peer));
       name.dir = 'auto';
       const meta = element('span', undefined, 'map-evidence-link-meta');
-      meta.append(element('span', kindLabel(edge.relation)),
+      meta.append(element('span', relationshipLabel(edge)),
         element('span', displayLabel(confidence), `confidence confidence-${confidence}`));
       control.append(name, meta);
       row.append(control);
@@ -1230,7 +1331,7 @@ export function createDependencyMap(root, {
   function renderNodeEvidence(node) {
     const content = document.createDocumentFragment();
     const connected = index.connected.get(node.id) ?? [];
-    const related = projection.edges.filter(([, edge]) => edge.from === node.id || edge.to === node.id);
+    const related = connectionView.edges.filter(([, edge]) => edge.from === node.id || edge.to === node.id);
     const prerequisites = related.filter(([, edge]) => edge.from === node.id);
     const dependents = related.filter(([, edge]) => edge.to === node.id);
     const sources = [...new Map([...nodeSources(node), ...related.flatMap(([, edge]) => edgeSources(edge))]
@@ -1241,7 +1342,7 @@ export function createDependencyMap(root, {
     if (stale(sources)) tags.push(element('span', t('Stale evidence'), 'map-status map-status-stale'));
     const state = simulatedNodes.get(node.id);
     if (state) tags.push(simulationBadge(state));
-    content.append(evidenceIdentity(componentName(node), node.kind, tags));
+    content.append(evidenceIdentity(visibleResourceName(node), node.kind, tags, componentKindLabel(node)));
     appendFileEvidence(content, node.id);
     appendSimulationEvidence(content, simulatedPaths.get(node.id), [node.id]);
     const actions = element('div', undefined, 'map-inspector-actions');
@@ -1271,15 +1372,22 @@ export function createDependencyMap(root, {
       for (const text of notes) section.append(element('p', text, 'map-evidence-note'));
       content.append(section);
     }
+    const template = savedTemplates.get(node.id);
+    if (template) {
+      const {badges, fields} = componentEvidenceFacts(template);
+      content.append(evidenceSection('saved-template', t('Saved Docker template'),
+        ...badges.map(label => element('span', label, 'map-status')), evidenceFacts(fields)));
+    }
     evidenceLinks(content, t('Prerequisites'), 'prerequisites', prerequisites, 'to');
     evidenceLinks(content, t('Dependents'), 'dependents', dependents, 'from');
-    const omitted = new Set(connected.map(edgeKey)).size - related.length;
+    const allDirect = new Map(connected.map(edge => [edgeKey(edge), edge]));
+    const omitted = groupNetworkConnections(allDirect, index.nodes, liveNetworks).edges.length - related.length;
     if (omitted > 0) {
       content.append(element('p', p('{count} direct relationship outside this view.', '{count} direct relationships outside this view.', omitted), 'map-evidence-note'));
     }
-    const records = [...prerequisites, ...dependents].flatMap(([, edge]) => {
+    const records = [...prerequisites, ...dependents].flatMap(([key, edge]) => {
       const peer = index.nodes.get(edge.from === node.id ? edge.to : edge.from);
-      return (edge.evidence ?? []).map(item => ({item, context: [kindLabel(edge.relation), componentName(peer)].join(' · ')}));
+      return relationshipEvidenceRecords(key, edge, peer);
     });
     evidenceRecords(content, records, 4);
     sourceDetails(content, sources);
@@ -1336,7 +1444,7 @@ export function createDependencyMap(root, {
     if (!graphList.hidden && compactList.matches) {
       // Keep the same inspector with the activated row, including when inspecting either endpoint.
       const key = inspection?.type === 'edge' ? inspection.key : inspection?.listRow;
-      const [row] = controls.get(`edge:${key}`) ?? [];
+      const [row] = controls.get(`edge:${connectionKey(key)}`) ?? [];
       if (row) host = row.parentElement;
       else if (inspection?.listRow === null) host = peerList;
     }
@@ -1350,9 +1458,9 @@ export function createDependencyMap(root, {
   function renderEvidence() {
     placeInspector();
     const node = inspection?.type === 'node' ? index.nodes.get(inspection.key) : null;
-    const edge = inspection?.type === 'edge' ? edges.get(inspection.key) : null;
+    const edge = inspection?.type === 'edge' ? connectionFor(inspection.key) : null;
     const inspectionChanged = renderedInspection?.type !== inspection?.type || renderedInspection?.key !== inspection?.key;
-    evidence.replaceChildren(node ? renderNodeEvidence(node) : edge ? renderEdgeEvidence(edge)
+    evidence.replaceChildren(node ? renderNodeEvidence(node) : edge ? renderEdgeEvidence(inspection.key, edge)
       : inspection?.type === 'impact' && trace ? renderImpactEvidence(trace) : element('p', t('Select a component or a relationship.'), 'map-evidence-note'));
     if (recheck?.message && (node?.id === recheck.id || edge?.from === recheck.id
       || edge?.to === recheck.id || activeTrace()?.path?.includes(recheck.id))) {
@@ -1458,7 +1566,7 @@ export function createDependencyMap(root, {
   }
 
   function renderOverviewRows() {
-    const matches = filterNodes(overviewNodes, overviewSearch.value, overviewKind);
+    const matches = filterNodes(overviewNodes, overviewSearch.value, overviewKind, resourceLabels);
     overviewMatches = matches.length;
     const end = Math.min(overviewStart + overviewPageSize, matches.length);
     overviewRows.replaceChildren(...matches.slice(overviewStart, end).map(overviewRow));
@@ -1517,6 +1625,7 @@ export function createDependencyMap(root, {
     const filter = {confidence: confidence.value, relation: relation.value};
     const previousNodes = projection?.nodes;
     projection = projectMap(index, edges, selection, filter, activeTrace(), highlights, isResultHidden);
+    connectionView = {...groupNetworkConnections(projection.edges, index.nodes, liveNetworks), reachable: projection.reachable};
     const layoutChanged = reflow && previousNodes && (previousNodes.size !== projection.nodes.size
       || [...projection.nodes].some(([id, {layer}]) => previousNodes.get(id)?.layer !== layer));
     if (layoutChanged) {
@@ -1537,21 +1646,26 @@ export function createDependencyMap(root, {
     const visibleCount = projection.nodes.size;
     const scope = selection ? t('{components} · {relationships}', {
       components: p('{count} component', '{count} components', visibleCount),
-      relationships: p('{count} relationship', '{count} relationships', projection.edges.length),
+      relationships: p('{count} relationship', '{count} relationships', connectionView.edges.length),
     }) : t('Choose a component to explore');
     const hidden = projection.hidden.size;
     find('graph-scope').textContent = hidden
       ? [scope, p('{count} component hidden by filters', '{count} components hidden by filters', hidden)].join(' · ') : scope;
+    const visibleRoles = new Set(connectionView.edges.map(([, edge]) => edge.networkRole));
+    for (const [role, entry] of networkLegend) {
+      if (visibleRoles.has(role)) legend.append(entry);
+      else entry.remove();
+    }
     find('map-fit').disabled = !visibleCount;
     confidence.disabled = !visibleCount;
     relation.disabled = !visibleCount;
     if (inspection?.type === 'node' && !projection.nodes.has(inspection.key)) inspection = selection ? {type: 'node', key: selection} : null;
     if (inspection?.type === 'edge') {
-      const edge = edges.get(inspection.key);
+      const edge = connectionFor(inspection.key);
       if (!edge || projection.hidden.has(edge.from) || projection.hidden.has(edge.to)) inspection = {type: 'node', key: selection};
     }
     const listRow = inspection?.type === 'edge' ? inspection.key : inspection?.listRow;
-    if (!graphList.hidden && listRow && !controls.has(`edge:${listRow}`)) inspection = {type: 'node', key: selection};
+    if (!graphList.hidden && listRow && !controls.has(`edge:${connectionKey(listRow)}`)) inspection = {type: 'node', key: selection};
     syncInspection();
     renderEvidence();
     renderImpacts();
@@ -1576,10 +1690,15 @@ export function createDependencyMap(root, {
 
   function setSnapshot(graph, nextIndex, snapshotFacts) {
     clearSimulation();
-    index = nextIndex;
+    const displayed = displayGraph(graph);
+    index = displayed.graph === graph ? nextIndex : indexGraph(displayed.graph);
+    resourceAliases = displayed.aliases;
+    savedTemplates = displayed.savedTemplates;
+    resourceLabels = componentOptionLabels(displayed.graph.nodes);
     facts = snapshotFacts;
-    edges = exactEdgeIndex(graph, index);
-    overviewNodes = [...graph.nodes].sort(compareNodes);
+    edges = exactEdgeIndex(displayed.graph, index);
+    liveNetworks = liveNetworkIDs(edges.values(), index.nodes);
+    overviewNodes = [...displayed.graph.nodes].sort(compareNodes);
     overviewStart = 0;
     const capturedAt = graph.origin !== 'unavailable' && dateText(snapshotFacts.capturedAt);
     overviewCapture.textContent = capturedAt ? t('Captured {time}', {time: capturedAt}) : t('Capture time unavailable');
@@ -1602,7 +1721,8 @@ export function createDependencyMap(root, {
   }
 
   function setSelection(id, restoreFocus) {
-    const next = index.nodes.has(id) ? id : '';
+    const canonical = resourceAliases.get(id) ?? id;
+    const next = index.nodes.has(canonical) ? canonical : '';
     if (next !== selection) {
       clearSimulation();
       selection = next;
