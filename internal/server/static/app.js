@@ -8,6 +8,7 @@ import {createDependencyMap} from './map.js';
 import {createPlanner} from './planner.js';
 import {impactPDFBrief} from './pdf-brief.js';
 import {createSnapshotComparison} from './comparison.js';
+import {createFindings} from './findings.js';
 import {createResultFilters} from './result-filters.js';
 import {msg, number, p, t} from './i18n.js';
 import {watchNativeActivity} from './native-activity.js';
@@ -50,7 +51,7 @@ const diagnostics = createDiagnostics(root, async signal => {
     return (await fetchJSON(apiURL('diagnostics'), {signal}, 'diagnostics')).value;
   }
 }, refreshEvidence, storageEvidencePending);
-const showStorageCoverageDetails = createStorageCoverageDetails(root, openStorageDependent);
+const showStorageCoverageDetails = createStorageCoverageDetails(root, openMapComponent);
 const showDockerTemplateIssues = createDockerTemplateIssues(root);
 const {detail} = diagnostics;
 const containerIconURL = root.dataset.apiGateway ? name => apiURL('container-icon', {name}) : null;
@@ -86,10 +87,13 @@ const comparison = createSnapshotComparison(root, {
   request: async (route, parameters, signal) => (await fetchJSON(apiURL(route, parameters), {signal}, route)).value,
   detail,
   selectComponent: {
-    available: id => state.index?.nodes.has(state.display.aliases.get(id) ?? id),
-    open: dependencyMap.focusComponent,
+    available: id => state.index?.nodes.has(currentComponentID(id)),
+    open: openMapComponent,
+    canPlan: canPlanCurrentComponent,
+    plan: openPlannerComponent,
   },
 });
+const findings = createFindings(root, {openComponent: openMapComponent});
 bindWorkspaceTabs(root, {
   'explorer-tab': () => {
     detail.workspace('dependency_map');
@@ -99,12 +103,21 @@ bindWorkspaceTabs(root, {
     detail.workspace('planner');
     planner.open(state.selected);
   },
+  'history-tab': () => {
+    detail.workspace('history');
+    comparison.open();
+  },
+  'findings-tab': () => {
+    detail.workspace('findings');
+    refreshEvidence();
+    findings.open();
+  },
   'diagnostics-tab': () => {
     detail.workspace('diagnostics');
     refreshEvidence();
     diagnostics.open();
   },
-});
+}, {'history-tab': () => comparison.close()});
 
 function apiURL(route, parameters) {
   return routeURL(location.href, root.dataset.apiGateway, route, parameters);
@@ -236,8 +249,23 @@ function chooseFromGraph(id, restoreFocus) {
   updateOptions(id, restoreFocus);
 }
 
-function openStorageDependent(id) {
-  if (!state.index?.nodes.has(state.display.aliases.get(id) ?? id)) return;
+function currentComponentID(id) {
+  return state.display?.aliases.get(id) ?? id;
+}
+
+function canPlanCurrentComponent(id) {
+  const current = currentComponentID(id);
+  return state.index?.nodes.has(current) && planner.canSelectTarget(current);
+}
+
+function openPlannerComponent(id) {
+  if (!canPlanCurrentComponent(id)) return;
+  root.querySelector('#planner-tab').click();
+  planner.selectTarget(currentComponentID(id));
+}
+
+function openMapComponent(id) {
+  if (!state.index?.nodes.has(currentComponentID(id))) return;
   root.querySelector('#explorer-tab').click();
   dependencyMap.focusComponent(id);
 }
@@ -258,6 +286,7 @@ function updateSnapshotFacts(facts) {
   elements.mode.textContent = facts.isDemo ? t('Synthetic demo')
     : facts.captureState === 'stale' ? captureStateLabel(facts.captureState) : t('Read-only snapshot');
   showStorageCoverageDetails(state.graph, state.index, facts);
+  findings.setSnapshot(state.graph, state.index, facts);
 }
 
 function scheduleEvidenceCheck(nextExpiry) {

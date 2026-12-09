@@ -1,4 +1,6 @@
 @import url('./planner-timeline.css');
+@import url('./history.css');
+@import url('./findings.css');
 
 body.ig-standalone { margin: 0; background: Canvas; color-scheme: light dark; }
 
@@ -837,17 +839,9 @@ html:not(:where(.Theme--white, .Theme--black, .Theme--azure, .Theme--gray)) #imp
   #impactguard-app .map-overview-link-count > span { display: inline; }
   #impactguard-app .map-overview-link-count strong { color: var(--ig-text); }
 }
-#impactguard-app .snapshot-comparison { padding: 14px; overflow-wrap: anywhere; border-top: 1px solid var(--ig-border); }
-#impactguard-app .snapshot-comparison h3 { margin: 0 0 6px; font-size: 15px; }
-#impactguard-app .comparison-controls { display: flex; align-items: end; gap: 8px 12px; flex-wrap: wrap; }
-#impactguard-app .comparison-controls :is(label, button) { margin: 0; }
-#impactguard-app .comparison-controls label { flex: 1 1 205px; min-width: 0; }
+#impactguard-app .comparison-controls label { margin: 0; }
 #impactguard-app .comparison-controls select { margin-top: 4px; }
-#impactguard-app .comparison-controls button { min-height: 37px; }
-#impactguard-app #comparison-status:empty { display: none; }
 #impactguard-app #comparison-results { color: var(--ig-text); font-size: 13px; }
-#impactguard-app .comparison-change-group ul { display: grid; gap: 6px; margin: 0 0 10px; padding-inline-start: 20px; }
-#impactguard-app .comparison-change-group .secondary { margin-inline-start: 7px; }
 #impactguard-app .results { margin-top: 14px; }
 #impactguard-app .results .panel-header { padding-bottom: 10px; border-bottom: 1px solid var(--ig-border); }
 #impactguard-app .results-status { color: var(--ig-muted); }

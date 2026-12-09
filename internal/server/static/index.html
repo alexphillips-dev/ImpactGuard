@@ -16,6 +16,8 @@
         <div class="workspace-tabs" role="tablist" aria-label="Workspace views">
           <button id="explorer-tab" type="button" role="tab" aria-selected="true" aria-controls="explorer-panel">Dependency Map</button>
           <button id="planner-tab" type="button" role="tab" aria-selected="false" aria-controls="planner-panel" tabindex="-1" disabled>Planner</button>
+          <button id="history-tab" type="button" role="tab" aria-selected="false" aria-controls="history-panel" tabindex="-1" disabled>History</button>
+          <button id="findings-tab" type="button" role="tab" aria-selected="false" aria-controls="findings-panel" tabindex="-1" disabled>Findings</button>
           <button id="diagnostics-tab" type="button" role="tab" aria-selected="false" aria-controls="diagnostics-panel" tabindex="-1" disabled>Diagnostics</button>
         </div>
       </nav>
@@ -85,7 +87,6 @@
                 <button data-map-mode="overview" type="button" aria-controls="map-overview" aria-pressed="false">System overview</button>
               </div>
               <div class="map-header-actions">
-                <button id="comparison-toggle" class="secondary" type="button" aria-controls="snapshot-comparison" aria-expanded="false">Compare snapshots</button>
                 <details class="map-pdf-options">
                   <summary class="secondary">PDF options</summary>
                   <div class="map-pdf-settings">
@@ -103,17 +104,6 @@
               </div>
             </header>
             <p id="map-pdf-status" class="impact-note map-pdf-status" role="status" hidden></p>
-            <section id="snapshot-comparison" class="snapshot-comparison" aria-labelledby="comparison-heading" hidden>
-              <h3 id="comparison-heading">Compare snapshots</h3>
-              <div class="comparison-controls">
-                <label for="comparison-base">Baseline capture<select id="comparison-base" disabled></select></label>
-                <label for="comparison-target">Comparison capture<select id="comparison-target" disabled></select></label>
-                <button id="comparison-run" class="secondary" type="button" disabled>Compare</button>
-                <button id="comparison-reload" class="secondary" type="button">Reload captures</button>
-              </div>
-              <p id="comparison-status" role="status"></p>
-              <div id="comparison-results"></div>
-            </section>
             <div id="map-topology" class="map-topology">
               <div class="map-maincolumn">
                 <div class="map-tools">
@@ -276,6 +266,36 @@
           </section>
         </section>
         <div id="planner-map"></div>
+      </div>
+      <div id="history-panel" class="content" role="tabpanel" aria-labelledby="history-tab" tabindex="0" hidden>
+        <div class="title-row">
+          <h1 id="comparison-heading">History</h1>
+        </div>
+        <div class="panel history-layout">
+          <section class="history-sidebar" aria-labelledby="history-captures-heading">
+            <h2 id="history-captures-heading">Saved captures</h2>
+            <p class="impact-note">Captures from this boot</p>
+            <div id="history-captures"></div>
+            <button id="comparison-reload" class="secondary" type="button">Reload captures</button>
+          </section>
+          <section id="snapshot-comparison" class="history-comparison" aria-labelledby="comparison-heading">
+            <div class="comparison-controls">
+              <label for="comparison-base">Baseline capture<select id="comparison-base" disabled></select></label>
+              <div class="history-target">
+                <span>Comparison capture</span>
+                <strong id="comparison-target">—</strong>
+              </div>
+            </div>
+            <p id="comparison-status" role="status"></p>
+            <div id="comparison-results"></div>
+          </section>
+        </div>
+      </div>
+      <div id="findings-panel" class="content" role="tabpanel" aria-labelledby="findings-tab" tabindex="0" hidden>
+        <div class="title-row">
+          <h1>Findings</h1>
+        </div>
+        <div id="findings-results"></div>
       </div>
       <div id="diagnostics-panel" class="content" role="tabpanel" aria-labelledby="diagnostics-tab" tabindex="0" hidden>
         <div class="title-row">

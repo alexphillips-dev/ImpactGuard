@@ -116,8 +116,6 @@ function suppressStorageClaims(value, storageChanging, aged, currentDockerBlocke
 
 function cloneMap(source) {
   const map = source.cloneNode(true);
-  map.querySelector('#comparison-toggle').remove();
-  map.querySelector('#snapshot-comparison').remove();
   map.querySelector('[data-map-mode="overview"]').remove();
   const prefix = id => 'planner-' + id;
   for (const node of [map, ...map.querySelectorAll('*')]) {
@@ -994,5 +992,16 @@ export function createPlanner(root, {request, storageFenced, reloadSnapshot, con
     }
   }
 
-  return {open, setLatest};
+  function canSelectTarget(id) {
+    return !rebasing && supportedKinds.has((baseline ?? latest)?.index.nodes.get(id)?.kind)
+      && (!baseline || !hasNewSnapshot());
+  }
+
+  function selectTarget(id) {
+    if (!canSelectTarget(id)) return;
+    chooseTarget(id);
+    target.focus();
+  }
+
+  return {open, setLatest, canSelectTarget, selectTarget};
 }

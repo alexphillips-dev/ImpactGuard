@@ -49,9 +49,13 @@ Planner reads the evidence from the supplied capture. The authenticated native g
 | Authenticated WebGUI read | Response |
 |---|---|
 | `GET /plugins/impactguard/api.php?route=history` | `snapshots` ordered newest first and an `unavailable` count for unreadable entries. Each capture includes its ID, capture time, origin, counts, and coverage indicator. |
-| `GET /plugins/impactguard/api.php?route=compare&base=…&target=…` | Semantic component and relationship changes, names and kinds for involved components, total change counts, a detail limit indicator, and counts of removals the evidence cannot establish. |
+| `GET /plugins/impactguard/api.php?route=compare&base=…&target=…` | Semantic component and relationship changes, names and kinds for involved components, bounded before-and-after summaries when available, total change counts, a detail limit indicator, and counts of removals the evidence cannot establish. |
 
 Comparison accepts two different lowercase SHA-256 snapshot IDs from the boot-local history. The worker checks file safety and capture integrity. Pool data-member changes require a positive observation and a complete, comparable census of the same pool in the other capture. VM disk and network observations from incompatible definition views are omitted from the comparison with a warning. An observed VM dependency removal can be verified with complete libvirt evidence and comparable definitions even when an unrelated collector is partial. Changes in runtime path resolution and backing verification are excluded from configuration changes. These authenticated responses include local topology labels. The sanitized support export records only operation categories and outcomes for these routes. Standalone mode has one fixture or captured graph. Use the local history CLI to compare files saved outside the boot-local store.
+
+The History workspace uses these existing routes. Before-and-after component summaries may include explicitly supported settings. Relationship summaries may include the snapshot's endpoint labels, bounded observation source and time, and the access mode reported for Docker bind and volume mounts. These summaries use an allowlist of display fields.
+
+Findings projects confirmed conditions from the current loaded graph and effective source coverage. Diagnostics records workspace activity using fixed categories.
 
 ## Error responses
 

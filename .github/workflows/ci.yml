@@ -53,7 +53,7 @@ jobs:
         env:
           IMPACTGUARD_DIAGNOSTICS_FIXTURES: ${{ runner.temp }}/impactguard-schema
         run: |
-          node --test tests/browser/explorer.test.mjs tests/browser/native-dashboard.test.mjs tests/browser/diagnostics-*.test.mjs
+          node --test tests/browser/explorer.test.mjs tests/browser/native-dashboard.test.mjs tests/browser/findings.test.mjs tests/browser/diagnostics-*.test.mjs
           "$RUNNER_TEMP/impactguard-schema/bin/python" scripts/check-diagnostics-schema.py \
             "$IMPACTGUARD_DIAGNOSTICS_FIXTURES/support-full.json" "$IMPACTGUARD_DIAGNOSTICS_FIXTURES/support-browser-only.json"
       - name: HTTP smoke

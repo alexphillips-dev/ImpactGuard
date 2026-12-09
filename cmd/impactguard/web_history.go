@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -127,21 +128,42 @@ func runWebHistoryQuery(route, query string, input io.Reader, output io.Writer) 
 }
 
 type historyResourceChange struct {
-	ID     string `json:"id"`
-	Change string `json:"change"`
+	ID     string                  `json:"id"`
+	Change string                  `json:"change"`
+	Before *historyResourceVersion `json:"before,omitempty"`
+	After  *historyResourceVersion `json:"after,omitempty"`
 }
 
 type historyDependencyChange struct {
-	From       string `json:"from"`
-	To         string `json:"to"`
-	Relation   string `json:"relation"`
-	Confidence string `json:"confidence"`
-	Change     string `json:"change"`
+	From       string                    `json:"from"`
+	To         string                    `json:"to"`
+	Relation   string                    `json:"relation"`
+	Confidence string                    `json:"confidence"`
+	Change     string                    `json:"change"`
+	Before     *historyDependencyVersion `json:"before,omitempty"`
+	After      *historyDependencyVersion `json:"after,omitempty"`
 }
 
 type historyResourceName struct {
 	Name string `json:"name"`
 	Kind string `json:"kind"`
+}
+
+type historyResourceVersion struct {
+	historyResourceName
+	Settings map[string]string `json:"settings,omitempty"`
+}
+
+type historyObservation struct {
+	Source      string `json:"source"`
+	ObservedAt  string `json:"observed_at,omitempty"`
+	MountAccess string `json:"mount_access,omitempty"`
+}
+
+type historyDependencyVersion struct {
+	FromName     string               `json:"from_name,omitempty"`
+	ToName       string               `json:"to_name,omitempty"`
+	Observations []historyObservation `json:"observations,omitempty"`
 }
 
 type webHistoryReport struct {
@@ -166,24 +188,136 @@ func projectHistoryChanges(source history.Report, captures []model.Graph) webHis
 		Warnings: source.Warnings, ResourceChangeCount: len(source.Resources), DependencyChangeCount: len(source.Dependencies),
 		DetailsLimited: len(source.Resources) > webHistoryChangeLimit || len(source.Dependencies) > webHistoryChangeLimit,
 	}
-	for _, change := range source.Resources[:min(len(source.Resources), webHistoryChangeLimit)] {
-		result.Resources = append(result.Resources, historyResourceChange{ID: change.ID, Change: change.Change})
+	resources := source.Resources[:min(len(source.Resources), webHistoryChangeLimit)]
+	dependencies := source.Dependencies[:min(len(source.Dependencies), webHistoryChangeLimit)]
+	for _, change := range resources {
+		result.Resources = append(result.Resources, historyResourceChange{
+			ID: change.ID, Change: change.Change,
+			Before: projectResourceVersion(change.Before, change.After),
+			After:  projectResourceVersion(change.After, change.Before),
+		})
 		result.ResourceNames[change.ID] = historyResourceName{}
 	}
-	for _, change := range source.Dependencies[:min(len(source.Dependencies), webHistoryChangeLimit)] {
-		result.Dependencies = append(result.Dependencies, historyDependencyChange{
-			From: change.From, To: change.To, Relation: limitHistoryLabel(change.Relation, 96), Confidence: change.Confidence, Change: change.Change,
-		})
+	// Normalized comparison keys can differ from the IDs in an older
+	// attachment. Include those original IDs when collecting display names.
+	referenceIDs := map[string]bool{}
+	for _, change := range dependencies {
 		result.ResourceNames[change.From], result.ResourceNames[change.To] = historyResourceName{}, historyResourceName{}
+		for _, edge := range []*model.Edge{change.Before, change.After} {
+			if edge != nil {
+				referenceIDs[edge.From], referenceIDs[edge.To] = true, true
+			}
+		}
 	}
-	for _, capture := range captures {
+	labels := [2]map[string]string{{}, {}}
+	for index, capture := range captures[:min(len(captures), len(labels))] {
 		for _, node := range capture.Nodes {
 			if _, needed := result.ResourceNames[node.ID]; needed {
 				result.ResourceNames[node.ID] = historyResourceName{Name: limitHistoryLabel(node.Name, 512), Kind: limitHistoryLabel(node.Kind, 64)}
 			}
+			if referenceIDs[node.ID] {
+				labels[index][node.ID] = limitHistoryLabel(node.Name, 512)
+			}
 		}
 	}
+	for _, change := range dependencies {
+		result.Dependencies = append(result.Dependencies, historyDependencyChange{
+			From: change.From, To: change.To, Relation: limitHistoryLabel(change.Relation, 96), Confidence: change.Confidence, Change: change.Change,
+			Before: projectDependencyVersion(change.Before, labels[0]),
+			After:  projectDependencyVersion(change.After, labels[1]),
+		})
+	}
 	return result
+}
+
+var historySettingValue = regexp.MustCompile(`^[A-Za-z0-9_.:-]{1,128}$`)
+
+var historySettings = map[string][]string{
+	"container":       {"network_mode"},
+	"docker_template": {"network_mode"},
+	"vm":              {"autostart"},
+	"disk":            {"filesystem"},
+	"pool":            {"filesystem", "storage_redundancy"},
+	"share":           {"storage_primary_kind", "storage_primary", "storage_secondary_kind", "storage_secondary", "storage_mover"},
+}
+
+func projectResourceVersion(node, other *model.Node) *historyResourceVersion {
+	if node == nil {
+		return nil
+	}
+	result := &historyResourceVersion{historyResourceName: historyResourceName{
+		Name: limitHistoryLabel(node.Name, 512), Kind: limitHistoryLabel(node.Kind, 64),
+	}}
+	for _, key := range historySettings[node.Kind] {
+		value := node.Attributes[key]
+		if !historySettingValue.MatchString(value) {
+			continue
+		}
+		// A changed node can also contain unseen settings from an incomplete
+		// capture. Show a field delta only when both sides recorded a value.
+		if other != nil && (node.Kind != other.Kind || value == other.Attributes[key] ||
+			!historySettingValue.MatchString(other.Attributes[key])) {
+			continue
+		}
+		if result.Settings == nil {
+			result.Settings = make(map[string]string)
+		}
+		result.Settings[key] = value
+	}
+	return result
+}
+
+func projectDependencyVersion(edge *model.Edge, labels map[string]string) *historyDependencyVersion {
+	if edge == nil {
+		return nil
+	}
+	version := &historyDependencyVersion{FromName: labels[edge.From], ToName: labels[edge.To]}
+	seen := map[historyObservation]bool{}
+	for _, evidence := range edge.Evidence {
+		switch evidence.Source {
+		case "docker inspect", model.LibvirtDefinitionSource, model.DockerUnresolvedNetworkEvidenceSource,
+			"Unraid Docker template", "Unraid Docker configuration", "Docker engine mount",
+			"Unraid disks.ini and kernel mount table", "Unraid user share path",
+			"Unraid exclusive share and kernel mount table", "Unraid share entry location and kernel mount table",
+			model.NativePoolTopologyEvidenceSource, "Operator declaration", "Caddy route configuration":
+		default:
+			continue
+		}
+		observation := historyObservation{Source: evidence.Source}
+		if observed, err := time.Parse(time.RFC3339, evidence.ObservedAt); err == nil {
+			observation.ObservedAt = observed.UTC().Format(time.RFC3339Nano)
+		}
+		if edge.Relation == "mounts" && evidence.Source == "docker inspect" {
+			observation.MountAccess = historyMountAccess(evidence.Detail)
+		}
+		if !seen[observation] {
+			seen[observation] = true
+			version.Observations = append(version.Observations, observation)
+			if len(version.Observations) == 4 {
+				break
+			}
+		}
+	}
+	return version
+}
+
+func historyMountAccess(detail string) string {
+	kind, description, _ := strings.Cut(detail, " mount ")
+	if kind != "bind" && kind != "volume" {
+		return ""
+	}
+	// Docker inspect records both the path and mode in a descriptive string.
+	// Project only the fixed mode without returning either embedded path.
+	if !strings.HasPrefix(description, "/") || !strings.Contains(description, " from /") {
+		return ""
+	}
+	if strings.HasSuffix(description, " (writable: false)") {
+		return "read_only"
+	}
+	if strings.HasSuffix(description, " (writable: true)") {
+		return "read_write"
+	}
+	return ""
 }
 
 func limitHistoryLabel(value string, limit int) string {

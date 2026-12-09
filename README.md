@@ -27,8 +27,10 @@ For an existing dev install, use **Plugins → Check for Updates**. The package 
 
 | Area | What it shows |
 | --- | --- |
-| **Dependency Map** | Explore prerequisites and dependents in a draggable diagram, a relationship list, or a system inventory. Filter by resource, relationship, and confidence, then inspect the source and age of the evidence. Compare saved snapshots to see what changed. |
+| **Dependency Map** | Explore prerequisites and dependents in a draggable diagram, a relationship list, or a system inventory. Filter by resource, relationship, and confidence, then inspect the source and age of the evidence. |
 | **Maintenance Planner** | Simulate container stops or removals, pool outages, disk failures, and disk replacement with a rebuild. Preview ordered steps, review restart blockers, and compare two plans on the same snapshot. |
+| **History** | Compare captures from this boot, inspect changes and coverage warnings, and open a current component in the Map or Planner. |
+| **Findings** | Review confirmed missing workload paths and missing Docker network assignments grouped by affected resource. |
 | **Storage evidence** | Inspect mount resolution, share policy, pool membership, and file placement. Recheck a selected user-share path when physical backing remains unclear. |
 | **Reports and diagnostics** | Export the current view or full filtered map as a searchable PDF with clickable evidence. Planner PDFs include a maintenance brief and A/B outcomes when a comparison is open. Use share-safe PDF aliases or download sanitized diagnostics JSON for support. |
 

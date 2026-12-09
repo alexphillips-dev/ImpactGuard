@@ -450,7 +450,7 @@ export function createDependencyMap(root, {
       if (!shared) sections.push(...pdfSections([{element: inspector}, {element: impactPanel}]));
       sections.push(...pdfEvidence(privacy, nodes, connections, shownNodes, shownEdges, returns));
     }
-    if (!shared) sections.push(...pdfSections([...pdf.sections, {element: find('snapshot-comparison')}]));
+    if (!shared) sections.push(...pdfSections(pdf.sections));
     return {title: pdf.title, subject: selected && privacy.alias(selected.id), facts: summary.filter(item => item.value),
       metrics, brief, highlights: shared ? [] : pdf.highlights?.(), sections,
       filename: shared || full ? pdf.filename.replace(/\.pdf$/, `${full ? '-full-map' : ''}${shared ? '-share-safe' : ''}.pdf`) : pdf.filename};

@@ -29,6 +29,10 @@ test('browser diagnostics retain useful workflow details without retaining suppl
         files_on_pool: 2, files_elsewhere: 1, multiple_locations: 3, unverified: 4}],
     },
   });
+  tracker.workspace('history');
+  tracker.workspace('findings');
+  tracker.workspace(omitted);
+  assert.equal(tracker.snapshot().session.workspace, 'findings');
   tracker.workspace('diagnostics');
   tracker.activity({mover: 'active', watcher: 'active', mover_phase: 'tracking', changes: ['storage', omitted, 'storage'],
     snapshot_id: omitted, generation: omitted, last_change_at: omitted}, true);
@@ -78,6 +82,8 @@ test('browser diagnostics retain useful workflow details without retaining suppl
   assert.equal(bundle.comparison.suppressed_relationship_removals, 5);
   assert.deepEqual(bundle.last_capture, {trigger: 'manual', method: 'direct', outcome: 'busy', last_task_state: 'none'});
   assert.equal(bundle.event_counts.automatic_capture_started, 1);
+  assert.equal(bundle.event_counts.open_history, 1);
+  assert.equal(bundle.event_counts.open_findings, 1);
   assert.equal(bundle.event_counts.manual_capture_started, 1);
   assert.deepEqual(bundle.requests.refresh, {outcomes: {ok: 1, http_error: 1}, durations: {under_100ms: 1, '1s_to_5s': 1},
     responses: {'200': 1, '429': 1}, last: {outcome: 'http_error', duration: '1s_to_5s', response: '429'}});

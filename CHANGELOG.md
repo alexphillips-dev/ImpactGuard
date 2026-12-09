@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026.12.09.20 — History and Findings workspaces
+
+History compares saved captures with before-and-after details. Findings shows confirmed missing workload paths and Docker network assignments with affected components and evidence. See the [release notes](docs/releases/2026.12.09.20.md).
+
 ## 2026.12.09.19 — Reconcile storage evidence and simulate Docker restarts accurately
 
 Disk inventory stays available when running mounts disagree with Unraid’s disk list. Planner checks missing Docker networks and occupied ports in step order. History, the map, and sanitized Diagnostics preserve the freshness of their evidence. See the [release notes](docs/releases/2026.12.09.19.md).

@@ -95,7 +95,7 @@
       "fail_disk", "remove_disk", "replace_disk", "finish_rebuild", "unknown"]},
     "event": {
       "enum": [
-        "open_dependency_map", "open_planner", "open_diagnostics", "map_view_changed", "planner_view_changed",
+        "open_dependency_map", "open_planner", "open_history", "open_findings", "open_diagnostics", "map_view_changed", "planner_view_changed",
         "map_filter_changed", "planner_filter_changed", "result_exclusions_changed", "map_trace_focused", "planner_trace_focused",
         "map_evidence_selected", "planner_evidence_selected", "planner_preview_started", "planner_preview_applied",
         "planner_preview_storage_recheck", "planner_snapshot_changed", "planner_preview_auth", "planner_preview_invalid",
@@ -113,7 +113,7 @@
       "additionalProperties": false,
       "required": ["workspace", "age", "text_direction", "browser_features", "event_limit"],
       "properties": {
-        "workspace": {"enum": ["dependency_map", "planner", "diagnostics"]},
+        "workspace": {"enum": ["dependency_map", "planner", "history", "findings", "diagnostics"]},
         "age": {"$ref": "#/$defs/age"},
         "text_direction": {"enum": ["ltr", "rtl"]},
         "browser_features": {

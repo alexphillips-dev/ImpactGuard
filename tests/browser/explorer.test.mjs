@@ -202,7 +202,7 @@ const browserAssets = new Set([
   '/native-activity.js', '/aurora-heading.js', '/workspace-pdf.js', '/pdf-content.js', '/pdf-diagram.js', '/pdf-format.js',
   '/pdf-brief.js', '/pdf-graph.js', '/pdf-privacy.js',
   '/diagnostics-browser.js', '/diagnostics-inventory.js', '/diagnostics-runtime.js',
-  '/storage-coverage-details.js', '/docker-template-issues.js',
+  '/storage-coverage-details.js', '/docker-template-issues.js', '/history.css', '/findings.js', '/findings.css',
 ]);
 const nativeShieldPath = '/plugins/impactguard/images/impactguard.png';
 const localeManifest = JSON.parse(await readFile(new URL('locales/manifest.json', assets), 'utf8'));
@@ -1909,6 +1909,151 @@ test('missing storage paths show observed dependents and keep identities out of 
   assert.deepEqual(runtimeErrors, []);
 });
 
+test('Findings groups confirmed issues and updates storage evidence independently of Docker', {timeout: 30_000}, async t => {
+  const capturedAt = new Date().toISOString();
+  let id = 'a'.repeat(64);
+  let storageChanging = false;
+  let dockerStale = false;
+  let graphReads = 0;
+  let refreshes = 0;
+  let activityReads = 0;
+  const listeners = new Set();
+  const signal = () => { for (const listener of listeners) listener.write('data: ready\n\n'); };
+  const running = {id: 'container:finding-a', kind: 'container', name: 'Private finding <img src=x> workload',
+    attributes: {state: 'running'}};
+  const peer = {id: 'container:finding-b', kind: 'container', name: 'Private finding peer', attributes: {state: 'running'}};
+  const stopped = {id: 'container:finding-c', kind: 'container', name: 'Stopped control service', attributes: {state: 'exited'}};
+  const template = {id: 'template:finding-template', kind: 'docker_template', name: 'Saved control template'};
+  const path = {id: 'path:finding-missing', kind: 'storage_path', name: '/mnt/user/appdata/private-finding-path',
+    attributes: {storage_resolution: 'missing'}};
+  const savedPath = {id: 'path:finding-saved', kind: 'storage_path', name: '/mnt/user/appdata/saved-only-control',
+    attributes: {storage_resolution: 'missing'}};
+  const shared = {id: 'path:finding-virtual', kind: 'storage_path', name: '/mnt/user/media/virtual-control',
+    attributes: {storage_resolution: 'virtual_share', storage_share_backing_reason: 'multiple_locations'}};
+  const missingNetwork = {id: 'docker-network:' + '1'.repeat(64), kind: 'network', name: 'private-finding-network',
+    attributes: {namespace: 'docker', docker_network_inventory: 'missing', docker_network_observed_at: capturedAt}};
+  const knownNetwork = {id: 'docker-network:' + '2'.repeat(64), kind: 'network', name: 'available-network-control',
+    attributes: {namespace: 'docker', docker_network_inventory: 'present', docker_network_observed_at: capturedAt}};
+  function connect(from, to, relation = 'mounts', confidence = 'observed') {
+    const evidence = [{source: 'docker inspect', detail: 'Synthetic Docker configuration.', observed_at: capturedAt}];
+    if (to === missingNetwork) {
+      evidence.push({source: 'Docker unresolved network reference',
+        detail: 'The stored network ID is absent from the current Docker network inventory.', observed_at: capturedAt});
+    }
+    return {from: from.id, to: to.id, relation, confidence, evidence};
+  }
+  const nodes = [running, peer, stopped, template, path, savedPath, shared, missingNetwork, knownNetwork];
+  const edges = [
+    connect(running, path), connect(peer, path), connect(stopped, savedPath), connect(template, savedPath, 'configured_for'),
+    connect(running, shared), connect(running, missingNetwork, 'configured_for'), connect(peer, missingNetwork, 'configured_for'),
+    connect(running, knownNetwork, 'configured_for'), connect(running, savedPath, 'mounts', 'inferred'),
+  ];
+  function sourceRows() {
+    return [
+      {source: 'docker', status: 'complete', stale: dockerStale, observed_at: capturedAt},
+      {source: 'storage-path-resolution', status: 'complete', stale: storageChanging, observed_at: capturedAt},
+      {source: 'unraid-storage', status: 'complete', stale: storageChanging, observed_at: capturedAt},
+      {source: 'libvirt', status: 'unavailable', reason: 'vm_manager_disabled'},
+    ];
+  }
+  const html = nativePage(await readFile(new URL('index.html', assets), 'utf8'))
+    .replace('data-activity-enabled=""', 'data-activity-enabled="true"')
+    .replace('data-refresh-events=""', 'data-refresh-events="/sub/impactguard-capture"');
+  const server = createServer(async (request, response) => {
+    const {pathname, searchParams} = new URL(request.url, 'http://localhost');
+    if (await serveBrowserAsset(pathname, response)) return;
+    if (pathname === '/') return response.writeHead(200, {'Content-Type': 'text/html'}).end(html);
+    if (pathname === '/sub/impactguard-capture') {
+      response.writeHead(200, {'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache'});
+      response.write(': connected\n\n');
+      listeners.add(response);
+      response.on('close', () => listeners.delete(response));
+      return;
+    }
+    const headers = {'X-ImpactGuard-Snapshot-ID': id};
+    switch (searchParams.get('route')) {
+      case 'refresh':
+        refreshes++;
+        return json(response, {status: 'ok'});
+      case 'graph':
+        graphReads++;
+        return json(response, {schema_version: '1.0', origin: 'unraid-host', collected_at: capturedAt,
+          nodes, edges, coverage: sourceRows()}, 200, headers);
+      case 'status':
+        return json(response, {snapshot_id: id, collected_at: capturedAt, capture_freshness: 'fresh',
+          freshness: storageChanging || dockerStale ? 'stale' : 'fresh', age_seconds: 0,
+          coverage: sourceRows(), storage_changing: storageChanging}, 200, headers);
+      case 'activity':
+        activityReads++;
+        return json(response, {snapshot_id: id, mover: storageChanging ? 'active' : 'idle', pending_storage: storageChanging});
+      case 'diagnostics': return json(response, diagnosticSummary);
+      default: return response.writeHead(404).end();
+    }
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => { server.close(); server.closeAllConnections(); });
+
+  const {cdp, evaluate, runtimeErrors} = await launchBrowser(t);
+  const query = selector => `document.querySelector(${JSON.stringify(selector)})`;
+  const click = selector => evaluate(`${query(selector)}.click()`);
+  const content = selector => evaluate(`${query(selector)}.textContent`);
+  const card = kind => `#findings-results .finding-card[data-finding-kind="${kind}"]`;
+  const count = selector => evaluate(`document.querySelectorAll(${JSON.stringify(selector)}).length`);
+  await cdp('Emulation.setDeviceMetricsOverride', {width: 1440, height: 950, deviceScaleFactor: 1, mobile: false});
+  await cdp('Page.navigate', {url: `http://127.0.0.1:${server.address().port}/`});
+  await until(async () => listeners.size && activityReads && Number(await content('#node-count')) === nodes.length,
+    'Native Findings capture did not load');
+  const startupGraphReads = graphReads;
+  await click('#findings-tab');
+  await until(() => count(card('storage')), 'Findings did not recognize the confirmed missing mount');
+  assert.equal(await count(card('storage')), 1, 'A shared missing path should have one grouped card');
+  assert.equal(await count(`${card('storage')} .finding-workload-link`), 2);
+  assert.equal(await count(card('network')), 1, 'A verified absent network should have one grouped card');
+  assert.equal(await count(`${card('network')} .finding-workload-link`), 2);
+  assert.match(await content(card('storage')), /Missing storage path.*private-finding-path/s);
+  assert.match(await content(card('network')), /Configured Docker network missing.*private-finding-network/s);
+  assert.doesNotMatch(await content('#findings-results'), /saved-only-control|virtual-control|available-network-control|Stopped control|Saved control/);
+  assert.match(await content('#findings-results'), /Private finding <img src=x> workload/);
+  assert.equal(await count('#findings-results img[src="x"]'), 0);
+  assert.equal(graphReads, startupGraphReads, 'Findings should use the capture already available in the workspace');
+  assert.equal(refreshes, 1, 'Opening Findings must not start a native capture');
+
+  const selectFindingType = value => evaluate(`{
+    const select = ${query('.findings-filter select')};
+    select.value = ${JSON.stringify(value)};
+    select.dispatchEvent(new Event('change'));
+  }`);
+  await selectFindingType('network');
+  assert.equal(await count(card('storage')), 0);
+  assert.equal(await count(card('network')), 1);
+  await selectFindingType('all');
+  await click(`${card('storage')} .finding-target-link`);
+  assert.equal(await evaluate(`${query('#explorer-tab')}.getAttribute('aria-selected')`), 'true');
+  assert.equal(await evaluate(`${query('#component')}.value`), path.id);
+  await click('#findings-tab');
+  storageChanging = true;
+  signal();
+  await until(async () => (await count(card('storage'))) === 0, 'Mover proof invalidation did not withdraw missing path claim');
+  assert.equal(await count(card('network')), 1, 'Storage maintenance should not invalidate current Docker inventory');
+  storageChanging = false;
+  signal();
+  await until(() => count(card('storage')), 'A current storage report did not restore the verified path finding');
+  assert.equal(graphReads, startupGraphReads, 'A same-capture status change should not load another graph');
+
+  await cdp('Emulation.setDeviceMetricsOverride', {width: 320, height: 850, deviceScaleFactor: 1, mobile: false});
+  assert.equal(await evaluate('document.documentElement.scrollWidth'), await evaluate('document.documentElement.clientWidth'));
+  dockerStale = true;
+  id = 'b'.repeat(64);
+  await click('#refresh');
+  await until(async () => graphReads > startupGraphReads && (await count('#findings-results .finding-card')) === 0,
+    'Retained stale Docker evidence must not produce verified workload findings');
+  await click('#diagnostics-tab');
+  await until(async () => (await content('#diagnostic-status')).includes('ready'), 'Diagnostics did not load after Findings');
+  assert.doesNotMatch(await content('#diagnostic-preview'), /private-finding-|Private finding |container:finding-|docker-network:[12]{64}/);
+  assert.deepEqual(runtimeErrors, []);
+});
+
 test('Diagnostics keeps coverage, counts and age on one capture across a publication', async t => {
   const firstID = 'a'.repeat(64);
   const nextID = 'b'.repeat(64);
@@ -2351,9 +2496,13 @@ test('impact explorer works with Chromium and the native gateway contract', {tim
   `);
   assert.equal(await state("document.activeElement.id"), 'planner-tab');
   assert.equal(diagnosticReads, 0, 'Planner navigation must not load diagnostics');
-  await evaluate(`
-    document.activeElement.dispatchEvent(new KeyboardEvent('keydown', {key: 'ArrowRight', bubbles: true, cancelable: true}));
-  `);
+  for (const id of ['history-tab', 'findings-tab', 'diagnostics-tab']) {
+    await evaluate(`
+      document.activeElement.dispatchEvent(new KeyboardEvent('keydown', {key: 'ArrowRight', bubbles: true, cancelable: true}));
+    `);
+    assert.equal(await state("document.activeElement.id"), id);
+    assert.equal(await state(`document.getElementById(${JSON.stringify(id)}).getAttribute('aria-selected')`), 'true');
+  }
   await waitFor("document.querySelector('#diagnostic-status').textContent.includes('ready')", 'Diagnostics did not load');
   assert.equal(await state("document.activeElement.id"), 'diagnostics-tab');
   assert.equal(await state("document.querySelector('#explorer-panel').hidden"), true);
@@ -2773,9 +2922,10 @@ test('impact explorer works with Chromium and the native gateway contract', {tim
   await waitFor("document.querySelector('#node-count')?.textContent === '0'", 'Empty graph did not load');
   assert.equal(await state("document.querySelector('#run').disabled"), true);
   assert.equal(await state("document.querySelector('#refresh').hidden"), true);
-  await evaluate("document.querySelector('#comparison-toggle').click()");
+  await evaluate("document.querySelector('#history-tab').click()");
   assert.match(await state("document.querySelector('#comparison-status').textContent"), /available in Unraid/u);
-  assert.equal(await state("document.querySelector('#comparison-run').disabled"), true);
+  assert.equal(await state("document.querySelector('#comparison-base').disabled"), true);
+  assert.equal(await state("document.querySelector('#comparison-reload').disabled"), true);
   assert.equal(await state("performance.getEntriesByType('resource').some(entry => entry.name.endsWith('/api/v1/history'))"), false);
   await evaluate("document.querySelector('#diagnostics-tab').click()");
   await waitFor("document.querySelector('#diagnostic-status').textContent.includes('ready')", 'Standalone diagnostics did not load');
@@ -2965,11 +3115,14 @@ test('browser and Unraid locales drive the live workspace while diagnostics JSON
     const affectsOne = catalog.plurals[affected][new Intl.PluralRules(locale).select(1)]
       .replace('{count}', new Intl.NumberFormat(locale).format(1));
     assert.ok(clean(await read('planner-summary')).includes(affectsOne), `${locale} did not format the Planner impact count`);
-    if (dir === 'rtl') {
-      await evaluate("document.activeElement.dispatchEvent(new KeyboardEvent('keydown', {key: 'ArrowLeft', bubbles: true, cancelable: true}))");
-      assert.equal(await evaluate('document.activeElement.id'), 'diagnostics-tab');
-    } else {
-      await click('diagnostics-tab');
+    for (const [tab, label] of [['history-tab', 'History'], ['findings-tab', 'Findings'], ['diagnostics-tab', 'Diagnostics']]) {
+      if (dir === 'rtl') {
+        await evaluate("document.activeElement.dispatchEvent(new KeyboardEvent('keydown', {key: 'ArrowLeft', bubbles: true, cancelable: true}))");
+        assert.equal(await evaluate('document.activeElement.id'), tab);
+      } else {
+        await click(tab);
+      }
+      assert.equal(await read(tab), msg(label));
     }
     await until(async () => await read('diagnostic-status') === msg('The support file is ready to preview or download.'),
       `${locale} did not finish loading diagnostics`);
@@ -3893,7 +4046,7 @@ test('dense diagrams group resource kinds around the selected component and pres
   assert.deepEqual(runtimeErrors, []);
 });
 
-test('dependency map explores exact scenario paths and compares saved snapshots', {timeout: 35_000}, async t => {
+test('dependency map explores exact scenario paths and History compares saved snapshots', {timeout: 35_000}, async t => {
   const pool = {id: 'pool:main', kind: 'pool', name: 'Main pool'};
   const disk = {id: 'disk:member', kind: 'disk', name: 'Member disk'};
   const workload = {id: 'container:web', kind: 'container', name: 'Example-Web_App.2',
@@ -3950,6 +4103,7 @@ test('dependency map explores exact scenario paths and compares saved snapshots'
       ...wideEdges, relationship(chains.dependent[0], offBranch, 'requires')], coverage: mapCoverage};
   const before = 'c'.repeat(64);
   const after = 'd'.repeat(64);
+  const older = 'e'.repeat(64);
   const previousPath = {id: 'path:old', kind: 'storage_path', name: '/mnt/disk1/example/old'};
   const removed = relationship(workload, previousPath, 'mounts');
   const html = nativePage(await readFile(new URL('index.html', assets), 'utf8'));
@@ -4014,22 +4168,38 @@ test('dependency map explores exact scenario paths and compares saved snapshots'
         return json(response, {snapshots: historyMode === 'empty' ? [] : [
           {id: after, collected_at: capture, origin: 'fixture', node_count: graph.nodes.length, edge_count: graph.edges.length, incomplete: historyMode === 'partial'},
           {id: before, collected_at: '2026-12-07T18:20:00Z', origin: 'fixture', node_count: graph.nodes.length, edge_count: graph.edges.length, incomplete: false},
+          {id: older, collected_at: '2026-12-07T17:20:00Z', origin: 'fixture', node_count: graph.nodes.length, edge_count: graph.edges.length, incomplete: false},
         ], unavailable: 0});
       case 'compare': {
         if (request.method !== 'GET') return json(response, {error: 'Expected GET'}, 405);
         const pair = [url.searchParams.get('base'), url.searchParams.get('target')];
         comparisons.push(pair);
-        if (pair[0] !== before || pair[1] !== after) return json(response, {error: diagnosticsSecret}, 400);
+        if (![before, older].includes(pair[0]) || pair[1] !== after && !(pair[0] === older && pair[1] === before)) {
+          return json(response, {error: diagnosticsSecret}, 400);
+        }
         if (historyMode === 'pruned') return json(response, {error: diagnosticsSecret}, 404);
         const partial = historyMode === 'partial';
         const dependencyChanges = [{...bind, change: 'added'}];
         if (!partial) dependencyChanges.push({...removed, change: 'removed'});
-        const report = {base_snapshot_id: before, snapshot_id: after,
-          resources: [{id: backingPath.id, change: 'added'}], resource_change_count: 1,
-          dependencies: dependencyChanges.map(({from, to, relation, confidence, change}) => ({from, to, relation, confidence, change})),
+        const report = {base_snapshot_id: pair[0], snapshot_id: pair[1],
+          resources: [
+            {id: backingPath.id, change: 'added'},
+            {id: share.id, change: 'modified',
+              before: {name: share.name, kind: share.kind, settings: {storage_primary: 'example_cache'}},
+              after: {name: share.name, kind: share.kind, settings: {storage_primary: 'example_cache_apps'}}},
+          ], resource_change_count: 2,
+          dependencies: dependencyChanges.map(({from, to, relation, confidence, change}) => ({
+            from, to, relation, confidence, change,
+            [change === 'removed' ? 'before' : 'after']: {
+              from_name: workload.name, to_name: change === 'removed' ? '<img src=x> Previous path' : backingPath.name,
+              observations: [{source: 'docker inspect', observed_at: capture,
+                mount_access: change === 'removed' ? 'read_only' : 'read_write'}],
+            },
+          })),
           dependency_change_count: dependencyChanges.length,
           resource_names: {[workload.id]: {name: workload.name, kind: workload.kind},
             [backingPath.id]: {name: backingPath.name, kind: backingPath.kind},
+            [share.id]: {name: share.name, kind: share.kind},
             [previousPath.id]: {name: '<img src=x> Previous path', kind: previousPath.kind}},
           warnings: partial ? ['Source coverage was incomplete, stale, or changed. Missing observations cannot establish removals.'] : [],
           suppressed_removed_resources: 0, suppressed_removed_dependencies: partial ? 1 : 0, details_limited: false};
@@ -4440,23 +4610,30 @@ test('dependency map explores exact scenario paths and compares saved snapshots'
   closeTo((await card(workload.id)).x, cardBeforeIconDrag.x + 15, 'Dragging from the artwork did not move the card');
   await release(iconCenter.x + 15, iconCenter.y + 10);
 
-  await click('#comparison-toggle');
+  assert.equal(await state("document.querySelector('#map-workspace #snapshot-comparison, #comparison-toggle')"), null);
+  await click('#history-tab');
+  assert.equal(await state("document.querySelector('#history-panel').hidden"), false);
+  assert.equal(await state("document.querySelector('#explorer-panel').hidden"), true);
   await waitFor("/unavailable|could not/i.test(document.querySelector('#comparison-status').textContent)", 'History error did not render');
-  assert.equal(await state("document.querySelector('#comparison-run').disabled"), true);
+  assert.equal(await state("document.querySelector('#comparison-base').disabled"), true);
   assert.doesNotMatch(await textAt('#snapshot-comparison'), new RegExp(diagnosticsSecret));
   historyMode = 'empty';
   await click('#comparison-reload');
   await waitFor("/no saved|at least two|need two|saved enough snapshot history/i.test(document.querySelector('#comparison-status').textContent)", 'Empty history did not render');
-  assert.equal(await state("document.querySelector('#comparison-run').disabled"), true);
+  assert.equal(await state("document.querySelector('#comparison-base').disabled"), true);
   historyMode = 'complete';
   await click('#comparison-reload');
-  await waitFor("!document.querySelector('#comparison-run').disabled", 'Two snapshots did not enable comparison');
-  assert.deepEqual(await state("['comparison-base','comparison-target'].map(id => document.getElementById(id).value)"), [before, after]);
-  await filter('comparison-base', after);
-  assert.equal(await state("document.querySelector('#comparison-run').disabled"), true);
-  assert.equal(comparisons.length, 0);
-  await filter('comparison-base', before);
-  await click('#comparison-run');
+  await waitFor("document.querySelector('#comparison-status').textContent.includes('Snapshot comparison ready')", 'History did not compare the two latest captures');
+  assert.equal(comparisons.length, 1, 'Default comparison should run once when the pair becomes available');
+  assert.equal(await state("document.querySelector('#comparison-base').value"), before);
+  assert.deepEqual(await state("[...document.querySelector('#comparison-base').options].map(option => option.value)"), [before, older]);
+  assert.deepEqual(await state("[...document.querySelectorAll('#history-captures [data-history-capture]')].map(button => button.dataset.historyCapture)"), [after, before, older]);
+  const captureButton = id => `#history-captures [data-history-capture="${id}"]`;
+  await click(captureButton(before));
+  await until(() => comparisons.at(-1)?.join() === [older, before].join(), 'Selecting an older capture did not compare it automatically');
+  await waitFor("document.querySelector('#comparison-status').textContent.includes('Snapshot comparison ready')", 'The older capture comparison did not finish');
+  await click(captureButton(after));
+  await waitFor("document.querySelector('#comparison-status').textContent.includes('Snapshot comparison ready')", 'Returning to the latest comparison did not finish');
   await waitFor("document.querySelector('#comparison-results')?.textContent.includes('Previous path')", 'Comparison did not render removed dependencies');
   assert.deepEqual(comparisons.at(-1), [before, after]);
   const changes = await textAt('#comparison-results');
@@ -4465,16 +4642,38 @@ test('dependency map explores exact scenario paths and compares saved snapshots'
   assert.match(changes, /Example-Web_App\.2/);
   assert.match(changes, /<img src=x> Previous path/);
   assert.equal(await state("document.querySelector('#comparison-results img')"), null);
-  await click('#comparison-results .comparison-change-group button');
-  assert.equal(await state("document.querySelector('#component').value"), backingPath.id);
-  assert.equal(await state("document.querySelector('#snapshot-comparison').hidden"), true);
+  const shareChange = "[...document.querySelectorAll('#comparison-results .history-change-group')].find(group => group.querySelector('h3').textContent.includes('Example share'))";
+  await evaluate(`(${shareChange}).querySelector('.history-change-row').click()`);
+  const shareVersions = await state(`Array.from((${shareChange}).querySelectorAll('.history-settings dd')).map(item => item.textContent)`);
+  assert.deepEqual(shareVersions, ['example_cache', 'example_cache_apps']);
+  assert.equal(await state(`(${shareChange}).querySelector('.history-open-planner')`), null);
+  const removedChange = "[...document.querySelectorAll('#comparison-results .history-change-row')].find(button => button.textContent.includes('Previous path'))";
+  await evaluate(`{ const row = ${removedChange}; if (row.getAttribute('aria-expanded') !== 'true') row.click(); }`);
+  const currentChangeDetails = "document.getElementById((" + removedChange + ").getAttribute('aria-controls'))";
+  assert.equal(await state(`(${currentChangeDetails}).hidden`), false);
+  assert.match(await state(`(${currentChangeDetails}).querySelector('.history-version:first-child').textContent`),
+    /Before.*Previous path.*docker inspect.*Read-only mount/is);
+  assert.match(await state(`(${currentChangeDetails}).querySelector('.history-version:last-child').textContent`),
+    /After.*Not present in this capture/is);
+  await responsive(320);
+  assert.equal(await state('document.documentElement.scrollWidth'), await state('document.documentElement.clientWidth'));
+  await responsive(1440);
+  await evaluate(`(${currentChangeDetails}).querySelector('.history-open-planner').click()`);
+  assert.equal(await state("document.querySelector('#planner-tab').getAttribute('aria-selected')"), 'true');
+  assert.equal(await state("document.querySelector('#planner-target').value"), workload.id);
+  await click('#history-tab');
+  await waitFor("document.querySelector('#comparison-status').textContent.includes('Snapshot comparison ready')", 'History did not restore the valid pair after opening Planner');
+  await evaluate(`{ const row = ${removedChange}; if (row.getAttribute('aria-expanded') !== 'true') row.click(); }`);
+  await evaluate(`(${currentChangeDetails}).querySelector('.history-open-map').click()`);
+  assert.equal(await state("document.querySelector('#component').value"), workload.id);
+  assert.equal(await state("document.querySelector('#history-panel').hidden"), true);
 
-  historyMode = 'held';
-  await click('#comparison-toggle');
-  await waitFor("!document.querySelector('#comparison-run').disabled", 'Comparison did not reopen with saved choices');
+  historyMode = 'complete';
+  await click('#history-tab');
+  await waitFor("!document.querySelector('#comparison-reload').disabled", 'History did not reopen with saved choices');
   for (const [historyOutcome, comparisonStatus] of [['complete', 200], ['unavailable', 200], ['complete', 404]]) {
     historyMode = 'held';
-    await click('#comparison-run');
+    await click('#comparison-reload');
     await until(() => releaseComparison, 'Delayed comparison was not requested');
     const heldHistoryReads = historyReads;
     await click('#refresh');
@@ -4485,25 +4684,23 @@ test('dependency map explores exact scenario paths and compares saved snapshots'
     releaseComparison(comparisonStatus);
     releaseComparison = undefined;
     await until(() => historyReads > heldHistoryReads, 'History was not refreshed after the comparison finished');
-    await waitFor("!document.querySelector('#comparison-run').disabled", 'Deferred history refresh did not finish');
+    await waitFor("!document.querySelector('#comparison-reload').disabled", 'Deferred history refresh did not finish');
     if (comparisonStatus === 200) {
       assert.match(await textAt('#comparison-status'), /Snapshot comparison ready/);
       assert.match(await textAt('#comparison-results'), /Previous path/);
     } else {
       assert.match(await textAt('#comparison-status'), /one of the selected captures is unavailable/);
       assert.equal(await textAt('#comparison-results'), '');
-      assert.deepEqual(await state("['comparison-base','comparison-target'].map(id => document.getElementById(id).value)"), [before, after]);
+      assert.equal(await state("document.querySelector('#comparison-base').value"), before);
     }
   }
   historyMode = 'held';
-  await click('#comparison-run');
+  await click('#comparison-reload');
   await until(() => releaseComparison, 'Delayed comparison for the close test was not requested');
-  await click('#comparison-toggle');
-  assert.equal(await state("document.querySelector('#snapshot-comparison').hidden"), true);
+  await click('#explorer-tab');
+  assert.equal(await state("document.querySelector('#history-panel').hidden"), true);
   historyMode = 'partial';
-  await click('#comparison-toggle');
-  await waitFor("!document.querySelector('#comparison-run').disabled", 'Comparison did not reopen with saved choices');
-  await click('#comparison-run');
+  await click('#history-tab');
   await waitFor("document.querySelector('#comparison-results')?.textContent.includes('Missing observations')", 'Incomplete coverage warning did not render');
   releaseComparison();
   await delay(100);
@@ -4511,7 +4708,7 @@ test('dependency map explores exact scenario paths and compares saved snapshots'
   assert.match(await textAt('#comparison-results'), /suppressed|withheld|unconfirmed|could not (?:be )?confirm/i);
 
   historyMode = 'pruned';
-  await click('#comparison-run');
+  await click('#comparison-reload');
   await waitFor("/no longer|missing|unavailable|could not/i.test(document.querySelector('#comparison-status').textContent)", 'Pruned snapshot failure did not render');
   assert.doesNotMatch(await textAt('#snapshot-comparison'), new RegExp(diagnosticsSecret));
   assert.equal(refreshes, 4, 'Only startup and the explicit refreshes requested an inventory capture');
@@ -4523,7 +4720,7 @@ test('dependency map explores exact scenario paths and compares saved snapshots'
   assert.ok(comparisonSupport.browser.operations.some(event => event.operation === 'history' && event.http_status === 503));
   assert.ok(comparisonSupport.browser.detail.recent_events.some(event => event.name === 'history_failed'));
   assert.ok(comparisonSupport.browser.operations.some(event => event.operation === 'compare' && event.http_status === 404));
-  assert.doesNotMatch(comparisonSupportText, /Example-Web_App\.2|fixture-untrusted-image|Previous path|\/[a-z]+\/example|[cd]{64}|PRIVATE_DIAGNOSTIC_SENTINEL/);
+  assert.doesNotMatch(comparisonSupportText, /Example-Web_App\.2|fixture-untrusted-image|Previous path|\/[a-z]+\/example|[cde]{64}|PRIVATE_DIAGNOSTIC_SENTINEL/);
 
   await click('#explorer-tab');
   await choose(wideAnchor.id);

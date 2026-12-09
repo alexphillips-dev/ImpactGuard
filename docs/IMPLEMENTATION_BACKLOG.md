@@ -134,6 +134,7 @@
 - [ ] Read-only checks for missing bind path, inconsistent volume permissions evidence (metadata only), port conflicts, missing required devices, missing Docker networks, VM disk absence, duplicate static IP (where authoritative).
 - [x] Findings with rule IDs, severity, component IDs, available timestamped evidence and manual action.
 - [x] Distinguish possible overlap with an unverified default Docker bind address from an observed overlap.
+- [x] Surface confirmed missing workload paths and Docker network assignments in Findings, with current evidence and links to affected components.
 - **Accept:** false-positive and partial-data cases in test matrix.
 
 ### IG-012 — Risk/freshness/coverage UX
@@ -168,6 +169,7 @@
 ### IG-015 — Semantic diff engine
 - [x] Classify semantic resource and edge changes, ignore transient state, and suppress removals after incomplete captures.
 - [x] Compare saved boot-local captures in the authenticated WebGUI and display coverage-related limits on removal claims.
+- [x] Give boot-local history a dedicated workspace with automatic comparison, bounded before-and-after evidence, and navigation to current components.
 - [x] Detect removal of Docker-owned port and mount configuration when Docker coverage is current across both captures.
 - [x] Compare pool members using a complete census for the same pool and exclude runtime path verification from configuration changes.
 - [x] Verify Docker removals against Docker's own coverage and reconcile exact storage path aliases across captures.

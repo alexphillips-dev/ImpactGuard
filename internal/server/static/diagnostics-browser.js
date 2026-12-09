@@ -4,7 +4,7 @@ const maxCount = 1_000_000;
 const maxEvents = 32;
 const maxFailures = 16;
 const maxPreviewRows = 20_000;
-const workspaces = ['dependency_map', 'planner', 'diagnostics'];
+const workspaces = ['dependency_map', 'planner', 'history', 'findings', 'diagnostics'];
 const kinds = ['backup', 'container', 'device', 'disk', 'docker_template', 'filesystem', 'host',
   'network', 'pool', 'service', 'share', 'storage_path', 'vm', 'other'];
 const relations = ['attached_to', 'configured_for', 'disk_on', 'hosted_on', 'mounts', 'pool_member',
@@ -17,7 +17,7 @@ const transportStates = ['disabled', 'polling', 'connecting', 'connected', 'retr
 const operations = ['graph', 'status', 'impact', 'planner', 'planner-recheck', 'refresh', 'diagnostics', 'history', 'compare', 'activity'];
 const operationOutcomes = ['ok', 'warning', 'http_error', 'network_error', 'invalid_response', 'aborted', 'timed_out', 'snapshot_changed'];
 const eventNames = [
-  'open_dependency_map', 'open_planner', 'open_diagnostics', 'map_view_changed', 'planner_view_changed',
+  'open_dependency_map', 'open_planner', 'open_history', 'open_findings', 'open_diagnostics', 'map_view_changed', 'planner_view_changed',
   'map_filter_changed', 'planner_filter_changed', 'result_exclusions_changed', 'map_trace_focused', 'planner_trace_focused',
   'map_evidence_selected', 'planner_evidence_selected', 'planner_preview_started', 'planner_preview_applied',
   'planner_preview_storage_recheck', 'planner_snapshot_changed', 'planner_preview_auth', 'planner_preview_invalid',

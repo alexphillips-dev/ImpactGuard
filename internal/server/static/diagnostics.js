@@ -327,11 +327,11 @@ function downloadBundle(root, file) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-export function bindWorkspaceTabs(root, opened) {
+export function bindWorkspaceTabs(root, opened, closed = {}) {
   const tabs = [...root.querySelectorAll('.workspace-tabs [role=tab]')];
   const breadcrumb = root.querySelector('#workspace-view');
   const activate = tab => {
-    const changed = tab.getAttribute('aria-selected') !== 'true';
+    const previous = tabs.find(button => button.getAttribute('aria-selected') === 'true');
     for (const button of tabs) {
       const active = button === tab;
       button.setAttribute('aria-selected', String(active));
@@ -339,7 +339,10 @@ export function bindWorkspaceTabs(root, opened) {
       root.querySelector('#' + button.getAttribute('aria-controls')).hidden = !active;
     }
     breadcrumb.textContent = tab.textContent;
-    if (changed) opened[tab.id]?.();
+    if (previous !== tab) {
+      closed[previous?.id]?.();
+      opened[tab.id]?.();
+    }
   };
   for (const [index, tab] of tabs.entries()) {
     tab.disabled = false;
