@@ -33,6 +33,50 @@ func collectStorage(ctx context.Context, paths []model.Node, read storageRead, s
 	return collectStorageWithReaders(ctx, paths, read, fixtureStoragePaths(stat, link, locations), storageFileReaders{}, storageHealthReaders{})
 }
 
+func TestStorageInventoryAndShareLocationsSupportUnraidPoolPunctuation(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		recognized bool
+	}{
+		{"cache.fast", true},
+		{"cache~fast", true},
+		{"fast..cache", true},
+		{"cache.", false},
+		{"cache+fast", false},
+		{"../cache", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			name := tc.name
+			disks := "[\"" + name + "\"]\nname=\"" + name + "\"\ntype=\"Cache\"\ndevice=\"sda\"\nfsType=\"xfs\"\nfsStatus=\"Mounted\"\n"
+			shares := "[\"appdata\"]\nname=\"appdata\"\ncachePool=\"" + name + "\"\nuseCache=\"only\"\n"
+			mounts := "20 1 0:1 / / rw - rootfs rootfs rw\n21 20 8:17 / /mnt/" + name +
+				" rw - xfs /dev/sda1 rw\n22 20 0:30 / /mnt/user rw - fuse.shfs shfs rw\n"
+			paths := []model.Node{{ID: "direct", Kind: "storage_path", Name: "/mnt/" + name + "/appdata/fixture"},
+				{ID: "share-path", Kind: "storage_path", Name: "/mnt/user/appdata/fixture"}}
+			g, err := collectStorage(context.Background(), paths, fixtureStorageReader(disks, shares, mounts),
+				func(string) (fs.FileInfo, error) { return simpleStorageInfo{mode: fs.ModeDir}, nil },
+				nil, func(string) (string, error) { return name, nil })
+			if err != nil {
+				t.Fatal(err)
+			}
+			poolID := model.StableID("pool", name)
+			verified := slices.ContainsFunc(g.Edges, func(e model.Edge) bool { return e.From == "direct" && e.To == poolID && e.Confidence == "observed" })
+			shareBacked := slices.ContainsFunc(g.Edges, func(e model.Edge) bool {
+				return e.From == "share-path" && e.To == poolID && e.Confidence == "inferred"
+			})
+			policy := slices.ContainsFunc(g.Nodes, func(n model.Node) bool {
+				return n.Kind == "share" && n.Attributes["storage_primary"] == name
+			})
+			complete := slices.ContainsFunc(g.Coverage, func(row model.Coverage) bool {
+				return row.Source == "unraid-storage" && row.Status == "complete"
+			})
+			if verified != tc.recognized || shareBacked != tc.recognized || policy != tc.recognized || complete != tc.recognized {
+				t.Fatalf("pool path, share location, policy, or inventory status diverged: %+v", g)
+			}
+		})
+	}
+}
+
 const storageTestDisks = `["cache_apps"]
 name="cache_apps"
 type="Cache"

@@ -2,6 +2,7 @@ import {backendText} from './backend-text.js';
 import {date, locale, msg, number, t} from './i18n.js';
 
 export const staleAfterMilliseconds = 15 * 60 * 1000;
+const storageSources = new Set(['unraid-storage', 'storage-path-resolution']);
 
 const scenarioRequirements = {
   migration: ['pool', 'storage_path', 'vm'],
@@ -54,9 +55,50 @@ export function snapshotFacts(graph, status, now = Date.now()) {
   const fallbackFreshness = Number.isFinite(age) && age >= 0
     ? age >= staleAfterMilliseconds ? 'stale' : 'fresh' : 'unknown';
   const captureState = isDemo ? 'demo' : [captureFreshness, freshness].find(value => freshnessLevels.has(value)) ?? fallbackFreshness;
-  const allComplete = coverage.every(source => source.stale !== true && (source.status === 'complete' || (isDemo && source.status === 'demo')));
-  const coverageState = coverage.length ? allComplete ? 'complete' : 'partial' : 'unknown';
-  return {capturedAt, coverage, captureState, coverageState, isDemo};
+  // Use the server's relative age when available so browser clock skew
+  // doesn't make a confirmed capture prematurely expire. Legacy replies that
+  // explicitly report a fresh capture can still age from their receipt time.
+  const reportedAge = associated?.age_seconds;
+  const effectiveAge = Number.isFinite(reportedAge) && reportedAge >= 0 ? reportedAge * 1000
+    : age >= 0 && age < staleAfterMilliseconds ? age : 0;
+  const expiresAt = captureState === 'fresh' ? now + Math.max(0, staleAfterMilliseconds - effectiveAge) : Infinity;
+  const serverNow = Date.parse(capturedAt) + effectiveAge;
+  const sourceExpiries = coverage.map(source => {
+    const observedAt = Date.parse(source.observed_at);
+    return Number.isFinite(observedAt) && Number.isFinite(serverNow)
+      ? now + Math.max(0, staleAfterMilliseconds - (serverNow - observedAt)) : Infinity;
+  });
+  return {capturedAt, coverage, captureState, coverageState: coverageCompleteness(coverage, isDemo), isDemo, expiresAt, sourceExpiries};
+}
+
+function coverageCompleteness(rows, isDemo) {
+  if (!rows.length) return 'unknown';
+  return rows.every(source => source.stale !== true && (source.status === 'complete' || (isDemo && source.status === 'demo')))
+    ? 'complete' : 'partial';
+}
+
+export function currentSnapshotFacts(facts, storageChanging = false, now = Date.now()) {
+  const captureExpired = now >= facts.expiresAt;
+  const captureState = captureExpired ? 'stale' : facts.captureState;
+  let nextExpiry = captureExpired ? Infinity : facts.expiresAt;
+  const coverage = facts.isDemo ? facts.coverage : facts.coverage.map((source, index) => {
+    if (source.stale || !['complete', 'partial'].includes(source.status)) return source;
+    const expiry = facts.sourceExpiries[index];
+    const stale = captureState === 'stale' || now >= expiry || storageChanging && storageSources.has(source.source);
+    if (now < expiry) nextExpiry = Math.min(nextExpiry, expiry);
+    return stale ? {...source, stale: true} : source;
+  });
+  const storageEvidenceStale = !facts.isDemo && (storageChanging || captureState !== 'fresh'
+    || coverage.some(source => storageSources.has(source.source) && (source.stale === true || source.status === 'unavailable')));
+  return {...facts, captureState, coverage, storageChanging, storageEvidenceStale, nextExpiry,
+    coverageState: coverageCompleteness(coverage, facts.isDemo)};
+}
+
+export function snapshotEvidenceChanged(previous, current) {
+  return !previous || previous.captureState !== current.captureState || previous.storageChanging !== current.storageChanging
+    || previous.coverage.length !== current.coverage.length
+    || current.coverage.some((source, index) => source.source !== previous.coverage[index].source
+      || source.status !== previous.coverage[index].status || Boolean(source.stale) !== Boolean(previous.coverage[index].stale));
 }
 
 export function routeURL(pageURL, gateway, route, parameters = {}) {

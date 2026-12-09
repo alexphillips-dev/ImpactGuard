@@ -131,6 +131,36 @@ func TestStoragePreflightUsesKnownResolutionAndScope(t *testing.T) {
 	}
 }
 
+func TestSavedVMDiskIsMaintenanceContext(t *testing.T) {
+	g := model.Graph{
+		Nodes: []model.Node{
+			{ID: "guest", Kind: "vm", Name: "Guest"},
+			{ID: "next", Kind: "storage_path", Name: "/mnt/fixture/next.img", Attributes: map[string]string{"storage_resolution": "missing"}},
+		},
+		Edges: []model.Edge{{
+			From: "guest", To: "next", Relation: "configured_for", Confidence: "observed",
+			Evidence: []model.Evidence{{Source: "libvirt domain XML", Detail: "Local file disk source for vda in the saved definition."}},
+		}},
+		Coverage: []model.Coverage{
+			{Source: "libvirt", Status: "complete"},
+			{Source: "storage-path-resolution", Status: "complete"},
+		},
+	}
+	report, err := Analyze(g, "guest", "migration")
+	if err != nil || countRule(report, "IG-STORAGE-001") != 1 {
+		t.Fatalf("saved disk missing from guest preflight: %+v, %v", report.Findings, err)
+	}
+	report, err = Analyze(g, "next", "failure")
+	if err != nil || report.ObservedCount != 0 || report.InferredCount != 0 {
+		t.Fatalf("saved disk propagated as an active outage: %+v, %v", report.Impacts, err)
+	}
+	g.Coverage[0].Stale = true
+	report, err = Analyze(g, "guest", "migration")
+	if err != nil || countRule(report, "IG-STORAGE-001") != 0 || report.CoverageState != "unknown" {
+		t.Fatalf("retained saved definition produced a current blocker: %+v, %v", report, err)
+	}
+}
+
 func TestPreflightAgesCaptureAndSourceIndependently(t *testing.T) {
 	now := time.Date(2026, 12, 8, 17, 0, 0, 0, time.UTC)
 	for _, tc := range []struct {

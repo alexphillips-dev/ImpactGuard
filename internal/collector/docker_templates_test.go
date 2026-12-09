@@ -100,6 +100,33 @@ func TestSavedDockerTemplateComparesDockerInspectionFacts(t *testing.T) {
 	}
 }
 
+func TestSavedDockerTemplatePreservesCustomNetworkIdentity(t *testing.T) {
+	for _, tc := range []struct{ saved, status, difference string }{
+		{"MediaLAN", "matches", ""},
+		{"medialan", "different", "network"},
+		{"Bridge", "different", "network"},
+	} {
+		t.Run(tc.saved, func(t *testing.T) {
+			template, err := parseDockerTemplate([]byte(`<Container version="2"><Name>demo</Name><Network>` + tc.saved + `</Network></Container>`))
+			if err != nil {
+				t.Fatal(err)
+			}
+			installed := model.Node{ID: "container:demo", Kind: "container", Name: "demo",
+				Attributes: map[string]string{"network_mode": "MediaLAN", "docker_bind_mounts": "[]"}}
+			docker := model.Graph{Nodes: []model.Node{installed}, Coverage: []model.Coverage{{Source: "docker", Status: "complete"}}}
+			graph, err := collectDockerTemplates(context.Background(), docker, []dockerTemplate{template}, nil, false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			attrs := templateAttributes(graph, model.StableID("docker-template", "demo"))
+			if attrs["network_mode"] != tc.saved || attrs["template_status"] != tc.status || attrs["template_differences"] != tc.difference ||
+				len(graph.Edges) != 1 || graph.Edges[0].To != model.StableID("docker-template-network", tc.saved) {
+				t.Fatalf("template network identity or comparison drifted: %+v", graph)
+			}
+		})
+	}
+}
+
 func TestSavedDockerTemplateDistinguishesUnavailableFromAbsent(t *testing.T) {
 	saved, err := parseDockerTemplate([]byte(savedDockerExample))
 	if err != nil {

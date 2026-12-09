@@ -7,6 +7,7 @@ import (
 )
 
 type poolTopology struct {
+	fsid                 [16]byte
 	health               string
 	profile              string
 	members              []poolMember
@@ -53,6 +54,14 @@ func configuredDeviceName(s string) bool {
 func topologyDevice(s string) bool {
 	base, ok := strings.CutPrefix(s, "/dev/")
 	return ok && configuredDeviceName(base)
+}
+
+func mapperDevicePath(name string) bool {
+	if base, ok := strings.CutPrefix(name, "/dev/mapper/"); ok {
+		return configuredDeviceName(base) && base != "control"
+	}
+	base, ok := strings.CutPrefix(name, "/dev/dm-")
+	return ok && len(base) <= 10 && decimal(base)
 }
 
 func poolVdevProfile(s string) string {

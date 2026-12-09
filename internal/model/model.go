@@ -92,6 +92,7 @@ const (
 	DockerNetworkInventoryAttribute       = "docker_network_inventory"
 	DockerNetworkObservedAtAttribute      = "docker_network_observed_at"
 	DockerUnresolvedNetworkEvidenceSource = "Docker unresolved network reference"
+	VMSavedDefinitionAttribute            = "vm_saved_definition"
 )
 
 const (

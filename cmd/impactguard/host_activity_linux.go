@@ -39,6 +39,7 @@ const (
 	activityHeartbeatInterval = 8 * time.Second
 	activityHeartbeatLimit    = 30 * time.Second
 	maxActivityTargets        = diagnostics.MaxCaptureTargets
+	maxActivityRetries        = 3
 	watcherStartLimit         = 5 * time.Second
 	watcherReadyByte          = 'R'
 )
@@ -334,8 +335,9 @@ func hostWatch(args []string) error {
 }
 
 type pendingActivity struct {
-	scope  inventory.Scope
-	change map[string]bool
+	scope   inventory.Scope
+	change  map[string]bool
+	retries int
 }
 
 func addTarget(ids []string, target string) ([]string, bool) {
@@ -371,6 +373,7 @@ func (pending *pendingActivity) apply(event hostevents.Event) bool {
 	default:
 		return false
 	}
+	pending.retries = 0
 	return true
 }
 
@@ -393,27 +396,86 @@ func (pending pendingActivity) labels() []string {
 }
 
 func (pending *pendingActivity) retain(previous pendingActivity) {
+	// Merge the remaining work. Event labels describe why it was queued,
+	// and replaying them would invalidate sources that already succeeded.
+	if pending.change == nil {
+		pending.change = make(map[string]bool)
+	}
 	for label := range previous.change {
-		if label != "docker" && label != "libvirt" {
-			pending.apply(hostevents.Event{Kind: label})
+		pending.change[label] = true
+	}
+	pending.scope.Storage = pending.scope.Storage || previous.scope.Storage
+	pending.scope.DockerIDs, pending.scope.Docker = mergeActivityTargets(pending.scope.DockerIDs, pending.scope.Docker, previous.scope.DockerIDs, previous.scope.Docker)
+	pending.scope.LibvirtNames, pending.scope.Libvirt = mergeActivityTargets(pending.scope.LibvirtNames, pending.scope.Libvirt, previous.scope.LibvirtNames, previous.scope.Libvirt)
+}
+
+func mergeActivityTargets(current []string, full bool, previous []string, priorFull bool) ([]string, bool) {
+	if full || priorFull {
+		return nil, true
+	}
+	for _, id := range previous {
+		if current, full = addTarget(current, id); full {
+			return nil, true
 		}
 	}
-	for _, item := range []struct {
-		kind string
-		full bool
-		ids  []string
-	}{
-		{"docker", previous.scope.Docker, previous.scope.DockerIDs},
-		{"libvirt", previous.scope.Libvirt, previous.scope.LibvirtNames},
-	} {
-		if item.full {
-			pending.apply(hostevents.Event{Kind: item.kind})
-		} else {
-			for _, target := range item.ids {
-				pending.apply(hostevents.Event{Kind: item.kind, Target: target})
-			}
+	return current, false
+}
+
+func activityWorkloadComplete(g model.Graph, source string) bool {
+	for _, row := range g.Coverage {
+		if row.Source == source && (!row.Stale && row.Status == "complete" ||
+			source == "libvirt" && row.Reason == "vm_manager_disabled") {
+			return true
+		}
+		if source == "docker" && row.Source == "docker-engine" && row.Status == "complete" && !row.Stale &&
+			row.Detail == "Docker is disabled in Unraid settings." {
+			return true
 		}
 	}
+	return false
+}
+
+func activityCoverage(g model.Graph, source string) model.Coverage {
+	for _, row := range g.Coverage {
+		if row.Source == source {
+			return row
+		}
+	}
+	return model.Coverage{}
+}
+
+func activityStorageVerified(dir string, snapshot activitySnapshot, runtime activityRuntime, requireExactReceipt bool) bool {
+	at, valid := activityStorageCoverage(snapshot.graph)
+	if !valid {
+		return false
+	}
+	proof := readStorageObservation(dir)
+	mount := readStorageMountGeneration(dir, runtime.mount)
+	return mount.Digest != "" && proof.Mount == mount && proof.ObservedAt == at &&
+		(!requireExactReceipt || proof.Snapshot == activityIdentity(snapshot.info)) && runtime.mover().State == "idle"
+}
+
+func unverifiedActivityWork(dir string, finished pendingActivity, previous, current activitySnapshot, runtime activityRuntime, requireStorageReceipt bool) pendingActivity {
+	// Each capture either observes the primary workload source or reuses a
+	// complete source. Missing or retained inventory needs a full retry,
+	// including when the capture had to fall back outside its requested scope.
+	retry := pendingActivity{scope: inventory.Scope{
+		Docker:  !activityWorkloadComplete(current.graph, "docker"),
+		Libvirt: !activityWorkloadComplete(current.graph, "libvirt"),
+	}, change: finished.change, retries: finished.retries}
+	savedVM := activityCoverage(current.graph, "libvirt-dependencies")
+	if savedVM.Status == "partial" && !savedVM.Stale &&
+		savedVM.Detail == "Some VM definitions or status fields were unavailable or could not be validated." &&
+		(finished.scope.Libvirt || len(finished.scope.LibvirtNames) > 0 ||
+			savedVM.ObservedAt != activityCoverage(previous.graph, savedVM.Source).ObservedAt) {
+		retry.scope.Libvirt = true
+	}
+	if !finished.scope.DeferStorage {
+		// A storage-scoped request must publish a receipt for the exact
+		// snapshot. Other requests may reuse its unchanged observation.
+		retry.scope.Storage = !activityStorageVerified(dir, current, runtime, finished.scope.Storage || requireStorageReceipt)
+	}
+	return retry
 }
 
 type activitySnapshot struct {
@@ -448,14 +510,15 @@ func readActivitySnapshot(dir string, previous activitySnapshot) activitySnapsho
 }
 
 type activityRuntime struct {
-	observe  func(context.Context, func(hostevents.Event)) func()
-	mover    func() hostevents.Mover
-	mount    func() ([32]byte, bool)
-	refresh  func(context.Context, nativeCaptureRequest) int
-	surface  func(context.Context, string, ...string)
-	ready    func() error
-	interval time.Duration
-	settle   time.Duration
+	observe    func(context.Context, func(hostevents.Event)) func()
+	mover      func() hostevents.Mover
+	mount      func() ([32]byte, bool)
+	refresh    func(context.Context, nativeCaptureRequest) int
+	surface    func(context.Context, string, ...string)
+	ready      func() error
+	interval   time.Duration
+	settle     time.Duration
+	retryDelay time.Duration
 }
 
 func observeHostActivity(ctx context.Context, dir string, runtime activityRuntime) error {
@@ -506,16 +569,24 @@ func observeHostActivity(ctx context.Context, dir string, runtime activityRuntim
 	}
 
 	var inflight pendingActivity
+	var beforeCapture activitySnapshot
 	var refreshing bool
+	var storageNeedsReceipt bool
+	var unconfirmedSnapshot string
 	var lastChanges []string
 	var nextCapture time.Time
 	var lastHeartbeat time.Time
 	var lastChangeAt string
 	var lastState []byte
 	completion := make(chan int, 1)
+	retryDelay := runtime.retryDelay
+	if retryDelay <= 0 {
+		retryDelay = minCaptureInterval
+	}
 	updateSnapshot := func() {
 		current := readActivitySnapshot(dir, snapshot)
 		if current.id == snapshot.id {
+			snapshot = current
 			return
 		}
 		for _, finding := range verifiedActivityFindings(snapshot.graph, current.graph) {
@@ -535,7 +606,7 @@ func observeHostActivity(ctx context.Context, dir string, runtime activityRuntim
 		record := activityFile{activityStatus: activityStatus{
 			Mover: mover.State, MoverPhase: mover.Phase, SnapshotID: snapshot.id, Changes: changes,
 			Refreshing: refreshing, Watcher: "active",
-			PendingStorage: pending.scope.Storage || inflight.scope.Storage || mover.State != "idle",
+			PendingStorage: pending.scope.Storage || inflight.scope.Storage || storageNeedsReceipt || mover.State != "idle",
 		}, MountMarker: mountMark}
 		if observed, usable := activityStorageCoverage(snapshot.graph); usable {
 			record.StorageObservedAt = observed
@@ -592,13 +663,42 @@ func observeHostActivity(ctx context.Context, dir string, runtime activityRuntim
 			finished := inflight
 			refreshing = false
 			inflight = pendingActivity{}
-			if status == 200 {
+			now := time.Now()
+			nextCapture = now.Add(runtime.settle)
+			switch status {
+			case 200:
 				lastChanges = finished.labels()
 				updateSnapshot()
-				nextCapture = time.Now().Add(runtime.settle)
-			} else {
+				deferred := finished.scope.DeferStorage
+				finished = unverifiedActivityWork(dir, finished, beforeCapture, snapshot, runtime, storageNeedsReceipt)
+				if !deferred {
+					storageNeedsReceipt = finished.scope.Storage
+					unconfirmedSnapshot = snapshot.id
+				}
+			case 429:
+				// A foreground capture or the shared cooldown prevented an
+				// attempt. Retain the scope without spending a retry.
+				freshWork := pending.needsCapture()
 				pending.retain(finished)
-				nextCapture = time.Now().Add(minCaptureInterval)
+				if !freshWork {
+					pending.retries = finished.retries
+				}
+				nextCapture = now.Add(retryDelay)
+				finished = pendingActivity{}
+			default:
+				if finished.scope.Storage {
+					storageNeedsReceipt = true
+					unconfirmedSnapshot = beforeCapture.id
+				}
+			}
+			beforeCapture = activitySnapshot{}
+			if finished.needsCapture() && finished.retries < maxActivityRetries {
+				freshWork := pending.needsCapture()
+				pending.retain(finished)
+				if !freshWork {
+					pending.retries = finished.retries + 1
+					nextCapture = now.Add(retryDelay << finished.retries)
+				}
 			}
 			writeStatus()
 			if status == 200 {
@@ -639,12 +739,30 @@ func observeHostActivity(ctx context.Context, dir string, runtime activityRuntim
 			previousID := snapshot.id
 			updateSnapshot()
 			changed = changed || previousID != snapshot.id
+			// A foreground capture can supply the missing receipt after
+			// auto-retries have stopped. Only retire queued storage retries;
+			// fresh native events still require their own reconciliation.
+			if storageNeedsReceipt && !refreshing && unconfirmedSnapshot != snapshot.id &&
+				activityStorageVerified(dir, snapshot, runtime, true) {
+				storageNeedsReceipt = false
+				changed = true
+				if pending.retries > 0 {
+					pending.scope.Storage = false
+				}
+			}
 			allowed := mover.State == "idle" || mover.State == "unknown" && pending.needsWorkloadCapture()
 			if !refreshing && pending.needsCapture() && allowed && !time.Now().Before(nextCapture) {
+				// A later native event opens another chance to repair
+				// storage that exhausted its previous retry budget.
+				pending.scope.Storage = pending.scope.Storage || storageNeedsReceipt
 				inflight, pending = pending, pendingActivity{}
+				beforeCapture = snapshot
 				if mover.State == "unknown" {
 					inflight.scope.Storage, inflight.scope.DeferStorage = false, true
-					pending.apply(hostevents.Event{Kind: "mover"})
+					// Keep storage fenced. An actual Mover transition to
+					// idle will queue the storage scope independently.
+					storageNeedsReceipt = true
+					unconfirmedSnapshot = snapshot.id
 				}
 				refreshing, changed = true, true
 				request := nativeCaptureRequest{Scope: inflight.scope, Trigger: "watcher", Events: inflight.labels()}
@@ -700,9 +818,15 @@ func verifiedActivityFindings(previous, current model.Graph) []string {
 				findings["array-emulated"] = true
 			}
 		}
-		if node.Kind == "storage_path" && before.Attributes["storage_resolution"] == "verified" &&
-			node.Attributes[model.StorageUnresolvedReasonAttribute] == model.StorageMountNotFound {
-			findings["mount-missing"] = true
+		if node.Kind == "storage_path" && before.Attributes["storage_resolution"] == "verified" {
+			resolution := node.Attributes["storage_resolution"]
+			switch {
+			case resolution == "missing" || resolution == "virtual_share" &&
+				node.Attributes[model.StorageShareBackingReasonAttribute] == model.StoragePathMissing:
+				findings["path-missing"] = true
+			case resolution == "unresolved" && node.Attributes[model.StorageUnresolvedReasonAttribute] == model.StorageMountNotFound:
+				findings["mount-missing"] = true
+			}
 		}
 	}
 	var result []string

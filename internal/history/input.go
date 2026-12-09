@@ -5,6 +5,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"sort"
 )
 
 const (
@@ -21,9 +22,9 @@ type Input struct {
 	File *os.File
 }
 
-// OpenInputs opens all eligible history inputs for a listing, or opens two
-// selected snapshots under a single read lock for a comparison. Open files
-// remain usable when a subsequent refresh prunes or replaces their names.
+// OpenInputs opens a bounded listing, or opens two selected snapshots in one
+// read lock for a comparison. Listing omissions count as unavailable. Open
+// files remain usable when a subsequent refresh prunes or replaces their names.
 func (s *Store) OpenInputs(ids ...string) ([]Input, int, error) {
 	if len(ids) != 0 && (len(ids) != 2 || !ValidID(ids[0]) || !ValidID(ids[1]) || ids[0] == ids[1]) {
 		return nil, 0, ErrInvalidID
@@ -48,15 +49,15 @@ func (s *Store) OpenInputs(ids ...string) ([]Input, int, error) {
 		}
 	}()
 	open := func(id string, info os.FileInfo) error {
+		if len(inputs) >= MaxInputSnapshots || info.Size() > MaxInputBytes-total {
+			return ErrTooLarge
+		}
 		file, err := s.openRecord(id, info)
 		if err != nil {
 			return err
 		}
 		inputs = append(inputs, Input{ID: id, Size: info.Size(), File: file})
 		total += info.Size()
-		if len(inputs) > MaxInputSnapshots || total > MaxInputBytes {
-			return ErrTooLarge
-		}
 		return nil
 	}
 	unavailable := 0
@@ -78,19 +79,34 @@ func (s *Store) OpenInputs(ids ...string) ([]Input, int, error) {
 		if len(entries) > maxDirectoryItems {
 			return nil, 0, ErrTooLarge
 		}
+		type candidate struct {
+			id   string
+			info os.FileInfo
+		}
+		candidates := make([]candidate, 0, len(entries))
 		for _, entry := range entries {
 			id, ok := recordID(entry.Name())
 			if !ok {
 				continue
 			}
 			info, err := entry.Info()
-			if err == nil {
-				err = open(id, info)
-			}
-			if errors.Is(err, ErrTooLarge) {
-				return nil, 0, err
-			}
 			if err != nil {
+				unavailable++
+				continue
+			}
+			candidates = append(candidates, candidate{id, info})
+		}
+		// The unprivileged reader verifies capture times. Use publication
+		// metadata here to prefer recently written records if pruning failed.
+		sort.Slice(candidates, func(i, j int) bool {
+			a, b := candidates[i], candidates[j]
+			if a.info.ModTime().Equal(b.info.ModTime()) {
+				return a.id < b.id
+			}
+			return a.info.ModTime().After(b.info.ModTime())
+		})
+		for _, candidate := range candidates {
+			if err := open(candidate.id, candidate.info); err != nil {
 				unavailable++
 			}
 		}

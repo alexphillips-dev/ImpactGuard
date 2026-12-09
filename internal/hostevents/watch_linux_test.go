@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -116,6 +117,92 @@ func TestRecoveredConfigDirectoryCausesOneReconciliation(t *testing.T) {
 	}
 	cancel()
 	<-done
+}
+
+func TestReplacementConfigTreeDropsOldNestedWatches(t *testing.T) {
+	root := t.TempDir()
+	parent := filepath.Join(root, "config")
+	shares := filepath.Join(parent, "shares")
+	if err := os.MkdirAll(shares, 0700); err != nil {
+		t.Fatal(err)
+	}
+	kernelWatchCount := func() int {
+		files, err := filepath.Glob("/proc/self/fdinfo/*")
+		if err != nil {
+			t.Fatal(err)
+		}
+		total := 0
+		for _, file := range files {
+			if data, err := os.ReadFile(file); err == nil {
+				total += strings.Count(string(data), "inotify wd:")
+			}
+		}
+		return total
+	}
+	baseline := kernelWatchCount()
+	ctx, cancel := context.WithCancel(context.Background())
+	ready, done := make(chan struct{}), make(chan struct{})
+	events := make(chan string, 16)
+	go func() {
+		defer close(done)
+		watchConfigPaths(ctx, []string{parent, shares}, func(dir, name string) (Event, bool) {
+			if dir == shares && (name == "new.cfg" || name == "retired.cfg") {
+				select {
+				case events <- name:
+				case <-ctx.Done():
+				}
+			}
+			return Event{}, false
+		}, func(Event) {}, func() { close(ready) }, 20*time.Millisecond)
+	}()
+	defer func() { cancel(); <-done }()
+	select {
+	case <-ready:
+	case <-time.After(time.Second):
+		t.Fatal("fixture watcher did not start")
+	}
+	if count := kernelWatchCount(); count != baseline+2 {
+		t.Fatalf("initial watchers: %d, want %d", count, baseline+2)
+	}
+	retired := filepath.Join(root, "retired")
+	if err := os.Rename(parent, retired); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(shares, 0700); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	attached := false
+	for !attached && time.Now().Before(deadline) {
+		if err := os.WriteFile(filepath.Join(shares, "new.cfg"), []byte("synthetic"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case <-events:
+			attached = true
+		case <-time.After(50 * time.Millisecond):
+		}
+	}
+	if !attached {
+		t.Fatal("replacement child never received a watch")
+	}
+	if count := kernelWatchCount(); count != baseline+2 {
+		t.Fatalf("watches on the retired tree remain: %d, want %d", count, baseline+2)
+	}
+	if err := os.WriteFile(filepath.Join(retired, "shares", "retired.cfg"), []byte("synthetic"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	quiet := time.After(325 * time.Millisecond)
+	for {
+		select {
+		case name := <-events:
+			if name == "retired.cfg" {
+				t.Fatal("retired nested directory still triggers events")
+			}
+		case <-quiet:
+			return
+		}
+	}
 }
 
 func TestSilentReattachedStreamRequestsFreshSourceCensus(t *testing.T) {

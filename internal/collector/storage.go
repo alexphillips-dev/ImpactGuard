@@ -30,7 +30,10 @@ const (
 )
 
 var (
-	unraidStorageName  = regexp.MustCompile("^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
+	unraidStorageName = regexp.MustCompile("^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
+	// CacheDevices.page (Unraid 7.2.9, 7.3.6 and 7.4.1) allows internal
+	// dots and tildes in pool names. Keep this grammar separate from devices.
+	unraidPoolName     = regexp.MustCompile("^[a-z]([a-z0-9~._-]{0,62}[a-z_-])?$")
 	unraidDataDisk     = regexp.MustCompile("^disk[1-9][0-9]*$")
 	errStorageOpen     = errors.New("storage state open failed")
 	errStorageTooLarge = errors.New("storage state exceeds size limit")
@@ -76,12 +79,13 @@ func readStorageState(ctx context.Context, name string) ([]byte, error) {
 }
 
 type storageVolume struct {
-	node       model.Node
-	filesystem string
-	mountPoint string
-	mounted    bool
-	encrypted  bool
-	devices    []string
+	node           model.Node
+	filesystem     string
+	mountPoint     string
+	mounted        bool
+	encrypted      bool
+	devices        []string
+	encryptedBtrfs *encryptedBtrfsObservation
 }
 
 type storagePathResult struct {
@@ -128,13 +132,17 @@ func collectStorageWithPathRecheck(ctx context.Context, paths []model.Node, prio
 		if ok {
 			if volume.node.Kind == "pool" && volume.filesystem == "btrfs" {
 				for member, device := range disks {
-					if member != section && strings.TrimRight(member, "0123456789") == section && device["type"] == "Cache" {
+					if member != section && strings.TrimRight(member, "0123456789") == section && device["type"] == "Cache" &&
+						(device["name"] == "" || device["name"] == member) {
 						volume.devices = append(volume.devices, device["device"])
 					}
 				}
 			}
 			volumes[section] = volume
 			nodes[volume.node.ID] = volume.node
+		} else if fields["type"] == "Cache" && !reservedVolume(section) &&
+			(!validPoolName(strings.TrimRight(section, "0123456789")) || fields["name"] != "" && fields["name"] != section) {
+			disksWarning = "partial"
 		}
 	}
 	diskCoverage := stateCoverage("unraid-storage", "Unraid disk and pool inventory", disksWarning)
@@ -154,7 +162,7 @@ func collectStorageWithPathRecheck(ctx context.Context, paths []model.Node, prio
 			n.Attributes["exclusive"] = "yes"
 		}
 		for _, key := range []string{"cachePool", "cachePool2"} {
-			if unraidStorageName.MatchString(fields[key]) {
+			if validPoolName(fields[key]) {
 				n.Attributes[key] = fields[key]
 			}
 		}
@@ -169,6 +177,9 @@ func collectStorageWithPathRecheck(ctx context.Context, paths []model.Node, prio
 	g.Coverage = append(g.Coverage, stateCoverage("unraid-shares", "Unraid share inventory and configured storage policy", sharesWarning))
 
 	mounts, mountReason := readMountTable(ctx, read)
+	if disksWarning == "" {
+		verifyEncryptedBtrfsPools(ctx, volumes, disks, mounts, health)
+	}
 	coverage := model.Coverage{Source: "storage-path-resolution", Status: "complete", Detail: "Direct paths checked against Unraid storage state and kernel mounts."}
 	switch {
 	case disksWarning == "unavailable":
@@ -322,19 +333,20 @@ func stateCoverage(source, subject, warning string) model.Coverage {
 }
 
 func unraidVolume(name string, fields map[string]string) (storageVolume, bool) {
-	if !unraidStorageName.MatchString(name) || (fields["name"] != "" && fields["name"] != name) {
+	if fields["name"] != "" && fields["name"] != name {
 		return storageVolume{}, false
 	}
 	var kind string
 	switch fields["type"] {
 	case "Data":
-		if !unraidDataDisk.MatchString(name) || strings.HasPrefix(fields["status"], "DISK_NP") && fields["status"] != "DISK_NP_DSBL" {
+		if !unraidStorageName.MatchString(name) || !unraidDataDisk.MatchString(name) ||
+			strings.HasPrefix(fields["status"], "DISK_NP") && fields["status"] != "DISK_NP_DSBL" {
 			return storageVolume{}, false
 		}
 		kind = "disk"
 	case "Cache":
 		// WebGUI groups numbered cache members under the base pool name.
-		if name != strings.TrimRight(name, "0123456789") || reservedVolume(name) {
+		if !validPoolName(name) {
 			return storageVolume{}, false
 		}
 		kind = "pool"
@@ -360,6 +372,13 @@ func unraidVolume(name string, fields map[string]string) (storageVolume, bool) {
 		encrypted: encrypted,
 		devices:   []string{fields["device"]},
 	}, true
+}
+
+func validPoolName(name string) bool {
+	if name != strings.TrimRight(name, "0123456789") || reservedVolume(name) {
+		return false
+	}
+	return unraidPoolName.MatchString(name) || unraidStorageName.MatchString(name)
 }
 
 func reservedVolume(name string) bool {

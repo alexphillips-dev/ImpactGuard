@@ -29,7 +29,14 @@ export function networkRole(edge, nodes, liveNetworks) {
   if (edge.evidence?.some(item => item.source === 'Docker unresolved network reference')
     || target.id.startsWith('docker-network-name:') || target.attributes?.namespace === 'docker-template'
     || edge.confidence !== 'observed') return 'unconfirmed';
-  if (edge.relation === 'attached_to' && nodes.get(edge.from)?.kind === 'container') return 'live';
+  const workload = nodes.get(edge.from);
+  if (edge.relation === 'attached_to') {
+    if (workload?.kind === 'container') return 'live';
+    if (workload?.kind === 'vm' && target.attributes?.manager === 'libvirt'
+      && !['shut off', 'crashed'].includes(workload.attributes?.state)
+      && edge.evidence?.some(item => item.source === 'libvirt domain XML'
+        && item.detail?.endsWith(' in the current definition.'))) return 'live';
+  }
   const inventory = target.attributes?.docker_network_inventory;
   if (inventory === 'missing' || target.attributes?.namespace === 'docker' && target.id.startsWith('docker-network:')
     && inventory !== 'present' && !liveNetworks?.has(edge.to)) return 'unconfirmed';
@@ -53,8 +60,11 @@ export function liveNetworkIDs(edges, nodes) {
   return ids;
 }
 
-function isDockerPathConnection(edge, nodes) {
-  return nodes.get(edge.to)?.kind === 'storage_path' && nodes.get(edge.from)?.kind === 'container'
+function isWorkloadPathConnection(edge, nodes) {
+  if (nodes.get(edge.to)?.kind !== 'storage_path') return false;
+  const kind = nodes.get(edge.from)?.kind;
+  if (kind === 'vm') return edge.relation === 'disk_on' || edge.relation === 'configured_for';
+  return kind === 'container'
     && (edge.relation === 'mounts' || edge.relation === 'configured_for' && Boolean(edge.savedTemplateId));
 }
 
@@ -66,7 +76,7 @@ export function groupConnections(entries, nodes, liveNetworks) {
   for (const [key, edge] of entries) {
     const roles = networkLinkRoles(edge, nodes, liveNetworks);
     const [role] = roles;
-    const kind = role ? 'network-connection' : isDockerPathConnection(edge, nodes) ? 'storage-connection' : '';
+    const kind = role ? 'network-connection' : isWorkloadPathConnection(edge, nodes) ? 'storage-connection' : '';
     if (!kind) {
       visible.set(key, edge);
       continue;
@@ -83,7 +93,7 @@ export function groupConnections(entries, nodes, liveNetworks) {
     const roles = networkRoles.filter(role => members.some(member => member.role === role));
     const networkRole = roles[0];
     const preferred = networkRole ? members.filter(member => member.role === networkRole)
-      : members.filter(({edge}) => edge.relation === 'mounts');
+      : members.filter(({edge}) => edge.relation === 'mounts' || edge.relation === 'disk_on');
     const candidates = preferred.length ? preferred : members;
     const primary = candidates.find(member => member.edge.confidence === 'observed') ?? candidates[0];
     const ordered = networkRole ? members : [primary, ...members.filter(member => member !== primary)];
@@ -151,7 +161,7 @@ function walkMap(index, selected, includeEdge, hidden = new Set()) {
   return {nodes, reachable};
 }
 
-export function projectMap(index, edges, selected, filter, trace, highlighted, isHidden) {
+export function projectMap(index, edges, selected, filter, trace, highlighted, isHidden, simulation) {
   const visible = new Map();
   const active = new Set();
   if (!index.nodes.has(selected)) {
@@ -159,7 +169,18 @@ export function projectMap(index, edges, selected, filter, trace, highlighted, i
       hidden: new Set(), hiddenCount: 0};
   }
   const includeEdge = edge => matchingEdge(edge, filter);
-  const initial = walkMap(index, selected, includeEdge);
+  function walk(include, hidden = new Set()) {
+    const result = walkMap(index, selected, include, hidden);
+    for (const target of simulation?.targets ?? []) {
+      if (target === selected || hidden.has(target) || !index.nodes.has(target)) continue;
+      // Earlier active actions can be unrelated to the selected step. Show
+      // their simulated links without traversing unrelated inventory.
+      const branch = walkMap(index, target, edge => include(edge) && simulation.relationships.has(edgeKey(edge)), hidden);
+      for (const [id, position] of branch.nodes) if (!result.nodes.has(id)) result.nodes.set(id, position);
+    }
+    return result;
+  }
+  const initial = walk(includeEdge);
   const path = Array.isArray(trace?.path) ? trace.path : [];
   const traceEdges = new Map();
   const activeNodes = new Set();
@@ -173,6 +194,7 @@ export function projectMap(index, edges, selected, filter, trace, highlighted, i
       activeNodes.add(edge.to);
     }
   }
+  if (simulation && path.length === 1 && index.nodes.has(path[0])) activeNodes.add(path[0]);
 
   let initialItems;
   const hidden = new Set();
@@ -183,12 +205,12 @@ export function projectMap(index, edges, selected, filter, trace, highlighted, i
     }
     // An observed route takes precedence even when a shorter route is inferred.
     // Classify against the selected relationship filters before hiding branches.
-    const observed = walkMap(index, selected, edge => edge.confidence === 'observed' && includeEdge(edge)).nodes;
+    const observed = walk(edge => edge.confidence === 'observed' && includeEdge(edge)).nodes;
     for (const id of initialItems) {
       if (id !== selected && isHidden(index.nodes.get(id).kind, observed.has(id) ? 'observed' : 'inferred')) hidden.add(id);
     }
   }
-  const {nodes, reachable} = hidden.size ? walkMap(index, selected, includeEdge, hidden) : initial;
+  const {nodes, reachable} = hidden.size ? walk(includeEdge, hidden) : initial;
   const traceInterrupted = path.some(id => hidden.has(id) || initial.nodes.has(id) && !nodes.has(id));
   if (!traceInterrupted) {
     for (const [offset, id] of path.entries()) {
@@ -225,7 +247,7 @@ export function projectMap(index, edges, selected, filter, trace, highlighted, i
   });
   let hiddenCount = hidden.size;
   if (filter.confidence || filter.relation) {
-    for (const id of walkMap(index, selected, () => true).nodes.keys()) {
+    for (const id of walk(() => true).nodes.keys()) {
       if (!nodes.has(id) && !hidden.has(id)) hiddenCount += 1;
     }
   }

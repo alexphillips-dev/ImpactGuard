@@ -81,7 +81,7 @@ func inspectBtrfsTopology(ctx context.Context, ioctl func(uintptr, unsafe.Pointe
 	if ioctl(btrfsFSInfoRequest, unsafe.Pointer(&info)) != nil || info.Devices == 0 || info.Devices > maxNativeDisks || info.MaxID > btrfsMaxDeviceID {
 		return poolTopology{}, false
 	}
-	result := poolTopology{health: "unknown", profile: "unknown", expected: int(info.Devices)}
+	result := poolTopology{fsid: info.FSID, health: "unknown", profile: "unknown", expected: int(info.Devices)}
 	devices := make([]uint64, 0, info.Devices)
 	paths := make(map[string]bool, info.Devices)
 	var unstable bool
@@ -109,7 +109,7 @@ func inspectBtrfsTopology(ctx context.Context, ioctl func(uintptr, unsafe.Pointe
 			return poolTopology{}, false
 		}
 		path := string(device.Path[:length])
-		if !topologyDevice(path) || paths[path] || len(devices) == result.expected {
+		if (!topologyDevice(path) && !mapperDevicePath(path)) || paths[path] || len(devices) == result.expected {
 			return poolTopology{}, false
 		}
 		paths[path] = true

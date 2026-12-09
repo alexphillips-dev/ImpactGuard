@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026.12.09.16 — Reliability fixes across collection, Planner, and reports
+
+Automatic capture retries incomplete work, and the workspace reassesses evidence when storage changes or a capture ages. This update also improves pool, Docker, and VM discovery, Planner and history accuracy, installer recovery, and diagram export. See the [release notes](docs/releases/2026.12.09.16.md).
+
 ## 2026.12.09.15 — Group matching Docker path connectors
 
 A container’s installed mount and matching saved-template path now share one connector. Each record keeps its own evidence and remains available through relationship filters. See the [release notes](docs/releases/2026.12.09.15.md).

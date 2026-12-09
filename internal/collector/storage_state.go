@@ -290,6 +290,12 @@ func storageMountParent(mounts []storageMount) (string, bool) {
 }
 
 func volumeMountUnresolvedReason(volume storageVolume, target string, mounts []storageMount) string {
+	return checkVolumeMounts(volume, target, mounts, func(mount storageMount) bool {
+		return matchesVolumeSource(volume, mount)
+	})
+}
+
+func checkVolumeMounts(volume storageVolume, target string, mounts []storageMount, matchSource func(storageMount) bool) string {
 	if len(mounts) == 0 {
 		return model.StorageMountTableUnavailable
 	}
@@ -322,7 +328,7 @@ func volumeMountUnresolvedReason(volume storageVolume, target string, mounts []s
 			if parentID != "" && m.parentID != parentID {
 				return model.StorageMountScopeUncertain
 			}
-			if !matchesVolumeSource(volume, m.source) {
+			if !matchSource(m) {
 				return model.StorageMountBackingMismatch
 			}
 			found = true
@@ -341,7 +347,8 @@ func volumeMountUnresolvedReason(volume storageVolume, target string, mounts []s
 	return ""
 }
 
-func matchesVolumeSource(volume storageVolume, source string) bool {
+func matchesVolumeSource(volume storageVolume, mount storageMount) bool {
+	source := mount.source
 	if volume.filesystem == "zfs" {
 		return source == volume.node.Name
 	}
@@ -351,6 +358,9 @@ func matchesVolumeSource(volume storageVolume, source string) bool {
 			return source == "/dev/mapper/"+partition
 		}
 		return source == "/dev/"+partition
+	}
+	if volume.encrypted && volume.filesystem == "btrfs" {
+		return volume.encryptedBtrfs != nil && volume.encryptedBtrfs.mount == mount
 	}
 	for _, device := range volume.devices {
 		if unraidStorageName.MatchString(device) {

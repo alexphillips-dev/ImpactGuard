@@ -52,11 +52,19 @@ func preflight(graph model.Graph, coverage map[string]model.Coverage, nodes map[
 		}
 	}
 	checkPrerequisites := scenario == "update" || scenario == "remove" || scenario == "migration" || scenario == "path_change"
+	vmCoverage, vmKnown := coverage["libvirt"]
+	currentVMDefinition := vmKnown && coverageQuality(vmCoverage, graph.Origin) <= coveragePartial
 	for _, edge := range graph.Edges {
 		if checkPrerequisites && edge.From == selected.ID && edge.Confidence == "observed" && nodes[edge.To].Kind == "storage_path" {
 			switch edge.Relation {
 			case "mounts", "disk_on", "reads_from":
 				paths[edge.To] = true
+			case "configured_for":
+				// A stored VM disk matters to maintenance on the guest. This
+				// relationship is planning context, so it does not propagate outages.
+				if selected.Kind == "vm" && currentVMDefinition {
+					paths[edge.To] = true
+				}
 			}
 		}
 		if edge.Confidence == "observed" && configuredNetworkAssignment(edge, nodes[edge.From], nodes[edge.To]) &&

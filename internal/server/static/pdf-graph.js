@@ -118,12 +118,15 @@ function containerGlyph(scene, x, y, scale, stroke, source) {
   scene.commands.push(source ? {type: 'artwork', source, x, y, width: 20 * scale, height: 20 * scale, fallback} : fallback);
 }
 
-function endArrow(scene, [baseX, baseY], [tipX, tipY], color) {
+function arrowVertices([baseX, baseY], [tipX, tipY]) {
   const sideX = (tipY - baseY) / 2;
   const sideY = (baseX - tipX) / 2;
-  path(scene, [
-    ['M', baseX + sideX, baseY + sideY], ['L', tipX, tipY], ['L', baseX - sideX, baseY - sideY], ['Z'],
-  ], {fill: color});
+  return [[baseX + sideX, baseY + sideY], [tipX, tipY], [baseX - sideX, baseY - sideY]];
+}
+
+function endArrow(scene, base, tip, color) {
+  const [first, second, third] = arrowVertices(base, tip);
+  path(scene, [['M', ...first], ['L', ...second], ['L', ...third], ['Z']], {fill: color});
 }
 
 function detailDestination(index) {
@@ -458,6 +461,86 @@ function pathGeometry(element, point) {
   return points;
 }
 
+function pointInBounds([x, y], bounds) {
+  return x >= bounds.left && x <= bounds.right && y >= bounds.top && y <= bounds.bottom;
+}
+
+function lineInBounds(start, end, bounds) {
+  let entry = 0;
+  let exit = 1;
+  const ranges = [[bounds.left, bounds.right], [bounds.top, bounds.bottom]];
+  for (const [axis, [lower, upper]] of ranges.entries()) {
+    const origin = start[axis];
+    const delta = end[axis] - origin;
+    if (!delta) {
+      if (origin < lower || origin > upper) return false;
+      continue;
+    }
+    const a = (lower - origin) / delta;
+    const b = (upper - origin) / delta;
+    entry = Math.max(entry, Math.min(a, b));
+    exit = Math.min(exit, Math.max(a, b));
+    if (entry > exit) return false;
+  }
+  return true;
+}
+
+const midpoint = ([x1, y1], [x2, y2]) => [(x1 + x2) / 2, (y1 + y2) / 2];
+
+function cubicInBounds(start, first, second, end, bounds, depth = 0) {
+  const points = [start, first, second, end];
+  const xs = points.map(point => point[0]);
+  const ys = points.map(point => point[1]);
+  const left = Math.min(...xs), top = Math.min(...ys), right = Math.max(...xs), bottom = Math.max(...ys);
+  if (right < bounds.left || left > bounds.right || bottom < bounds.top || top > bounds.bottom) return false;
+  if (pointInBounds(start, bounds) || pointInBounds(end, bounds)) return true;
+  // Subdivide only at the visible border. A connector's bounding box can
+  // overlap a viewport corner even when the curve itself passes outside it.
+  if (depth === 16 || Math.max(right - left, bottom - top) < 0.25) return lineInBounds(start, end, bounds);
+  const a = midpoint(start, first), b = midpoint(first, second), c = midpoint(second, end);
+  const ab = midpoint(a, b), bc = midpoint(b, c), half = midpoint(ab, bc);
+  return cubicInBounds(start, a, ab, half, bounds, depth + 1) || cubicInBounds(half, bc, c, end, bounds, depth + 1);
+}
+
+function pathInBounds(points, bounds) {
+  let start;
+  let previous;
+  for (const [command, ...values] of points) {
+    if (command === 'M') start = previous = values;
+    else if (command === 'C') {
+      const end = values.slice(4);
+      if (cubicInBounds(previous, values.slice(0, 2), values.slice(2, 4), end, bounds)) return true;
+      previous = end;
+    } else {
+      const end = command === 'Z' ? start : values;
+      if (lineInBounds(previous, end, bounds)) return true;
+      previous = end;
+    }
+  }
+  return false;
+}
+
+function startArrow(points, scale) {
+  const [, x, y] = points[0];
+  const tangent = points[1].slice(1);
+  for (let i = 0; i < tangent.length; i += 2) {
+    const dx = x - tangent[i];
+    const dy = y - tangent[i + 1];
+    const length = Math.hypot(dx, dy);
+    if (length) return [[x, y], [x + dx * connectionLength * scale / length, y + dy * connectionLength * scale / length]];
+  }
+}
+
+function triangleInBounds(vertices, bounds) {
+  if (vertices.some((point, i) => lineInBounds(point, vertices[(i + 1) % 3], bounds))) return true;
+  // If the marker surrounds the viewport, its sides need not intersect it.
+  const turns = vertices.map(([x, y], i) => {
+    const [nextX, nextY] = vertices[(i + 1) % 3];
+    return (nextX - x) * (bounds.top - y) - (nextY - y) * (bounds.left - x);
+  });
+  return turns.every(turn => turn >= 0) || turns.every(turn => turn <= 0);
+}
+
 function attribute(element, name) {
   return Number(element.getAttribute(name));
 }
@@ -470,6 +553,41 @@ function svgCircle(scene, element, crop, draw) {
   draw(...position, attribute(element, 'r') * geometry.scale);
 }
 
+function edgeMarker(group) {
+  return group.querySelector('.map-simulation-glyph circle') ?? group.querySelector('.map-network-role-glyph circle')
+    ?? group.querySelector('.map-stale-edge');
+}
+
+function highlighted(group) {
+  return group.dataset.highlighted === 'true' || group.dataset.activePath === 'true'
+    || group.getAttribute('aria-pressed') === 'true';
+}
+
+function viewportConnectorStyle(group, edge, scale) {
+  return connectorStyle(edge, highlighted(group) || group.dataset.legendMatch === 'true', scale);
+}
+
+function edgeInViewport(group, edge, viewport) {
+  const bounds = {left: 0, top: 0, right: viewport.width, bottom: viewport.height};
+  for (const branch of group.querySelectorAll('.edge-line')) {
+    const geometry = screenGeometry(branch, viewport);
+    if (!geometry) continue;
+    const points = pathGeometry(branch, geometry.point);
+    if (points.length < 2 || points[0][0] !== 'M') continue;
+    const stroke = viewportConnectorStyle(group, edge, geometry.scale).lineWidth / 2;
+    if (pathInBounds(points, {left: -stroke, top: -stroke, right: bounds.right + stroke, bottom: bounds.bottom + stroke})) return true;
+    const arrow = branch.hasAttribute('marker-start') && startArrow(points, geometry.scale);
+    if (arrow && triangleInBounds(arrowVertices(...arrow), bounds)) return true;
+  }
+  let markerVisible = false;
+  svgCircle(null, edgeMarker(group), viewport, (x, y, r) => {
+    const dx = Math.max(0, -x, x - bounds.right);
+    const dy = Math.max(0, -y, y - bounds.bottom);
+    markerVisible = Math.hypot(dx, dy) <= r;
+  });
+  return markerVisible;
+}
+
 function viewportNode(scene, group, card, node, crop, selected) {
   const geometry = screenGeometry(card, crop);
   if (!geometry) return;
@@ -477,9 +595,9 @@ function viewportNode(scene, group, card, node, crop, selected) {
   const [x, y] = point(0, 0);
   const width = attribute(card, 'width') * scale;
   const height = attribute(card, 'height') * scale;
-  const picked = node.id === selected || group.dataset.highlighted === 'true'
-    || group.dataset.activePath === 'true' || group.getAttribute('aria-pressed') === 'true';
+  const picked = node.id === selected || highlighted(group);
   const style = cardStyle(node, picked, scale);
+  if (group.dataset.legendMatch === 'true') style.lineWidth = 3.5 * scale;
   rect(scene, x, y, width, height, style.fill, style.stroke, style.lineWidth, style.dash);
   const accent = kindColors.get(node.kind) ?? printColors.quiet;
   const [iconX, iconY] = point(10, 14);
@@ -517,33 +635,23 @@ function viewportNode(scene, group, card, node, crop, selected) {
 }
 
 function viewportEdge(scene, group, edge, crop) {
-  const picked = group.dataset.highlighted === 'true' || group.dataset.activePath === 'true' || group.getAttribute('aria-pressed') === 'true';
   let referencePoint;
   for (const branch of group.querySelectorAll('.edge-line')) {
     const geometry = screenGeometry(branch, crop);
     if (!geometry) continue;
     const points = pathGeometry(branch, geometry.point);
-    if (points.length < 2) continue;
-    const style = connectorStyle(edge, picked, geometry.scale);
+    if (points.length < 2 || points[0][0] !== 'M') continue;
+    const style = viewportConnectorStyle(group, edge, geometry.scale);
     path(scene, points, style);
     if (branch.hasAttribute('marker-start')) {
-      const [, x, y] = points[0];
-      const tangent = points[1].slice(1);
-      for (let index = 0; index < tangent.length; index += 2) {
-        const nextX = tangent[index];
-        const nextY = tangent[index + 1];
-        const length = Math.hypot(nextX - x, nextY - y);
-        if (!length) continue;
-        const arrow = connectionLength * geometry.scale / length;
-        endArrow(scene, [x, y], [x + (x - nextX) * arrow, y + (y - nextY) * arrow], style.stroke);
-        break;
-      }
+      const arrow = startArrow(points, geometry.scale);
+      if (arrow) endArrow(scene, ...arrow, style.stroke);
       const point = branch.getPointAtLength(branch.getTotalLength() / 2);
       referencePoint = [...geometry.point(point.x, point.y), geometry.scale];
     }
   }
   const staleBadge = group.querySelector('.map-stale-edge');
-  const marker = group.querySelector('.map-simulation-glyph circle') ?? group.querySelector('.map-network-role-glyph circle') ?? staleBadge;
+  const marker = edgeMarker(group);
   let badgePosition;
   const drawMarker = (x, y, r) => {
     connectorMark(scene, edge, x, y, r);
@@ -599,6 +707,7 @@ export function capturePDFViewport(svg, input) {
     const bounds = (isNode ? card : group).getBoundingClientRect();
     const bleed = (isNode ? 8 : 14) * scale;
     if (!overlapsViewport(bounds, viewport, isNode ? 0 : bleed)) continue;
+    if (!isNode && !edgeInViewport(group, item, viewport)) continue;
     includeContent(content, bounds, viewport, bleed);
     if (isNode) visibleNodeIDs.add(item.id);
     else visibleEdgeIDs.add(item.id);

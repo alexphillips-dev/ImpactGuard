@@ -212,7 +212,7 @@ export function createBrowserDiagnostics(root) {
         pin: member(value.pin, ['none', 'current', 'update_available', 'conflict', 'rebasing']),
         undo_depth: Math.min(32, count(value.undoDepth)),
         storage_rechecking: value.storageChanging === true,
-        ...(stats ? {last_preview: stats} : planner?.last_preview ? {last_preview: planner.last_preview} : {}),
+        ...(stats ? {last_preview: stats} : !value.dropPreview && planner?.last_preview ? {last_preview: planner.last_preview} : {}),
       };
     },
     comparison(value) {

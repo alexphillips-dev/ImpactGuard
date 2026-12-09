@@ -63,7 +63,8 @@ function ig_native_notification(string $reason, bool $enabled): ?array
     $label = match ($reason) {
         'pool-degraded' => ig_t('ImpactGuard observed a degraded storage pool.'),
         'array-emulated' => ig_t('ImpactGuard observed an emulated array slot.'),
-        'mount-missing' => ig_t('ImpactGuard verified a missing workload path.'),
+        'mount-missing' => ig_t('ImpactGuard could not verify a workload storage mount.'),
+        'path-missing' => ig_t('ImpactGuard verified a missing workload path.'),
         default => '',
     };
     if ($label === '') {

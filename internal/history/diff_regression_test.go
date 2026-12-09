@@ -1,0 +1,182 @@
+package history
+
+import (
+	"slices"
+	"testing"
+
+	"github.com/alexphillips-dev/ImpactGuard/internal/model"
+)
+
+func TestDiffVerifiesDeletedContainerThroughDockerCoverage(t *testing.T) {
+	for _, test := range []struct {
+		name  string
+		stale bool
+	}{
+		{"VM Manager disabled", false},
+		{"Docker observation retained", true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			before := capture("2026-12-07T10:00:00Z")
+			after := capture("2026-12-07T11:00:00Z")
+			for _, g := range []*model.Graph{&before, &after} {
+				g.Origin = "unraid-host"
+				g.Coverage = append(g.Coverage, model.Coverage{Source: "libvirt", Status: "unavailable", Reason: "vm_manager_disabled"})
+			}
+			before.Nodes[1].Attributes[model.DockerNetworkInventoryAttribute] = "present"
+			before.Nodes = append(before.Nodes,
+				model.Node{ID: "mount", Kind: "storage_path", Name: "Fixture mount"},
+				model.Node{ID: "provider", Kind: "container", Name: "Fixture namespace"},
+			)
+			before.Edges = append(before.Edges,
+				model.Edge{From: "workload", To: "mount", Relation: "mounts", Confidence: "observed",
+					Evidence: []model.Evidence{{Source: "docker inspect", Detail: "Configured bind mount"}}},
+				model.Edge{From: "workload", To: "provider", Relation: "shares_network_namespace", Confidence: "observed",
+					Evidence: []model.Evidence{{Source: "docker inspect", Detail: "Configured namespace provider"}}},
+				model.Edge{From: "workload", To: "provider", Relation: "requires", Confidence: "inferred",
+					Evidence: []model.Evidence{{Source: "operator declaration", Detail: "Possible service dependency"}}},
+			)
+			// Network-list evidence is missing, but the target's runtime
+			// attachments cannot remain after Docker confirms its deletion.
+			after.Nodes = append([]model.Node(nil), before.Nodes[1:]...)
+			after.Nodes[0].Attributes = map[string]string{"namespace": "docker"}
+			after.Edges = nil
+			after.Coverage[0].Stale = test.stale
+
+			result := requireDiff(t, before, after)
+			if test.stale {
+				if len(result.Resources) != 0 || len(result.Dependencies) != 0 ||
+					result.SuppressedRemovedResources != 1 || result.SuppressedRemovedDependencies != 4 {
+					t.Fatalf("retained Docker data certified a removal: %+v", result)
+				}
+			} else if len(result.Resources) != 1 || result.Resources[0].ID != "workload" || result.Resources[0].Change != "removed" ||
+				len(result.Dependencies) != 3 || result.SuppressedRemovedResources != 0 || result.SuppressedRemovedDependencies != 1 ||
+				slices.ContainsFunc(result.Dependencies, func(change DependencyChange) bool {
+					return change.Change != "removed" || change.Relation == "requires"
+				}) {
+				t.Fatalf("known deletion hid inspected links or certified unrelated evidence: %+v", result)
+			}
+		})
+	}
+}
+
+func TestDiffMatchesVerifiedStorageAliasesAndPreservesMountChanges(t *testing.T) {
+	for _, test := range []struct {
+		name                        string
+		reverse, modified, conflict bool
+	}{
+		{name: "new canonical bind"},
+		{name: "volume identity returns", reverse: true},
+		{name: "write mode changes", modified: true},
+		{name: "second owner makes alias ambiguous", conflict: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			const path = "/mnt/cache/fixture"
+			volume := model.StableID("mount", "volume", path)
+			bind := model.StableID("mount", "bind", path)
+			before := capture("2026-12-07T10:00:00Z")
+			after := capture("2026-12-07T11:00:00Z")
+			oldPath := model.Node{ID: volume, Kind: "storage_path", Name: path, Attributes: map[string]string{"mount_type": "volume"}}
+			newPath := model.Node{ID: bind, Kind: "storage_path", Name: path, Attributes: map[string]string{
+				"mount_type": "bind", model.InventoryAliasesAttribute: `["` + volume + `"]`,
+			}}
+			if test.reverse {
+				oldPath, newPath = newPath, oldPath
+			}
+			for _, g := range []*model.Graph{&before, &after} {
+				g.Origin = "unraid-host"
+				g.Coverage = append(g.Coverage, model.Coverage{Source: "libvirt", Status: "unavailable"})
+			}
+			before.Nodes, after.Nodes = append(before.Nodes, oldPath), append(after.Nodes, newPath)
+			before.Edges = append(before.Edges, model.Edge{From: "workload", To: oldPath.ID, Relation: "mounts", Confidence: "observed",
+				Evidence: []model.Evidence{{Source: "docker inspect", Detail: "volume mount /data from " + path + " (writable: true)"}}})
+			current := before.Edges[1]
+			current.To = newPath.ID
+			if test.modified {
+				current.Evidence = []model.Evidence{{Source: "docker inspect", Detail: "volume mount /data from " + path + " (writable: false)"}}
+			}
+			after.Edges = append(after.Edges, current)
+			if !test.reverse {
+				after.Nodes = append(after.Nodes, model.Node{ID: "new-consumer", Kind: "container", Name: "Fixture new bind consumer"})
+				after.Edges = append(after.Edges, model.Edge{From: "new-consumer", To: bind, Relation: "mounts", Confidence: "observed",
+					Evidence: []model.Evidence{{Source: "docker inspect", Detail: "bind mount /cache from " + path + " (writable: true)"}}})
+			}
+			if test.conflict {
+				after.Nodes = append(after.Nodes, model.Node{ID: "different", Kind: "storage_path", Name: "/mnt/cache/different",
+					Attributes: map[string]string{model.InventoryAliasesAttribute: `["` + volume + `"]`}})
+			}
+			result := requireDiff(t, before, after)
+			if test.conflict {
+				if len(result.Dependencies) != 3 || result.SuppressedRemovedResources != 1 {
+					t.Fatalf("conflicting alias claims hid identity changes: %+v", result)
+				}
+				return
+			}
+			wantResources, wantLinks := 1, 1
+			if test.reverse {
+				wantResources, wantLinks = 0, 0
+			}
+			if test.modified {
+				wantLinks++
+				if !slices.ContainsFunc(result.Dependencies, func(change DependencyChange) bool {
+					return change.Change == "modified" && change.From == "workload" && change.To == bind &&
+						change.Before.To == volume && change.After.To == bind
+				}) {
+					t.Fatalf("exact path alias lost mount access-mode change: %+v", result)
+				}
+			}
+			if len(result.Resources) != wantResources || len(result.Dependencies) != wantLinks ||
+				len(result.Warnings) != 0 || result.SuppressedRemovedResources != 0 || result.SuppressedRemovedDependencies != 0 {
+				t.Fatalf("path alias produced extra semantic changes: %+v", result)
+			}
+		})
+	}
+}
+
+func TestDiffUsesComparableSavedVMDefinitions(t *testing.T) {
+	build := func(when, state, quality, live, saved string) model.Graph {
+		g := capture(when)
+		g.Nodes = append(g.Nodes, model.Node{ID: "vm", Kind: "vm", Name: "Fixture guest",
+			Attributes: map[string]string{"state": state}})
+		if quality != "" {
+			g.Nodes[len(g.Nodes)-1].Attributes["vm_saved_definition"] = quality
+		}
+		for _, entry := range []struct{ id, scope string }{{live, "current"}, {saved, "saved"}} {
+			if entry.id == "" {
+				continue
+			}
+			g.Nodes = append(g.Nodes, model.Node{ID: entry.id, Kind: "storage_path", Name: "/mnt/cache/" + entry.id})
+			relation := "disk_on"
+			if state == "running" && entry.scope == "saved" {
+				relation = "configured_for"
+			}
+			g.Edges = append(g.Edges, model.Edge{From: "vm", To: entry.id, Relation: relation, Confidence: "observed",
+				Evidence: []model.Evidence{{Source: "libvirt domain XML", Detail: "Local file disk source for vda in the " + entry.scope + " definition."}}})
+		}
+		return g
+	}
+	running := build("2026-12-07T10:00:00Z", "running", "complete", "old-live", "saved")
+	afterStop := build("2026-12-07T11:00:00Z", "shut off", "", "", "saved")
+	olderRunning := build("2026-12-07T09:00:00Z", "running", "", "old-live", "")
+	emptySaved := build("2026-12-07T11:00:00Z", "running", "complete", "old-live", "")
+	for _, test := range []struct {
+		name          string
+		before, after model.Graph
+		wantChanges   int
+	}{
+		{"same persistent storage after stopping", running, afterStop, 0},
+		{"same persistent storage after starting", afterStop, running, 0},
+		{"first saved XML observation after upgrading", olderRunning, running, 0},
+		{"confirmed empty saved definition", running, emptySaved, 1},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			result := requireDiff(t, test.before, test.after)
+			if len(result.Resources) != test.wantChanges || len(result.Dependencies) != test.wantChanges ||
+				result.SuppressedRemovedDependencies != 0 {
+				t.Fatalf("configuration history does not match comparable VM XML: %+v", result)
+			}
+			if test.wantChanges > 0 && (result.Dependencies[0].To != "saved" || result.Dependencies[0].Change != "removed") {
+				t.Fatalf("missing disk in comparable stored definitions was not removed: %+v", result)
+			}
+		})
+	}
+}

@@ -216,3 +216,31 @@ test('viewport uses live positions and zoom, clips links, and emits only mapped 
   assert.ok(scene.marks.some(mark => mark.target === 'evidence-E2'));
   assert.doesNotMatch(JSON.stringify(scene), /raw-fixture|raw-offscreen|Outside viewport|ignored DOM role/);
 });
+
+test('viewport includes crossing curves, arrowheads and markers and excludes corner-only bounds', () => {
+  const viewport = bounds(0, 0, 100, 100);
+  const examples = [
+    ['offscreen', 'M -200 20 C -150 -30 -30 -150 20 -200'],
+    ['crossing', 'M -50 50 C -25 50 125 50 150 50'],
+    ['highlighted', 'M -50 60 C -25 60 125 60 150 60'],
+    ['arrow', 'M -5 40 L -40 40', true],
+    ['marker', 'M -5 80 L -40 80', false, element({cx: -3, cy: 80, r: 5})],
+    ['outside-marker', 'M -8 30 L -40 30', false, element({cx: -8, cy: 30, r: 5})],
+  ];
+  const groups = examples.map(([id, d, markerStart, badge]) => {
+    const attributes = {d, ...(markerStart ? {'marker-start': 'url(#arrow)'} : {})};
+    return element({}, {
+      className: 'map-edge', dataset: {edgeKey: id, legendMatch: id === 'highlighted' ? 'true' : undefined},
+      rect: bounds(-200, -200, 350, 350), branch: [element(attributes)],
+      children: {'.map-stale-edge': badge},
+    });
+  });
+  const svg = element({}, {rect: viewport, branch: groups});
+  const scene = capturePDFViewport(svg, {nodes: [],
+    edges: examples.map(([id]) => ({id, confidence: 'observed', ref: id, target: 'evidence-' + id}))});
+  assert.deepEqual([...scene.visibleEdgeIDs], ['crossing', 'highlighted', 'arrow', 'marker']);
+  assert.deepEqual(scene.commands.filter(command => command.type === 'path' && command.stroke).map(command => command.lineWidth),
+    [1.8, 3.5, 1.8, 1.8]);
+  assert.ok(scene.commands.some(command => command.type === 'path' && command.fill && command.points.at(-1)[0] === 'Z'));
+  assert.doesNotMatch(JSON.stringify(scene), /offscreen|outside-marker/);
+});

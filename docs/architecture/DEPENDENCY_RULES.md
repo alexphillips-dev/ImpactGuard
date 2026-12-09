@@ -7,6 +7,7 @@
 | Docker networks list contains N | container → network N | observed | Attachment, NOT service call to another member |
 | Unraid Docker template wants network N, live missing | container desired → network N | observed, desired-state only | Must not report as live attachment |
 | Libvirt XML domain disk path P | VM → storage_path P | observed | Guest disk contents not inspected |
+| Running persistent guest's saved disk or network differs from the live view | VM → saved path or network via `configured_for` | observed | Next-start configuration. Use it for maintenance checks without attributing a current outage. |
 | Reverse proxy config explicitly targets service B | proxy route → service B | observed | Source reviewed and sanitized |
 | App-specific endpoint is attested by operator | app → backend | observed if current attestation and provenance | Does not prove reachability |
 | App might conventionally use a DB | app → DB | inferred | Explicit hypothesis and validation action |

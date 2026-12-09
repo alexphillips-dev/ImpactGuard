@@ -111,7 +111,7 @@ func parseDockerTemplate(raw []byte) (dockerTemplate, error) {
 	if ref, container := strings.CutPrefix(t.network, "container:"); container {
 		t.invalidNetwork = !dockerConfigName.MatchString(ref)
 	} else {
-		t.network = strings.ToLower(t.network)
+		// Unraid passes custom names through to Docker verbatim.
 		t.invalidNetwork = !dockerConfigName.MatchString(t.network)
 		if !t.invalidNetwork && t.network != "none" {
 			t.networks = append(t.networks, t.network)

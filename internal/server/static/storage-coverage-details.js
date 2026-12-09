@@ -36,9 +36,13 @@ function storageDependents(path, index) {
     if (edge.to !== path.id || edge.confidence !== 'observed') continue;
     const source = index.nodes.get(edge.from);
     const relation = workloadRelations.get(source?.kind);
-    if (relation && relation === edge.relation) dependents.set(source.id, source);
+    if (relation && relation === edge.relation) {
+      dependents.set(source.id, {node: source, savedDisk: false});
+    } else if (source?.kind === 'vm' && edge.relation === 'configured_for' && !dependents.has(source.id)) {
+      dependents.set(source.id, {node: source, savedDisk: true});
+    }
   }
-  return [...dependents.values()].sort((a, b) =>
+  return [...dependents.values()].sort(({node: a}, {node: b}) =>
     Number(a.kind === 'docker_template') - Number(b.kind === 'docker_template')
       || pathOrder.compare(componentName(a), componentName(b)));
 }
@@ -63,11 +67,11 @@ export function createStorageCoverageDetails(root, openComponent) {
   function renderDependents(path) {
     const dependents = storageDependents(path, index);
     if (!dependents.length) return element('span', t('No observed workload references'));
-    const savedOnly = dockerComplete && dependents.every(node => node.kind === 'docker_template');
+    const savedOnly = dockerComplete && dependents.every(({node}) => node.kind === 'docker_template');
     const references = element('ul', undefined, 'diagnostic-storage-dependents');
     references.setAttribute('aria-label', t('Dependents'));
     references.setAttribute('role', 'list');
-    for (const node of dependents) {
+    for (const {node, savedDisk} of dependents) {
       const row = element('li');
       const link = element('button', undefined, 'secondary diagnostic-storage-dependent');
       link.type = 'button';
@@ -75,7 +79,7 @@ export function createStorageCoverageDetails(root, openComponent) {
       link.addEventListener('click', () => openComponent(node.id));
       const state = node.attributes?.state;
       const category = node.kind === 'docker_template' ? (savedOnly ? t('Saved template only') : t('Saved Docker template'))
-        : node.kind === 'vm' ? t('Virtual machine')
+        : node.kind === 'vm' ? (savedDisk ? t('Saved VM disk assignment') : t('Virtual machine'))
         : stoppedStates.has(state) ? t('Stopped container') : containerStates.get(state) ?? t('Container state unverified');
       const label = staleKinds.has(node.kind) ? t('{label} · stale', {label: category}) : category;
       row.append(link, element('span', label, 'diagnostic-storage-dependent-status'));

@@ -134,6 +134,19 @@ func watchConfigPaths(ctx context.Context, configs []string, classify func(strin
 		syscall.IN_MOVED_TO | syscall.IN_ATTRIB | syscall.IN_MOVE_SELF | syscall.IN_DELETE_SELF | syscall.IN_ONLYDIR
 	watched := make(map[int]string)
 	known := make(map[string]bool)
+	detach := func(parent string) {
+		for id, path := range watched {
+			if parent != "" && path != parent && !strings.HasPrefix(path, parent+"/") {
+				continue
+			}
+			// Renaming a directory preserves its inode and the kernel
+			// watches on it and its children. Release those watches to
+			// avoid reporting changes to the retired subtree.
+			_, _ = syscall.InotifyRmWatch(fd, uint32(id))
+			delete(watched, id)
+			delete(known, path)
+		}
+	}
 	watchMissing := func() bool {
 		added := false
 		for _, path := range configs {
@@ -183,15 +196,19 @@ func watchConfigPaths(ctx context.Context, configs []string, classify func(strin
 			}
 			dir := watched[id]
 			if flags&syscall.IN_Q_OVERFLOW != 0 {
+				// A dropped MOVE_SELF event can strand descendant
+				// registrations as well. Rebuild from the named paths.
+				detach("")
 				emit(Event{Kind: "configuration"})
-			} else if flags&(syscall.IN_IGNORED|syscall.IN_MOVE_SELF|syscall.IN_DELETE_SELF) != 0 {
-				delete(watched, id)
-				delete(known, dir)
-				emit(Event{Kind: "configuration"})
-			} else if length > 0 {
-				name := string(bytes.TrimRight(raw[syscall.SizeofInotifyEvent:syscall.SizeofInotifyEvent+length], "\x00"))
-				if event, ok := classify(dir, name); ok {
-					emit(event)
+			} else if dir != "" {
+				if flags&(syscall.IN_IGNORED|syscall.IN_MOVE_SELF|syscall.IN_DELETE_SELF) != 0 {
+					detach(dir)
+					emit(Event{Kind: "configuration"})
+				} else if length > 0 {
+					name := string(bytes.TrimRight(raw[syscall.SizeofInotifyEvent:syscall.SizeofInotifyEvent+length], "\x00"))
+					if event, ok := classify(dir, name); ok {
+						emit(event)
+					}
 				}
 			}
 			raw = raw[syscall.SizeofInotifyEvent+length:]

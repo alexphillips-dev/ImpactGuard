@@ -32,6 +32,7 @@ func TestMissingPathConsumerCountsFollowObservedRelationships(t *testing.T) {
 			path("priority-running", "missing", ""),
 			path("priority-other", "virtual_share", model.StoragePathMissing),
 			path("priority-vm", "missing", ""),
+			path("saved-vm-disk", "missing", ""),
 			path("stopped-created", "missing", ""),
 			path("stopped-exited", "missing", ""),
 			path("stopped-dead", "missing", ""),
@@ -54,6 +55,7 @@ func TestMissingPathConsumerCountsFollowObservedRelationships(t *testing.T) {
 		{"template", "priority-running", "configured_for"},
 		{"paused", "priority-other", "mounts"}, {"vm", "priority-other", "disk_on"},
 		{"vm", "priority-vm", "disk_on"}, {"exited", "priority-vm", "mounts"},
+		{"vm", "saved-vm-disk", "configured_for"},
 		{"created", "stopped-created", "mounts"}, {"exited", "stopped-exited", "mounts"},
 		{"dead", "stopped-dead", "mounts"}, {"template", "stopped-dead", "configured_for"},
 		{"odd", "unknown-container-state", "mounts"},
@@ -71,7 +73,7 @@ func TestMissingPathConsumerCountsFollowObservedRelationships(t *testing.T) {
 	}
 	detail := Build(graph, nil, 1024, now).InventoryDetail
 	want := diagnosticCounts{
-		"running_container": 1, "container_other_state": 2, "vm": 1,
+		"running_container": 1, "container_other_state": 2, "vm": 2,
 		"stopped_container": 3, "saved_template_only": 1, "no_workload_reference": 1,
 	}
 	if !reflect.DeepEqual(detail.StoragePaths.MissingPathConsumers, want) {

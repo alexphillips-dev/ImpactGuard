@@ -99,7 +99,7 @@ func simulateAt(g model.Graph, selectedID, action string, now time.Time, include
 	var assessedPool string
 	if definition.kind == "disk" {
 		assessment, assessedPool = assessSimulationStorage(g, now, pathObservation, selectedID, action, includeStorageVerification)
-		if forecast != nil {
+		if forecast != nil && action == "fail_disk" {
 			assessment, assessedPool = forecast.state, forecast.pool
 		}
 	}

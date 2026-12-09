@@ -311,7 +311,7 @@ func TestDiffUsesCurrentDockerCoverageForSurvivingContainerEdges(t *testing.T) {
 		{name: "stale Docker evidence", mutate: func(_, after *model.Graph) { after.Coverage[0].Stale = true }, warning: true},
 		{name: "partial Docker evidence", mutate: func(before, _ *model.Graph) { before.Coverage[0].Status = "partial" }, warning: true},
 		{name: "missing Docker evidence", mutate: func(_, after *model.Graph) { after.Coverage = after.Coverage[1:] }, warning: true},
-		{name: "missing workload", mutate: func(_, after *model.Graph) { after.Nodes = after.Nodes[1:] }, warning: true},
+		{name: "deleted workload", mutate: func(_, after *model.Graph) { after.Nodes = after.Nodes[1:] }, removed: 2},
 		{name: "non-Docker evidence", mutate: func(before, _ *model.Graph) {
 			before.Edges[0].Evidence = append(before.Edges[0].Evidence, model.Evidence{Source: "another source", Detail: "Observed dependency"})
 		}, removed: 1, warning: true},

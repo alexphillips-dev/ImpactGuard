@@ -1,4 +1,4 @@
-import {captureStateLabel, componentName, coverageStateLabel, dateText} from './explorer.js';
+import {captureStateLabel, componentName, coverageStateLabel, currentSnapshotFacts, dateText, snapshotEvidenceChanged} from './explorer.js';
 import {locale, msg, number, p, t} from './i18n.js';
 import {createDependencyMap} from './map.js';
 import {compareNodes} from './map-model.js';
@@ -71,10 +71,11 @@ function validPreview(value, snapshotID, id, operation, steps, step) {
       && (!value.timeline[i].blockers || Array.isArray(value.timeline[i].blockers))));
 }
 
-function suppressStorageClaims(value, storageChanging) {
+function suppressStorageClaims(value, storageChanging, aged = false) {
   if ((!storageChanging && value.storage_changing !== true)
     || !(storageActions.has(value.action) || value.timeline?.some(entry => storageActions.has(entry.action)))) return value;
   const browserOnly = value.storage_changing !== true;
+  const reason = aged && browserOnly ? 'storage_evidence_stale' : 'storage_changing';
   const cautiousState = item => item.state === 'partial' || (browserOnly && item.state !== 'unavailable')
     ? {...item, state: 'uncertain'} : item;
   const withoutProof = entry => ({
@@ -98,7 +99,7 @@ function suppressStorageClaims(value, storageChanging) {
     explanations: value.explanations?.map(explanation => (
       (browserOnly && explanation.reason !== 'simulated_unavailable')
       || ['verified_file_impact', 'placement_verified_elsewhere'].includes(explanation.reason)
-        ? {...explanation, reason: 'storage_changing'} : explanation)),
+        ? {...explanation, reason} : explanation)),
   };
 }
 
@@ -150,6 +151,8 @@ export function createPlanner(root, {request, reloadSnapshot, containerIconURL, 
   let map;
   let latest;
   let baseline;
+  let baselineFacts;
+  let evidenceTimer;
   let candidates = [];
   let targetLabels = new Map();
   let plan = {kind: '', node: '', action: '', lists: [[]], active: 0, step: -1};
@@ -190,11 +193,11 @@ export function createPlanner(root, {request, reloadSnapshot, containerIconURL, 
     return baseline?.index.nodes.get(step.node)?.kind === operations[step.action].kind;
   }
 
-  function publishDiagnostics(nextStatus = diagnosticStatus, preview) {
+  function publishDiagnostics(nextStatus = diagnosticStatus, preview, dropPreview = false) {
     diagnosticStatus = nextStatus;
     const operation = activeOperation();
     detail?.planner({
-      status: nextStatus, preview, action: operation?.action, resourceKind: baseline?.index.nodes.get(operation?.node ?? plan.node)?.kind,
+      status: nextStatus, preview, dropPreview, action: operation?.action, resourceKind: baseline?.index.nodes.get(operation?.node ?? plan.node)?.kind,
       resourceFilter: plan.kind, choices: target.value ? target.options.length : 0, undoDepth: previousPlans.length,
       storageChanging, pin: rebasing ? 'rebasing' : conflicted ? 'conflict'
         : hasNewSnapshot() ? 'update_available' : baseline ? 'current' : 'none',
@@ -348,7 +351,8 @@ export function createPlanner(root, {request, reloadSnapshot, containerIconURL, 
     pending = undefined;
   }
 
-  function showCapture(freshness = baseline.facts.captureState) {
+  function showCapture(freshness = baselineFacts.captureState) {
+    if (baselineFacts.captureState === 'stale') freshness = 'stale';
     const time = dateText(baseline.facts.capturedAt);
     capture.textContent = [captureStateLabel(freshness),
       time ? t('Captured {time}', {time}) : t('Capture time unavailable')].filter(Boolean).join(' · ');
@@ -384,8 +388,11 @@ export function createPlanner(root, {request, reloadSnapshot, containerIconURL, 
     if (preview.storage_outcome_unknown) {
       summary.append(element('p', t('Disk redundancy, emulation and pool health are unverified. Review the affected storage paths before acting.'), 'planner-uncertainty'));
     }
-    if (preview.action === 'remove_disk' && preview.report.selected.attributes?.storage_device_class !== 'pool_member') {
-      summary.append(element('p', t('Disk removal assumes the array slot is unavailable after removal.'), 'planner-uncertainty'));
+    if (preview.action === 'remove_disk') {
+      const note = preview.report.selected.attributes?.storage_device_class === 'pool_member'
+        ? t('Pool disk removal can change the filesystem layout. Verify removal feasibility and capacity on the remaining storage.')
+        : t('Disk removal assumes the array slot is unavailable after removal.');
+      summary.append(element('p', note, 'planner-uncertainty'));
     }
     const selected = preview.timeline?.[preview.step];
     if (selected) {
@@ -463,7 +470,13 @@ export function createPlanner(root, {request, reloadSnapshot, containerIconURL, 
 
   function evidencePending(value) {
     return storageChanging || value.storage_changing || hasNewSnapshot() || rebasing
-      || !['fresh', 'demo'].includes(value.capture_freshness) || latest?.facts.captureState === 'stale';
+      || !['fresh', 'demo'].includes(value.capture_freshness) || baselineFacts.storageEvidenceStale;
+  }
+
+  function guardedPreview(value) {
+    const captureState = baselineFacts.captureState === 'stale' ? 'stale' : value.capture_freshness ?? baselineFacts.captureState;
+    const aged = baselineFacts.storageEvidenceStale || captureState === 'stale' || captureState === 'unknown';
+    return suppressStorageClaims({...value, capture_freshness: captureState}, storageChanging || aged, aged && !storageChanging);
   }
 
   function comparisonPDFView(value, position) {
@@ -578,7 +591,7 @@ export function createPlanner(root, {request, reloadSnapshot, containerIconURL, 
         const step = steps.length - 1;
         const {value, snapshotID} = await request(plannerQuery(id, steps, step), controller.signal);
         if (!validPreview(value, snapshotID, id, steps[step], steps, step)) throw new TypeError('Unexpected simulation response.');
-        return suppressStorageClaims(value, storageChanging);
+        return guardedPreview(value);
       }));
       if (comparisonRequest !== controller) return;
       if (controller.signal.aborted) throw controller.signal.reason;
@@ -655,7 +668,7 @@ export function createPlanner(root, {request, reloadSnapshot, containerIconURL, 
           detail?.validation('planner', 'invalid_response');
           throw new TypeError('Unexpected simulation response.');
         }
-        const preview = suppressStorageClaims(value, storageChanging);
+        const preview = guardedPreview(value);
         const refreshPlacement = preview.storage_changing && (storageActions.has(action)
           || steps?.slice(0, step + 1).some(item => storageActions.has(item.action)));
         displayedPreview = preview;
@@ -756,6 +769,8 @@ export function createPlanner(root, {request, reloadSnapshot, containerIconURL, 
     stopRequest();
     priorCapture = displayedPreview;
     baseline = latest;
+    baselineFacts = currentSnapshotFacts(baseline.facts, storageChanging);
+    scheduleEvidenceCheck();
     conflicted = false;
     previousPlans = [];
     clearComparison();
@@ -769,7 +784,7 @@ export function createPlanner(root, {request, reloadSnapshot, containerIconURL, 
     plan = plan.step >= 0 ? withStep(next, plan.step) : next;
     renderTargets();
     showCapture();
-    map.setSnapshot(baseline.graph, baseline.index, baseline.facts);
+    map.setSnapshot(baseline.graph, baseline.index, baselineFacts);
     map.setSelection(plan.node);
     startPreview();
   }
@@ -894,7 +909,42 @@ export function createPlanner(root, {request, reloadSnapshot, containerIconURL, 
     }
   }
 
-  function setLatest(graph, index, facts) {
+  function scheduleEvidenceCheck() {
+    clearTimeout(evidenceTimer);
+    const expiration = baselineFacts.nextExpiry;
+    if (Number.isFinite(expiration)) {
+      evidenceTimer = setTimeout(refreshBaselineEvidence, Math.max(50, expiration - Date.now()));
+    }
+  }
+
+  function refreshBaselineEvidence() {
+    if (!map || !baseline) return;
+    const facts = currentSnapshotFacts(baseline.facts, storageChanging);
+    const changed = snapshotEvidenceChanged(baselineFacts, facts);
+    baselineFacts = facts;
+    scheduleEvidenceCheck();
+    if (!changed) return;
+    map.setFacts(facts);
+    showCapture();
+    if (comparisonData || comparisonRequest) clearComparison();
+    const operation = activeOperation();
+    const usesStorage = operation && (storageActions.has(operation.action) || stepsFor().some(step => storageActions.has(step.action)));
+    if (usesStorage && !hasNewSnapshot()) {
+      publishDiagnostics(diagnosticStatus, undefined, true);
+      startPreview();
+    } else if (usesStorage && displayedPreview && (storageChanging || facts.storageEvidenceStale)) {
+      displayedPreview = guardedPreview(displayedPreview);
+      map.setSimulation({...displayedPreview, label: t(operations[operation.action].label)});
+      showSummary(displayedPreview);
+      renderTimeline();
+      publishDiagnostics(diagnosticStatus, displayedPreview);
+    } else {
+      publishDiagnostics();
+    }
+  }
+
+  function setLatest(graph, index, facts, changing = false) {
+    storageChanging = changing;
     const id = graph.snapshot_id;
     if (!id || graph.origin === 'unavailable') {
       if (map && !baseline) {
@@ -903,23 +953,16 @@ export function createPlanner(root, {request, reloadSnapshot, containerIconURL, 
       }
       return;
     }
+    const latestID = latest?.id;
     latest = {id, graph, index, facts};
     if (!map) return;
     if (!baseline) installBaseline();
-    else if (hasNewSnapshot()) showSnapshotChange();
     else {
-      showCapture(facts.captureState);
+      if (baseline.id === id) baseline = latest;
+      else if (id !== latestID) showSnapshotChange();
+      refreshBaselineEvidence();
     }
   }
 
-  function setStorageChanging(value) {
-    if (storageChanging === value) return;
-    storageChanging = value;
-    if (comparisonData || comparisonRequest) clearComparison();
-    const operation = activeOperation();
-    if (map && operation && (storageActions.has(operation.action) || stepsFor().some(step => storageActions.has(step.action)))) startPreview();
-    else if (map) publishDiagnostics();
-  }
-
-  return {open, setLatest, setStorageChanging};
+  return {open, setLatest};
 }

@@ -41,7 +41,18 @@ class RemovalTest(unittest.TestCase):
         self.runtime = self.root / "runtime"
         self.records = self.root / "packages"
         self.stub = self.root / "removepkg"
-        self.watch = self.root / "impactguard-watch"
+        web = self.root / "web"
+        library = self.root / "library"
+        self.watch = web / "scripts" / "impactguard-watch"
+        self.watch.parent.mkdir(parents=True)
+        self.binary = library / "impactguard"
+        library.mkdir()
+        self.binary.write_text("synthetic executable")
+        self.binary.chmod(0o700)
+        self.page = web / "ImpactGuard.page"
+        self.page.touch()
+        self.asset = web / "fixture.js"
+        self.asset.write_text("synthetic asset")
         self.watcher_log = self.root / "watcher-called"
         self.called = self.root / "removepkg-called"
         self.cache.mkdir()
@@ -77,6 +88,8 @@ class RemovalTest(unittest.TestCase):
                   .replace("/var/lib/pkgtools/packages", shlex.quote(str(self.records)))
                   .replace("/sbin/removepkg", shlex.quote(str(self.stub)))
                   .replace("/usr/local/emhttp/plugins/impactguard/scripts/impactguard-watch", shlex.quote(str(self.watch)))
+                  .replace("/usr/local/emhttp/plugins/impactguard/ImpactGuard.page", shlex.quote(str(self.page)))
+                  .replace("/usr/local/libexec/impactguard/impactguard", shlex.quote(str(self.binary)))
                   .replace("0:0:700", f"{os.geteuid()}:{os.getegid()}:700")
                   .replace("flock -x -w 30 9", "flock -x -w 0.1 9"))
         return subprocess.run(["bash"], input=script, text=True, capture_output=True,
@@ -154,6 +167,29 @@ class RemovalTest(unittest.TestCase):
         self.assertFalse(self.called.exists())
         self.assertTrue(all(file.exists() for file in self.owned))
 
+    def test_failed_removal_restarts_unchanged_installation(self):
+        (self.records / package_name(version)).touch()
+        self.watch.write_text('#!/bin/bash\nprintf "%s\\n" "$1" >> "$IMPACTGUARD_WATCH_LOG"\n')
+        self.watch.chmod(0o700)
+        self.stub.write_text("#!/bin/bash\nexit 1\n")
+        result = self.run_removal()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(self.watcher_log.read_text().splitlines(), ["stop", "start"])
+        self.assertIn("intact installed package", result.stdout)
+        self.assertTrue(self.asset.is_file())
+        self.assertTrue(all(file.exists() for file in self.owned + self.unrelated))
+
+    def test_failed_removal_does_not_run_partial_installation(self):
+        (self.records / package_name(version)).touch()
+        self.watch.write_text('#!/bin/bash\nprintf "%s\\n" "$1" >> "$IMPACTGUARD_WATCH_LOG"\n')
+        self.watch.chmod(0o700)
+        self.stub.write_text(f"#!/bin/bash\nrm -- {shlex.quote(str(self.asset))}\nexit 1\n")
+        result = self.run_removal()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(self.watcher_log.read_text().splitlines(), ["stop"])
+        self.assertIn("could not recover the watcher", result.stderr)
+        self.assertTrue(all(file.exists() for file in self.owned + self.unrelated))
+
 
 class ActivationTest(unittest.TestCase):
     def setUp(self):
@@ -175,17 +211,21 @@ class ActivationTest(unittest.TestCase):
         self.previous.write_text("previous package fixture")
         self.previous.with_suffix(".txz.sha256").write_text(hashlib.sha256(self.previous.read_bytes()).hexdigest() + "\n")
         (self.records / package_name(prior_version)).touch()
-        self.binary = self.root / "impactguard"
+        library = self.root / "library"
+        library.mkdir()
+        self.binary = library / "impactguard"
         self.binary.write_text("synthetic executable")
         self.binary.chmod(0o700)
-        self.page = self.root / "ImpactGuard.page"
+        web = self.root / "web"
+        web.mkdir()
+        self.page = web / "ImpactGuard.page"
         self.page.touch()
         self.log = self.root / "steps"
         self.active = self.root / "active"
         self.active.write_text(self.previous.name)
-        self.legacy = self.root / "impactguard-capture"
+        self.legacy = web / "impactguard-capture"
         self.legacy.touch(mode=0o700)
-        self.watch = self.root / "impactguard-watch"
+        self.watch = web / "impactguard-watch"
         self.watch.write_text('#!/bin/bash\nprintf "%s\n" "$1" >> "$IG_FIXTURE_LOG"\n'
                               'if flock -n "$IG_CAPTURE_LOCK" true; then exit 2; fi\n'
                               'if [[ "$1" == stop ]]; then [[ "$IG_FAIL_STOP" != 1 ]]; exit; fi\n'
@@ -257,6 +297,43 @@ class ActivationTest(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("Restored the previous ImpactGuard package", result.stdout)
         self.assertEqual(self.log.read_text().splitlines(), ["stop", self.current.name, self.previous.name, "start"])
+
+    def use_same_version_fixture(self):
+        (self.records / package_name(prior_version)).unlink()
+        (self.records / package_name(version)).touch()
+        self.legacy.unlink()
+        self.active.write_text(self.current.name)
+
+    def test_failed_same_version_reinstall_restarts_intact_watcher(self):
+        self.use_same_version_fixture()
+        result = self.run_activation(fail_install=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(self.log.read_text().splitlines(), ["stop", self.current.name, self.current.name, "start"])
+        self.assertIn("intact installed package", result.stdout)
+
+    def test_partial_reinstall_restores_same_version_from_verified_stage(self):
+        self.use_same_version_fixture()
+        self.upgrade.write_text('#!/bin/bash\narchive=${@: -1}\nprintf "%s\\n" "${archive##*/}" >> "$IG_FIXTURE_LOG"\n'
+                                f'if [[ -f {shlex.quote(str(self.page))} ]]; then\n'
+                                f'    rm -f -- {shlex.quote(str(self.page))}\n    exit 1\nfi\n'
+                                f'touch {shlex.quote(str(self.page))}\n'
+                                'cat -- "$archive" > "$IG_ACTIVE_BYTES"\n')
+        result = self.run_activation()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Restored the previous ImpactGuard package", result.stdout)
+        self.assertEqual((self.root / "active-bytes").read_bytes(), self.current_fixture)
+        self.assertTrue(self.page.is_file())
+        self.assertEqual(self.log.read_text().splitlines(), ["stop", self.current.name, self.current.name, "start"])
+
+    def test_failed_same_version_reinstall_rejects_conflicting_record(self):
+        self.use_same_version_fixture()
+        foreign = self.records / package_name(prior_version)
+        self.upgrade.write_text('#!/bin/bash\narchive=${@: -1}\nprintf "%s\\n" "${archive##*/}" >> "$IG_FIXTURE_LOG"\n'
+                                f'touch {shlex.quote(str(foreign))}\nexit 1\n')
+        result = self.run_activation()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("rollback failed", result.stderr)
+        self.assertEqual(self.log.read_text().splitlines(), ["stop", self.current.name, self.current.name])
 
     def test_failed_readiness_rolls_back_before_committing_new_checksum(self):
         result = self.run_activation(fail_start=True)

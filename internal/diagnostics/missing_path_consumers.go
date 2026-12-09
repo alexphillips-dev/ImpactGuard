@@ -41,7 +41,7 @@ func classifyMissingPathConsumer(node model.Node, relation string) missingPathCo
 		default:
 			return otherContainerReference
 		}
-	case node.Kind == "vm" && relation == "disk_on":
+	case node.Kind == "vm" && (relation == "disk_on" || relation == "configured_for"):
 		return vmReference
 	case node.Kind == "docker_template" && relation == "configured_for":
 		return savedTemplateReference

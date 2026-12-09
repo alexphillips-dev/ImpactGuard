@@ -25,9 +25,10 @@ const (
 )
 
 type storageHealthReaders struct {
-	run   func(context.Context, string, ...string) ([]byte, error)
-	btrfs func(context.Context, string, string) (poolTopology, bool)
-	smart func(context.Context, string) ([]byte, time.Time, error)
+	run             func(context.Context, string, ...string) ([]byte, error)
+	btrfs           func(context.Context, string, string) (poolTopology, bool)
+	btrfsPartitions func(context.Context, [16]byte, storageMount, []poolMember) ([]string, bool)
+	smart           func(context.Context, string) ([]byte, time.Time, error)
 }
 
 var nativeStorageHealth = storageHealthReaders{
@@ -37,8 +38,9 @@ var nativeStorageHealth = storageHealthReaders{
 		// the device disappears before its read.
 		return runBounded(ctx, maxNativeHealthData, []string{"PATH=/dev/null", "LC_ALL=C", "ZFS_MODULE_TIMEOUT=0"}, name, args...)
 	},
-	btrfs: readBtrfsTopology,
-	smart: readNativeSMART,
+	btrfs:           readBtrfsTopology,
+	btrfsPartitions: readEncryptedBtrfsPartitions,
+	smart:           readNativeSMART,
 }
 
 type poolSlot struct {
@@ -49,7 +51,7 @@ type poolSlot struct {
 func configuredPoolSlots(name string, disks map[string]map[string]string) []poolSlot {
 	var slots []poolSlot
 	for slot, fields := range disks {
-		if fields["type"] != "Cache" || !unraidStorageName.MatchString(slot) ||
+		if fields["type"] != "Cache" ||
 			(fields["name"] != "" && fields["name"] != slot) || strings.TrimRight(slot, "0123456789") != name {
 			continue
 		}
@@ -160,6 +162,11 @@ func enrichStorageHealth(ctx context.Context, graph *model.Graph, nodes map[stri
 		}
 		sawMountEvidence = true
 		node.Attributes["storage_health"] = topology.health
+		if !topology.membershipUnverified && (topology.health == "healthy" || topology.health == "degraded") {
+			// Pool health can be observed with a missing member. Keep this
+			// timestamp separate from a complete member census or fault model.
+			node.Attributes["storage_topology_observed_at"] = graph.CollectedAt
+		}
 		node.Attributes["storage_redundancy"] = topology.profile
 		node.Attributes["storage_members"] = strconv.Itoa(topology.expected)
 		matched, totalMatched := matchPoolTopology(topology, slots)
@@ -269,6 +276,12 @@ func readPoolTopology(ctx context.Context, volume storageVolume, slots []poolSlo
 		}
 		return parseZFSStatus(data, volume.node.Name)
 	case "btrfs":
+		if volume.encrypted {
+			if volume.encryptedBtrfs != nil && volume.encryptedBtrfs.mount.id == mountID {
+				return volume.encryptedBtrfs.topology, true
+			}
+			return poolTopology{}, false
+		}
 		if readers.btrfs == nil || mountID == "" {
 			return poolTopology{}, false
 		}
@@ -289,7 +302,7 @@ func readPoolTopology(ctx context.Context, volume storageVolume, slots []poolSlo
 func attachNativeSMART(ctx context.Context, node model.Node, slot string, captured time.Time,
 	reader func(context.Context, string) ([]byte, time.Time, error),
 ) bool {
-	if reader == nil || ctx.Err() != nil || !unraidStorageName.MatchString(slot) {
+	if reader == nil || ctx.Err() != nil || (!unraidStorageName.MatchString(slot) && !validPoolName(strings.TrimRight(slot, "0123456789"))) {
 		return false
 	}
 	data, observed, err := reader(ctx, slot)

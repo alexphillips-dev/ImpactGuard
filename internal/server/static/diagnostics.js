@@ -1,6 +1,6 @@
 import {element, renderCoverage} from './presentation.js';
 import {
-  coverageReasonCodes, safeCoverageReason, safeFindingRule, snapshotFacts,
+  coverageReasonCodes, currentSnapshotFacts, safeCoverageReason, safeFindingRule, snapshotFacts,
 } from './explorer.js';
 import {msg, number, p, t} from './i18n.js';
 import {createBrowserDiagnostics} from './diagnostics-browser.js';
@@ -12,6 +12,9 @@ const supportFilename = 'impactguard-diagnostics.json';
 const environmentModes = ['demo', 'standalone', 'unraid'];
 const freshness = ['demo', 'fresh', 'stale', 'unknown'];
 const ages = ['under_1m', '1m_to_15m', '15m_to_1h', '1h_to_1d', '1d_to_7d', 'over_7d', 'future', 'unknown'];
+const ageBandEnds = new Map([
+  ['under_1m', 60], ['1m_to_15m', 900], ['15m_to_1h', 3600], ['1h_to_1d', 86400], ['1d_to_7d', 604800],
+]);
 const durations = ['under_100ms', '100ms_to_1s', '1s_to_5s', '5s_to_15s', '15s_to_30s', 'over_30s', 'unknown'];
 const sources = ['docker', 'docker-dependencies', 'docker-engine', 'docker-templates', 'operator-dependencies',
   'libvirt', 'libvirt-dependencies', 'unraid', 'unraid-storage', 'unraid-shares', 'storage-path-resolution', 'unraid-api', 'other', 'unknown'];
@@ -349,7 +352,7 @@ export function bindWorkspaceTabs(root, opened) {
   }
 }
 
-export function createDiagnostics(root, request) {
+export function createDiagnostics(root, request, refreshEvidence, storageEvidencePending) {
   const lookup = id => root.querySelector('#' + id);
   const status = lookup('diagnostic-status');
   const reload = lookup('diagnostic-reload');
@@ -378,16 +381,40 @@ export function createDiagnostics(root, request) {
   let loaded = false;
   let loading = false;
   let needsReload = true;
+  let downloadPending = false;
+  let refreshAt = 0;
+
+  function serverForExport() {
+    if (!server || !storageEvidencePending() || server.snapshot.state !== 'available') return server;
+    const storage = server.inventory_detail?.storage_paths;
+    // A diagnostics request can finish before the activity transition is
+    // validated. Keep its capture facts while withholding current file proof.
+    const {file_placements, entries_per_file_check, ...storagePaths} = storage ?? {};
+    if (storagePaths.file_checks) {
+      const {complete, incomplete, stale = 0, ...other} = storagePaths.file_checks;
+      storagePaths.file_checks = {...other, stale: Math.min(1_000_000, stale + (complete ?? 0) + (incomplete ?? 0))};
+    }
+    return {...server,
+      snapshot: {...server.snapshot, coverage_state: 'partial',
+        freshness: server.snapshot.freshness === 'fresh' ? 'stale' : server.snapshot.freshness},
+      coverage: server.coverage.map(row => ['unraid-storage', 'storage-path-resolution'].includes(row.source)
+        && ['complete', 'partial'].includes(row.status) ? {...row, stale: true} : row),
+      ...(storage ? {inventory_detail: {...server.inventory_detail, storage_paths: storagePaths}} : {}),
+    };
+  }
 
   function serializedBundle() {
+    const compatibleServer = serverForExport();
+    const checks = supportChecks(compatibleServer);
+    if (storageEvidencePending() && !checks.includes('storage_revalidation_pending')) checks.push('storage_revalidation_pending');
     return JSON.stringify({
       schema_version: '2.0',
       kind: 'impactguard-support-bundle',
       sanitized: true,
       privacy: {profile: 'anonymous_aggregate', identifier_policy: 'omitted', timestamps: 'relative_bands', browser_scope: 'current_page'},
       server_status: server ? 'available' : 'unavailable',
-      checks: supportChecks(server),
-      server,
+      checks,
+      server: compatibleServer,
       browser: {
         environment: browserEnvironment(root),
         operations: recentOperations,
@@ -399,7 +426,7 @@ export function createDiagnostics(root, request) {
   }
 
   function updatePreview() {
-    if (!loaded || panel.hidden) return;
+    if (!loaded || loading || needsReload || panel.hidden) return;
     const content = serializedBundle();
     const file = new Blob([content], {type: 'application/json'});
     if (preview.textContent !== content) {
@@ -446,8 +473,11 @@ export function createDiagnostics(root, request) {
     const reasons = Object.entries(inventory.storage_unresolved_reasons ?? {});
     storage.hidden = !(verified || shareLevel || missing || unresolved || reasons.length);
     storageUnresolved.hidden = !reasons.length;
+    const verifiedText = t('{count} physically verified', {count: number(verified)});
+    const staleStorage = storageEvidencePending() || snapshot.capture_freshness === 'stale'
+      || server.coverage.some(row => row.source === 'storage-path-resolution' && row.stale);
     storageCounts.replaceChildren(...[
-      t('{count} physically verified', {count: number(verified)}),
+      staleStorage && verified ? [verifiedText, t('Stale evidence')].join(' · ') : verifiedText,
       inventory.storage_possible_backing
         ? t('{count} share-level ({possible} with possible backing)', {count: number(shareLevel), possible: number(inventory.storage_possible_backing)})
         : t('{count} share-level', {count: number(shareLevel)}),
@@ -460,17 +490,18 @@ export function createDiagnostics(root, request) {
   function renderDataCoverage() {
     // Treat local status and sanitized diagnostics as independent captures.
     if (Array.isArray(snapshotStatus?.coverage) && (snapshotStatus.coverage.length || !server?.coverage.length)) {
-      const facts = snapshotFacts({origin: snapshotStatus.origin}, snapshotStatus);
+      const facts = currentSnapshotFacts(snapshotFacts({origin: snapshotStatus.origin}, snapshotStatus), storageEvidencePending());
       if (snapshotStatus.origin === 'unavailable') facts.capturedAt = undefined;
       renderCoverage(coverage, facts);
       return;
     }
+    const support = serverForExport();
     renderCoverage(coverage, {
-      captureState: server?.snapshot.capture_freshness ?? server?.snapshot.freshness,
-      coverageState: server?.snapshot.coverage_state ?? 'unknown',
-      isDemo: server?.environment.mode === 'demo',
-      coverage: server?.coverage.slice(0, 16) ?? [],
-      limited: server?.coverage.length > 16,
+      captureState: support?.snapshot.capture_freshness ?? support?.snapshot.freshness,
+      coverageState: support?.snapshot.coverage_state ?? 'unknown',
+      isDemo: support?.environment.mode === 'demo',
+      coverage: support?.coverage.slice(0, 16) ?? [],
+      limited: support?.coverage.length > 16,
     });
   }
 
@@ -496,6 +527,7 @@ export function createDiagnostics(root, request) {
     reload.disabled = true;
     reload.textContent = t('Loading diagnostics…');
     download.disabled = true;
+    disclosure.hidden = true;
     status.classList.remove('sr-only');
     delete status.dataset.state;
     status.textContent = t('Loading diagnostics…');
@@ -503,6 +535,7 @@ export function createDiagnostics(root, request) {
     const signal = AbortSignal.timeout(10_000);
     try {
       const [support, details] = await Promise.allSettled([request('diagnostics', signal), request('status', signal)]);
+      if (needsReload) return;
       server = support.status === 'fulfilled' ? projectDiagnosticSummary(support.value) : null;
       if (support.status === 'fulfilled' && !server) {
         const elapsed = performance.now() - started;
@@ -510,34 +543,54 @@ export function createDiagnostics(root, request) {
         detail.validation('diagnostics', 'invalid_response');
       }
       snapshotStatus = details.status === 'fulfilled' && asRecord(details.value) ? details.value : null;
+      const age = snapshotStatus?.age_seconds;
+      const end = ageBandEnds.get(server?.snapshot.age);
+      // Reuse the current bundle while its displayed age band can still be
+      // trusted. Bound reuse when one endpoint did not supply a relative age.
+      refreshAt = Date.now() + (Number.isFinite(age) && age >= 0 && age < end
+        ? Math.max(1, end - age) * 1000 : 60_000);
     } finally {
       loading = false;
-      loaded = true;
-      reload.disabled = false;
-      reload.textContent = t('Reload diagnostics');
-      download.disabled = false;
-      status.dataset.state = server ? 'ready' : 'unavailable';
-      status.classList.toggle('sr-only', Boolean(server));
-      status.textContent = server
-        ? t('The support file is ready to preview or download.')
-        : t('Server diagnostics are unavailable. You can still download the browser diagnostics.');
-      render();
-      if (needsReload && !panel.hidden) void load();
+      if (needsReload) {
+        if (!panel.hidden) void load();
+      } else {
+        loaded = true;
+        reload.disabled = false;
+        reload.textContent = t('Reload diagnostics');
+        download.disabled = false;
+        status.dataset.state = server ? 'ready' : 'unavailable';
+        status.classList.toggle('sr-only', Boolean(server));
+        status.textContent = server
+          ? t('The support file is ready to preview or download.')
+          : t('Server diagnostics are unavailable. You can still download the browser diagnostics.');
+        render();
+        if (downloadPending) {
+          downloadPending = false;
+          const file = updatePreview();
+          if (file) downloadBundle(root, file);
+        }
+      }
     }
   }
 
   reload.addEventListener('click', load);
   disclosure.addEventListener('toggle', () => {
-    if (disclosure.open) updatePreview();
+    if (disclosure.open && !loading && Date.now() >= refreshAt) void load();
   });
   download.addEventListener('click', () => {
+    refreshEvidence();
+    if (loading || needsReload || Date.now() >= refreshAt) {
+      downloadPending = true;
+      void load();
+      return;
+    }
     const file = updatePreview();
     if (file) downloadBundle(root, file);
   });
   return {
     detail,
     open() {
-      if (needsReload) void load();
+      if (needsReload || Date.now() >= refreshAt) void load();
       else render();
     },
     inventoryChanged() {

@@ -26,7 +26,7 @@ const legendDashes = new Map([
   ['dashed', [5, 4]], ['network-configured', networkConnectorStyles.get('configured').dash],
   ['dotted', networkConnectorStyles.get('template').dash], ['unconfirmed', networkConnectorStyles.get('unconfirmed').dash],
 ]);
-const legendMarks = new Map([['broken', '×'], ['warning', '?'], ['check', '✓'], ['unconfirmed', '?']]);
+const legendMarks = new Map([['broken', '×'], ['warning', '?'], ['check', '✓'], ['unconfirmed', '?'], ['unavailable', '⊘']]);
 const fonts = {
   masthead: '700 15px system-ui, sans-serif',
   title: '750 46px system-ui, sans-serif',

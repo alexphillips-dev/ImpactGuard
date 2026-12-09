@@ -5,10 +5,12 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"sync/atomic"
 	"syscall"
 	"testing"
@@ -269,6 +271,9 @@ func TestSyntheticActivityPublishesScopedMoverAndManualTransitions(t *testing.T)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	start := time.Date(2026, time.December, 8, 18, 0, 0, 0, time.UTC)
+	mountBytes := func() ([32]byte, bool) { return [32]byte{1}, true }
+	mount := func() storageMountGeneration { return readStorageMountGeneration(dir, mountBytes) }
+	idle := func() hostevents.Mover { return hostevents.Mover{State: "idle", Phase: "idle"} }
 	publish := func(at time.Time, health string) error {
 		stamp := at.Format(time.RFC3339Nano)
 		path := model.Node{ID: "pool:fixture", Name: "Fixture pool", Kind: "pool", Attributes: map[string]string{
@@ -276,13 +281,19 @@ func TestSyntheticActivityPublishesScopedMoverAndManualTransitions(t *testing.T)
 		}}
 		g := model.Graph{SchemaVersion: "1.0", Origin: "unraid-host", CollectedAt: stamp, Nodes: []model.Node{path},
 			Coverage: []model.Coverage{{Source: "unraid-storage", Status: "complete", ObservedAt: stamp},
-				{Source: "storage-path-resolution", Status: "complete", ObservedAt: stamp}}}
+				{Source: "storage-path-resolution", Status: "complete", ObservedAt: stamp},
+				{Source: "docker", Status: "complete", ObservedAt: stamp},
+				{Source: "libvirt", Status: "unavailable", Reason: "vm_manager_disabled"}}}
 		g.Normalize()
 		raw, err := json.Marshal(g)
 		if err != nil {
 			return err
 		}
-		return inventory.WriteAtomic(dir, "snapshot.json", raw)
+		if err := inventory.WriteAtomic(dir, "snapshot.json", raw); err != nil {
+			return err
+		}
+		publishStorageObservation(dir, g, storageObservation{ObservedAt: stamp, Mount: mount()}, mount, idle)
+		return nil
 	}
 	var moving atomic.Bool
 	listener := make(chan func(hostevents.Event), 1)
@@ -301,9 +312,9 @@ func TestSyntheticActivityPublishesScopedMoverAndManualTransitions(t *testing.T)
 				if moving.Load() {
 					return hostevents.Mover{State: "active", Phase: "tracking"}
 				}
-				return hostevents.Mover{State: "idle", Phase: "idle"}
+				return idle()
 			},
-			mount: func() ([32]byte, bool) { return [32]byte{1}, true },
+			mount: mountBytes,
 			ready: func() error {
 				readyStatus <- readActivity(dir)
 				return nil
@@ -395,6 +406,306 @@ func TestSyntheticActivityPublishesScopedMoverAndManualTransitions(t *testing.T)
 	case <-done:
 	case <-time.After(time.Second):
 		t.Fatal("activity watcher did not stop")
+	}
+}
+
+func TestActivityRetriesStorageAfterPartialPublication(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	mover := func() hostevents.Mover { return hostevents.Mover{State: "idle", Phase: "idle"} }
+	mountBytes := func() ([32]byte, bool) { return [32]byte{1}, true }
+	mount := func() storageMountGeneration { return readStorageMountGeneration(dir, mountBytes) }
+	gate := &captureStorageGate{readMover: mover, sampleMount: mount}
+	providers := fixtureHostProviders()
+	var storageReads atomic.Int32
+	providers.Storage = func(context.Context, []model.Node) (model.Graph, error) {
+		if storageReads.Add(1) == 1 {
+			return model.Graph{}, errors.New("synthetic transient problem")
+		}
+		return model.Graph{SchemaVersion: "1.0", Origin: "fixture-storage", CollectedAt: activityTime(),
+			Coverage: []model.Coverage{{Source: "unraid-storage", Status: "complete"},
+				{Source: "storage-path-resolution", Status: "complete"}}}, nil
+	}
+	providers.Libvirt = func(context.Context) (model.Graph, error) {
+		return model.Graph{SchemaVersion: "1.0", Origin: "fixture-vms", CollectedAt: activityTime(),
+			Coverage: []model.Coverage{{Source: "libvirt", Status: "unavailable", Reason: "vm_manager_disabled"}}}, nil
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	listener := make(chan func(hostevents.Event), 1)
+	done := make(chan error, 1)
+	type attempt struct {
+		scope  nativeCaptureRequest
+		status int
+		proof  storageObservation
+	}
+	attempts := make(chan attempt, 8)
+	go func() {
+		done <- observeHostActivity(ctx, dir, activityRuntime{
+			observe: func(_ context.Context, emit func(hostevents.Event)) func() {
+				listener <- emit
+				return func() {}
+			},
+			mover: mover, mount: mountBytes,
+			refresh: func(ctx context.Context, scope nativeCaptureRequest) int {
+				status, _ := refreshInventoryScoped(ctx, dir, providers, scope, gate)
+				// Age only this test's rate marker. The real capture code
+				// remains subject to its own 15-second admission window.
+				last := strconv.FormatInt(time.Now().Add(-2*minCaptureInterval).Unix(), 10)
+				if err := inventory.WriteAtomic(dir, "last-attempt", []byte(last)); err != nil {
+					status = 503
+				}
+				attempts <- attempt{scope, status, readStorageObservation(dir)}
+				return status
+			},
+			surface:  func(context.Context, string, ...string) {},
+			interval: 5 * time.Millisecond, settle: 5 * time.Millisecond, retryDelay: 150 * time.Millisecond,
+		})
+	}()
+	defer func() {
+		cancel()
+		if err := <-done; err != nil {
+			t.Error(err)
+		}
+	}()
+	(<-listener)(hostevents.Event{Kind: "configuration"})
+	awaitAttempt := func() attempt {
+		t.Helper()
+		select {
+		case actual := <-attempts:
+			return actual
+		case <-time.After(2 * time.Second):
+			t.Fatal("pending activity did not trigger capture")
+			return attempt{}
+		}
+	}
+	first := awaitAttempt()
+	if first.status != 200 || !first.scope.Storage || !first.scope.Docker || !first.scope.Libvirt || first.proof.ObservedAt != "" {
+		t.Fatalf("initial incomplete publication: %+v", first)
+	}
+	waitForCaptureProcess(t, func() bool {
+		latest := readActivity(dir)
+		return latest.SnapshotID != "" && latest.PendingStorage && !latest.Refreshing
+	})
+	second := awaitAttempt()
+	if second.status != 200 || !second.scope.Storage || second.scope.Docker || second.scope.Libvirt ||
+		second.proof.Snapshot.Inode == 0 {
+		t.Fatalf("retry failed to recover just storage: %+v", second)
+	}
+	waitForCaptureProcess(t, func() bool {
+		latest := readActivity(dir)
+		return !latest.PendingStorage && !latest.Refreshing && latest.StorageSnapshot == second.proof.Snapshot
+	})
+	select {
+	case extra := <-attempts:
+		t.Fatalf("unexpected capture after successful retry: %+v", extra)
+	case <-time.After(325 * time.Millisecond):
+	}
+}
+
+func TestActivitySourceFailuresAreBoundedAndBusyDoesNotUseRetry(t *testing.T) {
+	for _, mover := range []string{"idle", "unknown"} {
+		t.Run(mover, func(t *testing.T) {
+			testBoundedActivityRetries(t, mover)
+		})
+	}
+}
+
+func testBoundedActivityRetries(t *testing.T, mover string) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	listener := make(chan func(hostevents.Event), 1)
+	exits := make(chan error, 1)
+	calls := make(chan nativeCaptureRequest, 12)
+	go func() {
+		var attempt int
+		exits <- observeHostActivity(ctx, dir, activityRuntime{
+			observe: func(_ context.Context, emit func(hostevents.Event)) func() {
+				listener <- emit
+				return func() {}
+			},
+			mover: func() hostevents.Mover { return hostevents.Mover{State: mover} },
+			mount: func() ([32]byte, bool) { return [32]byte{1}, true },
+			refresh: func(_ context.Context, scope nativeCaptureRequest) int {
+				calls <- scope
+				attempt++
+				if attempt == 1 {
+					return 429
+				}
+				return 503
+			},
+			surface:  func(context.Context, string, ...string) {},
+			interval: 5 * time.Millisecond, settle: 5 * time.Millisecond, retryDelay: 20 * time.Millisecond,
+		})
+	}()
+	defer func() {
+		cancel()
+		if err := <-exits; err != nil {
+			t.Error(err)
+		}
+	}()
+	(<-listener)(hostevents.Event{Kind: "docker", Target: "fixture-docker-id"})
+	for range 2 + maxActivityRetries {
+		select {
+		case scope := <-calls:
+			if !slices.Equal(scope.DockerIDs, []string{"fixture-docker-id"}) || scope.Libvirt ||
+				scope.Storage || scope.DeferStorage != (mover == "unknown") {
+				t.Fatalf("retry changed pending workload scope: %+v", scope)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatal("busy admission spent a retry or a failed attempt was discarded")
+		}
+	}
+	select {
+	case <-calls:
+		t.Fatal("persistent failure caused an unbounded automatic retry")
+	case <-time.After(180 * time.Millisecond):
+	}
+}
+
+func TestStorageStaysUnverifiedAfterRetriesUntilNewReceipt(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	mover := func() hostevents.Mover { return hostevents.Mover{State: "idle", Phase: "idle"} }
+	mountBytes := func() ([32]byte, bool) { return [32]byte{1}, true }
+	mount := func() storageMountGeneration { return readStorageMountGeneration(dir, mountBytes) }
+	publish := func(at string) model.Graph {
+		t.Helper()
+		g := model.Graph{SchemaVersion: "1.0", Origin: "fixture", CollectedAt: at,
+			Coverage: []model.Coverage{
+				{Source: "unraid-storage", Status: "complete", ObservedAt: at},
+				{Source: "storage-path-resolution", Status: "complete", ObservedAt: at},
+			}}
+		g.Normalize()
+		raw, err := json.Marshal(g)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := inventory.WriteAtomic(dir, "snapshot.json", raw); err != nil {
+			t.Fatal(err)
+		}
+		return g
+	}
+	initial := publish(activityTime())
+	publishStorageObservation(dir, initial, storageObservation{ObservedAt: initial.CollectedAt, Mount: mount()}, mount, mover)
+	ctx, cancel := context.WithCancel(context.Background())
+	exits := make(chan error, 1)
+	var attempts atomic.Int32
+	go func() {
+		exits <- observeHostActivity(ctx, dir, activityRuntime{
+			observe: func(_ context.Context, emit func(hostevents.Event)) func() {
+				emit(hostevents.Event{Kind: "storage"})
+				return func() {}
+			},
+			mover: mover, mount: mountBytes,
+			refresh: func(context.Context, nativeCaptureRequest) int {
+				attempts.Add(1)
+				return 503
+			},
+			surface:  func(context.Context, string, ...string) {},
+			interval: 5 * time.Millisecond, settle: 5 * time.Millisecond, retryDelay: 15 * time.Millisecond,
+		})
+	}()
+	defer func() {
+		cancel()
+		if err := <-exits; err != nil {
+			t.Error(err)
+		}
+	}()
+	waitForCaptureProcess(t, func() bool {
+		status := readActivity(dir)
+		return attempts.Load() == 1+maxActivityRetries && status.PendingStorage && !status.Refreshing
+	})
+	info := readActivitySnapshot(dir, activitySnapshot{}).info
+	if current := activityForDisplay(readActivity(dir), readStorageObservation(dir), activityIdentity(info), mover(), mount(), time.Now()); !current.PendingStorage {
+		t.Fatal("the old receipt bypassed the exhausted storage-revalidation fence")
+	}
+	updated := publish(activityTime())
+	waitForCaptureProcess(t, func() bool {
+		status := readActivity(dir)
+		return status.StorageObservedAt == updated.CollectedAt && status.PendingStorage
+	})
+	// The watcher may observe the file before its receipt is written.
+	publishStorageObservation(dir, updated, storageObservation{ObservedAt: updated.CollectedAt, Mount: mount()}, mount, mover)
+	waitForCaptureProcess(t, func() bool {
+		status := readActivity(dir)
+		return status.StorageObservedAt == updated.CollectedAt && !status.PendingStorage && !status.Refreshing
+	})
+	if attempts.Load() != 1+maxActivityRetries {
+		t.Fatalf("foreground verification triggered another retry: %d", attempts.Load())
+	}
+}
+
+func TestActivityRetriesUnreadableSavedVMOnlyWhenAttempted(t *testing.T) {
+	previous := activitySnapshot{graph: model.Graph{Coverage: []model.Coverage{
+		{Source: "libvirt-dependencies", Status: "partial", ObservedAt: "earlier"},
+	}}}
+	complete := []model.Coverage{
+		{Source: "docker", Status: "complete"},
+		{Source: "libvirt", Status: "complete"},
+	}
+	const unreadable = "Some VM definitions or status fields were unavailable or could not be validated."
+	const unsupported = "Some VM disk backing or network types cannot be resolved from the supported metadata."
+	for _, tt := range []struct {
+		name, detail, at string
+		asked, want      bool
+	}{
+		{"explicitly attempted", unreadable, "earlier", true, true},
+		{"implicit fallback", unreadable, "newer", false, true},
+		{"reused from prior capture", unreadable, "earlier", false, false},
+		{"unsupported dependency", unsupported, "newer", true, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			finished := pendingActivity{scope: inventory.Scope{Libvirt: tt.asked, DeferStorage: true}}
+			current := activitySnapshot{graph: model.Graph{Coverage: append(slices.Clone(complete),
+				model.Coverage{Source: "libvirt-dependencies", Status: "partial", Detail: tt.detail, ObservedAt: tt.at})}}
+			retry := unverifiedActivityWork("", finished, previous, current, activityRuntime{}, false)
+			if retry.scope.Libvirt != tt.want || retry.scope.Docker || retry.scope.Storage {
+				t.Fatalf("unexpected retry scope: %+v", retry.scope)
+			}
+		})
+	}
+}
+
+func TestActivityNotificationsDistinguishMissingMountAndMissingEntry(t *testing.T) {
+	fixture := func(at, resolution, reasonKey, reason string) model.Graph {
+		return model.Graph{
+			Nodes: []model.Node{{ID: "synthetic-path", Kind: "storage_path", Name: "/mnt/example/app", Attributes: map[string]string{
+				"storage_resolution": resolution, reasonKey: reason,
+			}}},
+			Coverage: []model.Coverage{
+				{Source: "unraid-storage", Status: "complete", ObservedAt: at},
+				{Source: "storage-path-resolution", Status: "partial", ObservedAt: at},
+			},
+		}
+	}
+	const previous = "2026-12-08T11:00:00Z"
+	const current = "2026-12-08T11:15:00Z"
+	verified := fixture(previous, "verified", model.StorageUnresolvedReasonAttribute, "")
+	for _, tt := range []struct {
+		name, at, resolution, reasonKey, reason string
+		want                                    []string
+	}{
+		{"no covering mount", current, "unresolved", model.StorageUnresolvedReasonAttribute, model.StorageMountNotFound, []string{"mount-missing"}},
+		{"verified direct absence", current, "missing", model.StorageUnresolvedReasonAttribute, "", []string{"path-missing"}},
+		{"verified share entry absence", current, "virtual_share", model.StorageShareBackingReasonAttribute, model.StoragePathMissing, []string{"path-missing"}},
+		{"unknown physical backing", current, "unresolved", model.StorageUnresolvedReasonAttribute, model.StorageMountScopeUncertain, nil},
+		{"unchanged observation", previous, "missing", model.StorageUnresolvedReasonAttribute, "", nil},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			got := verifiedActivityFindings(verified, fixture(tt.at, tt.resolution, tt.reasonKey, tt.reason))
+			if !slices.Equal(got, tt.want) {
+				t.Fatalf("notifications: got %v, want %v", got, tt.want)
+			}
+		})
 	}
 }
 

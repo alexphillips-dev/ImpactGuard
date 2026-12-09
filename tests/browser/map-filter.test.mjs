@@ -13,10 +13,26 @@ function edge(from, to, confidence = 'observed', relation = 'mounts') {
   return {from, to, confidence, relation};
 }
 
-function project(graph, {anchor = 'app', filter = {}, trace, hide} = {}) {
+function project(graph, {anchor = 'app', filter = {}, trace, hide, simulation} = {}) {
   const index = indexGraph(graph);
-  return projectMap(index, exactEdgeIndex(graph, index), anchor, filter, trace, new Set(), hide);
+  return projectMap(index, exactEdgeIndex(graph, index), anchor, filter, trace, new Set(), hide, simulation);
 }
+
+test('cumulative Planner targets bring disconnected simulated branches into diagram and relationship scope', () => {
+  const simulated = edge('consumer', 'other-pool', 'inferred', 'hosted_on');
+  const graph = {nodes: [
+    node('pool', 'pool'), node('other-pool', 'pool'), node('consumer', 'storage_path'),
+    node('isolated', 'container'), node('unaffected', 'storage_path'),
+  ], edges: [simulated, edge('unaffected', 'other-pool', 'observed', 'hosted_on')]};
+  const simulation = {targets: ['isolated', 'other-pool'], relationships: new Set([edgeKey(simulated)])};
+  const all = project(graph, {anchor: 'pool', simulation});
+  assert.deepEqual(new Set(all.nodes.keys()), new Set(['pool', 'other-pool', 'consumer', 'isolated']));
+  assert.deepEqual(all.edges.map(([key]) => key), [edgeKey(simulated)]);
+  assert.deepEqual(groupRelationships(all, 'pool').other.map(([key]) => key), [edgeKey(simulated)]);
+  const filtered = project(graph, {anchor: 'pool', simulation, filter: {confidence: 'observed'}});
+  assert.deepEqual(new Set(filtered.nodes.keys()), new Set(['pool', 'other-pool', 'isolated']));
+  assert.deepEqual(filtered.edges, []);
+});
 
 const hideInferredDisks = (kind, confidence) => kind === 'disk' && confidence === 'inferred';
 
@@ -242,4 +258,27 @@ test('unknown network targets preserve saved provenance and VM definitions remai
     [edge('vm', 'libvirt-net', 'observed', 'attached_to'), ['configured']],
   ];
   for (const [link, roles] of assignments) assert.deepEqual(networkLinkRoles(link, nodes), roles);
+});
+
+test('current and next-start VM assignments preserve separate roles and share identical endpoints', () => {
+  const guest = {...node('guest', 'vm'), attributes: {state: 'running'}};
+  const network = {...node('vm-network', 'network'), attributes: {manager: 'libvirt'}};
+  const disk = node('vm-disk', 'storage_path');
+  const observed = (to, relation, detail) => ({
+    ...edge(guest.id, to, 'observed', relation), evidence: [{source: 'libvirt domain XML', detail}],
+  });
+  const active = observed(network.id, 'attached_to', 'Configured host bridge in the current definition.');
+  const saved = observed(network.id, 'configured_for', 'Configured host bridge in the saved definition.');
+  const currentDisk = observed(disk.id, 'disk_on', 'Local file disk source in the current definition.');
+  const savedDisk = observed(disk.id, 'configured_for', 'Local file disk source in the saved definition.');
+  const graph = {nodes: [guest, network, disk], edges: [saved, active, savedDisk, currentDisk]};
+  const index = indexGraph(graph);
+  const projection = project(graph, {anchor: guest.id});
+  const groups = groupConnections(projection.edges, index.nodes, new Set());
+  assert.equal(groups.edges.length, 2);
+  const networkConnection = groups.byKey.get(groups.aliases.get(edgeKey(active)));
+  assert.deepEqual(networkConnection.networkRoles, ['live', 'configured']);
+  const diskConnection = groups.byKey.get(groups.aliases.get(edgeKey(currentDisk)));
+  assert.deepEqual(diskConnection.members.map(member => member.edge.relation), ['disk_on', 'configured_for']);
+  assert.deepEqual(networkLinkRoles({...saved, relation: 'attached_to'}, index.nodes), ['configured']);
 });

@@ -23,11 +23,14 @@ try {
 }
 check_native(ig_native_notification('pool-degraded', false) === null, 'Disabled policy must not use native notifier');
 check_native(ig_native_notification('private fixture path', true) === null, 'Unrecognized reason must not become a notification');
-foreach (['pool-degraded', 'array-emulated', 'mount-missing'] as $reason) {
+foreach (['pool-degraded', 'array-emulated', 'mount-missing', 'path-missing'] as $reason) {
     $command = ig_native_notification($reason, true);
     check_native($command !== null && $command[0] === IG_NOTIFY_COMMAND &&
         array_slice($command, -4) === ['-l', '/ImpactGuard', '-x', 'add'], 'Eligible alert uses fixed native notifier fields');
 }
+check_native(ig_native_notification('mount-missing', true)[4] === 'ImpactGuard could not verify a workload storage mount.' &&
+    ig_native_notification('path-missing', true)[4] === 'ImpactGuard verified a missing workload path.',
+    'A missing mount and a verified missing entry must have distinct summaries');
 echo "Native opt-in notification fixtures passed.\n";
 
 $source = __DIR__ . '/../integrations/unraid7/web';

@@ -169,7 +169,11 @@ for record in /var/lib/pkgtools/packages/impactguard-*-x86_64-1; do
     previous=$name
 done
 
-if [[ -n $previous && $previous != "$package" ]]; then
+if [[ $previous == "$package" ]]; then
+    # A reinstall can use the already authenticated candidate to restore
+    # the same version even when the cache has no separate rollback copy.
+    previous_archive=$staged_archive
+elif [[ -n $previous ]]; then
     # Both package names contain a fixed-width date-based version. Keep signed
     # installs monotonic while retaining the verified rollback below for a
     # failed activation.
@@ -193,6 +197,28 @@ fi
 
 watch=/usr/local/emhttp/plugins/impactguard/scripts/impactguard-watch
 legacy_capture=/usr/local/emhttp/plugins/impactguard/scripts/impactguard-capture
+binary=/usr/local/libexec/impactguard/impactguard
+page=/usr/local/emhttp/plugins/impactguard/ImpactGuard.page
+record=/var/lib/pkgtools/packages/$package
+installed_state() {
+    local web=${page%/*} library=${binary%/*}
+    local records=(/var/lib/pkgtools/packages/impactguard-*-x86_64-1)
+    [[ ${#records[@]} -eq 1 && ${records[0]} == "$record" ]] || return 1
+    ordinary "$record" && ordinary "$page" && [[ -x $binary && -x $watch &&
+        $(realpath -e -- "$binary") == "$binary" && $(realpath -e -- "$watch") == "$watch" &&
+        $(realpath -e -- "$page") == "$page" ]] || return 1
+    # Compare bytes and metadata across the whole installed payload. A
+    # failure can leave the package record but remove files underneath it.
+    {
+        sha256sum -- "$record" &&
+        find -P "$web" "$library" -xdev -printf '%y %m %u %g %p\0' | sort -z &&
+        find -P "$web" "$library" -xdev -type f -print0 | sort -z | xargs -0 -r sha256sum --
+    } | sha256sum
+}
+before_reinstall=
+if [[ $previous == "$package" ]]; then
+    before_reinstall=$(installed_state) || before_reinstall=
+fi
 if [[ -e $watch || -L $watch ]]; then
     if [[ ! -x $watch || -L $watch || $(realpath -- "$watch") != "$watch" ]] || ! "$watch" stop 8>&- 9>&-; then
         printf '%s\n' 'ImpactGuard could not stop the previous inventory watcher.' >&2
@@ -202,7 +228,7 @@ fi
 watch_attempted=false
 activate() {
     /sbin/upgradepkg --install-new --reinstall "$staged_archive" 8>&- 9>&- &&
-        [[ -x /usr/local/libexec/impactguard/impactguard && -f /usr/local/emhttp/plugins/impactguard/ImpactGuard.page ]] &&
+        [[ -x $binary && -f $page ]] &&
         [[ ! -e $legacy_capture && ! -L $legacy_capture ]] &&
         [[ -x $watch && ! -L $watch ]] &&
         { watch_attempted=true; "$watch" start 8>&- 9>&-; } &&
@@ -219,9 +245,12 @@ if ! activate; then
     if [[ -n ${previous_archive:-} ]]; then
         if /sbin/upgradepkg --install-new --reinstall "$previous_archive" 8>&- 9>&-; then
             printf '%s\n' 'Restored the previous ImpactGuard package.'
-            if [[ -e $watch || -L $watch ]] && { [[ ! -x $watch || -L $watch ]] || ! "$watch" start 8>&- 9>&-; }; then
+            if [[ -e $watch || -L $watch ]] && { [[ ! -x $watch || -L $watch || $(realpath -e -- "$watch") != "$watch" ]] || ! "$watch" start 8>&- 9>&-; }; then
                 printf '%s\n' 'ImpactGuard restored the package but could not restart its watcher.' >&2
             fi
+        elif [[ -n $before_reinstall ]] && after_reinstall=$(installed_state) &&
+            [[ $after_reinstall == "$before_reinstall" ]] && "$watch" start 8>&- 9>&-; then
+            printf '%s\n' 'ImpactGuard restarted the watcher from the intact installed package.'
         else
             printf '%s\n' 'ImpactGuard rollback failed. See the Plugins tab for the installation log.' >&2
         fi
@@ -305,7 +334,22 @@ if [[ -d $runtime && ! -L $runtime && $(stat -c '%u:%g:%a' -- "$runtime") == '0:
 fi
 
 watch=/usr/local/emhttp/plugins/impactguard/scripts/impactguard-watch
+binary=/usr/local/libexec/impactguard/impactguard
+page=/usr/local/emhttp/plugins/impactguard/ImpactGuard.page
+installed_state() {
+    local web=${page%/*} library=${binary%/*}
+    [[ -f $record && ! -L $record && -f $page && -x $binary && -x $watch &&
+        $(realpath -e -- "$binary") == "$binary" && $(realpath -e -- "$watch") == "$watch" &&
+        $(realpath -e -- "$page") == "$page" ]] || return 1
+    {
+        sha256sum -- "$record" &&
+        find -P "$web" "$library" -xdev -printf '%y %m %u %g %p\0' | sort -z &&
+        find -P "$web" "$library" -xdev -type f -print0 | sort -z | xargs -0 -r sha256sum --
+    } | sha256sum
+}
+before_removal=
 if [[ -f $record && ( -e $watch || -L $watch ) ]]; then
+    before_removal=$(installed_state) || before_removal=
     if [[ ! -x $watch || -L $watch || $(realpath -- "$watch") != "$watch" ]] || ! "$watch" stop 8>&- 9>&-; then
         printf '%s\n' 'ImpactGuard could not stop the inventory watcher before removal.' >&2
         exit 1
@@ -313,7 +357,16 @@ if [[ -f $record && ( -e $watch || -L $watch ) ]]; then
 fi
 
 if [[ -f $record ]]; then
-    /sbin/removepkg "$package" 8>&- 9>&-
+    if ! /sbin/removepkg "$package" 8>&- 9>&-; then
+        printf '%s\n' 'ImpactGuard could not remove the package.' >&2
+        if [[ -n $before_removal ]] && verify_package_records && after_removal=$(installed_state) &&
+            [[ $after_removal == "$before_removal" ]] && "$watch" start 8>&- 9>&-; then
+            printf '%s\n' 'ImpactGuard restarted the watcher from the intact installed package.'
+        else
+            printf '%s\n' 'ImpactGuard could not recover the watcher after removal failed.' >&2
+        fi
+        exit 1
+    fi
 fi
 
 if [[ $clean_runtime == true ]]; then

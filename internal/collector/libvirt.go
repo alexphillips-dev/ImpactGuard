@@ -195,7 +195,7 @@ func collectLibvirt(ctx context.Context, run virshRunner, managerDisabled bool) 
 
 	nodes := map[string]model.Node{}
 	seen := map[string]bool{}
-	missed, unresolved := false, false
+	missed, unresolved, savedUnreadable := false, false, false
 	markMissed := func(err error) {
 		missed = true
 		if err != nil && (coverage.Reason == "" || coverage.Reason == string(vmDiscoveryFailed)) {
@@ -236,8 +236,9 @@ func collectLibvirt(ctx context.Context, run virshRunner, managerDisabled bool) 
 		if len(state) > libvirtMaxResult {
 			err = vmInventoryTooLarge
 		}
+		var persistence string
 		if err == nil {
-			readVMState(vm.Attributes, state)
+			persistence = readVMState(vm.Attributes, state)
 		}
 		vmState := vm.Attributes["state"]
 		if vmState == "" {
@@ -257,17 +258,40 @@ func collectLibvirt(ctx context.Context, run virshRunner, managerDisabled bool) 
 			unresolved = true
 		}
 		when := time.Now().UTC().Format(time.RFC3339Nano)
-		if addVMDependencies(&g, vm.ID, domain, scope, when, current && !inactive, nodes) {
+		if addVMDependencies(&g, vm.ID, domain, scope, when, current && !inactive, false, nodes) {
 			unresolved = true
+		}
+		if current && !inactive && persistence != "no" {
+			// Running persistent guests can differ from their next-start
+			// definition. The additional read uses the same bounded, local
+			// read-only connection, without requesting security data.
+			vm.Attributes[model.VMSavedDefinitionAttribute] = "partial"
+			savedData, savedErr := run(ctx, "dumpxml", id, "--inactive")
+			saved, parseErr := parseLibvirtXML(savedData)
+			if savedErr != nil || parseErr != nil || saved.RuntimeID != "" ||
+				strings.ToLower(strings.TrimSpace(saved.UUID)) != id || saved.Name != domain.Name {
+				savedUnreadable = true
+				continue
+			}
+			observedAt := time.Now().UTC().Format(time.RFC3339Nano)
+			if addVMDependencies(&g, vm.ID, saved, "saved", observedAt, false, true, nodes) {
+				unresolved = true
+			} else {
+				vm.Attributes[model.VMSavedDefinitionAttribute] = "complete"
+			}
 		}
 	}
 	if missed {
 		coverage.Status, coverage.Detail = "partial", "Some VM definitions or status fields were unavailable or could not be validated."
 	}
 	g.Coverage = append(g.Coverage, coverage)
-	if unresolved {
+	if unresolved || savedUnreadable {
+		detail := "Some VM disk backing or network types cannot be resolved from the supported metadata."
+		if savedUnreadable {
+			detail = "Some VM definitions or status fields were unavailable or could not be validated."
+		}
 		g.Coverage = append(g.Coverage, model.Coverage{
-			Source: "libvirt-dependencies", Status: "partial", Detail: "Some VM disk backing or network types cannot be resolved from the supported metadata.",
+			Source: "libvirt-dependencies", Status: "partial", Detail: detail,
 		})
 	}
 	for _, n := range nodes {
@@ -356,7 +380,8 @@ func parseLibvirtXML(raw []byte) (virshDomain, error) {
 	}
 }
 
-func readVMState(attrs map[string]string, raw []byte) {
+func readVMState(attrs map[string]string, raw []byte) (persistence string) {
+	seenPersistence, conflictingPersistence := false, false
 	for _, line := range strings.Split(string(raw), "\n") {
 		key, val, _ := strings.Cut(line, ":")
 		val = strings.TrimSpace(val)
@@ -371,17 +396,31 @@ func readVMState(attrs map[string]string, raw []byte) {
 			case "enable", "disable":
 				attrs["autostart"] = val
 			}
+		case "Persistent":
+			if seenPersistence || (val != "yes" && val != "no") {
+				conflictingPersistence = true
+			}
+			seenPersistence = true
+			persistence = val
 		}
 	}
+	if conflictingPersistence {
+		return ""
+	}
+	return persistence
 }
 
-func addVMDependencies(g *model.Graph, vmID string, domain virshDomain, scope, when string, live bool, nodes map[string]model.Node) (unresolved bool) {
+func addVMDependencies(g *model.Graph, vmID string, domain virshDomain, scope, when string, live, nextStart bool, nodes map[string]model.Node) (unresolved bool) {
 	add := func(target model.Node, relation, detail string) {
 		nodes[target.ID] = target
 		g.Edges = append(g.Edges, model.Edge{
 			From: vmID, To: target.ID, Relation: relation, Confidence: "observed",
 			Evidence: []model.Evidence{{Source: "libvirt domain XML", Detail: detail + " in the " + scope + " definition.", ObservedAt: when}},
 		})
+	}
+	diskRelation := "disk_on"
+	if nextStart {
+		diskRelation = "configured_for"
 	}
 	for i := range domain.Disks {
 		disk := &domain.Disks[i]
@@ -419,7 +458,7 @@ func addVMDependencies(g *model.Graph, vmID string, domain virshDomain, scope, w
 			add(model.Node{
 				ID: model.StableID("mount", mountKind, name), Kind: "storage_path", Name: name,
 				Attributes: map[string]string{"mount_type": mountKind},
-			}, "disk_on", layerDescription)
+			}, diskRelation, layerDescription)
 		}
 	}
 	networkRelation := "configured_for"

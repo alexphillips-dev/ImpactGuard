@@ -85,7 +85,7 @@ func shareLocations(location string, err error) ([]string, string) {
 	seen := map[string]bool{}
 	var labels []string
 	for _, label := range strings.Split(location, ",") {
-		if !unraidStorageName.MatchString(label) {
+		if !unraidStorageName.MatchString(label) && !validPoolName(label) {
 			return nil, model.StorageLocationInvalid
 		}
 		if !seen[label] {

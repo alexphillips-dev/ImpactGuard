@@ -569,6 +569,9 @@ export function createDependencyMap(root, {
     if (states.has('partial')) legend.push({label: simulationStates.partial.label, style: 'solid', tone: 'danger'});
     if (states.has('keeps_access')) legend.push({label: simulationStates.keeps_access.label, style: 'check', tone: 'success'});
     if (states.has('affected')) legend.push({label: simulationStates.affected.label, style: 'solid', tone: 'info'});
+    for (const state of ['removed', 'unavailable']) {
+      if (states.has(state)) legend.push({label: simulationStates[state].label, style: 'unavailable'});
+    }
     if (shown.some(record => record.stale)) {
       legend.push({label: t('Stale evidence'), style: 'dot', tone: 'warning'});
     }
@@ -1349,7 +1352,8 @@ export function createDependencyMap(root, {
     const dependents = related.filter(([, edge]) => edge.to === node.id);
     const sources = [...new Map([...nodeSources(node), ...related.flatMap(([, edge]) => edgeSources(edge))]
       .map(source => [source.source, source])).values()];
-    const storageStale = simulation?.storage_changing === true || coverage.get('storage-path-resolution')?.stale === true;
+    const storageStale = facts.storageEvidenceStale === true || facts.storageChanging === true
+      || simulation?.storage_changing === true || coverage.get('storage-path-resolution')?.stale === true;
     const {badges, fields, notes} = componentEvidenceFacts(node, connected, storageStale);
     const tags = badges.map(label => element('span', label, 'map-status'));
     if (stale(sources)) tags.push(element('span', t('Stale evidence'), 'map-status map-status-stale'));
@@ -1631,15 +1635,27 @@ export function createDependencyMap(root, {
     publishDiagnostics();
   }
 
-  function renderTopology({reflow = false} = {}) {
+  function renderTopology({reflow = false, filterChanged = false} = {}) {
     const focused = focusedMapControl();
     viewport.cancelDrag();
     setVisibility();
     const filter = {confidence: confidence.value, relation: relation.value};
     const previousNodes = projection?.nodes;
     const previousHub = connectionView?.hub;
-    projection = projectMap(index, edges, selection, filter, activeTrace(), highlights, isResultHidden);
-    connectionView = {...groupConnections(projection.edges, index.nodes, liveNetworks), reachable: projection.reachable};
+    const simulationScope = simulation?.timeline && {
+      targets: [...simulatedNodes].filter(([, state]) => state === 'unavailable' || state === 'removed').map(([id]) => id),
+      relationships: simulatedEdges,
+    };
+    function buildProjection() {
+      projection = projectMap(index, edges, selection, filter, activeTrace(), highlights, isResultHidden, simulationScope);
+      connectionView = {...groupConnections(projection.edges, index.nodes, liveNetworks), reachable: projection.reachable};
+    }
+    buildProjection();
+    if (filterChanged && inspection?.type === 'edge' && !connectionView.byKey.has(connectionKey(inspection.key))) {
+      const previousTrace = activeTrace();
+      inspection = selection ? {type: 'node', key: selection} : null;
+      if (previousTrace !== activeTrace()) buildProjection();
+    }
     connectionView.hub = isDirectHub(projection.nodes, connectionView.byKey.values(), selection);
     const layoutChanged = reflow && previousNodes && (previousHub !== connectionView.hub || previousNodes.size !== projection.nodes.size
       || [...projection.nodes].some(([id, {layer}]) => previousNodes.get(id)?.layer !== layer));
@@ -1673,7 +1689,9 @@ export function createDependencyMap(root, {
     if (inspection?.type === 'node' && !projection.nodes.has(inspection.key)) inspection = selection ? {type: 'node', key: selection} : null;
     if (inspection?.type === 'edge') {
       const edge = connectionFor(inspection.key);
-      if (!edge || projection.hidden.has(edge.from) || projection.hidden.has(edge.to)) inspection = {type: 'node', key: selection};
+      if (!edge || projection.hidden.has(edge.from) || projection.hidden.has(edge.to)) {
+        inspection = selection ? {type: 'node', key: selection} : null;
+      }
     }
     const listRow = inspection?.type === 'edge' ? inspection.key : inspection?.listRow;
     if (!graphList.hidden && listRow && !controls.has(`edge:${connectionKey(listRow)}`)) inspection = {type: 'node', key: selection};
@@ -1688,15 +1706,24 @@ export function createDependencyMap(root, {
     coverage = new Map((facts.coverage ?? []).map(source => [source.source, source]));
     if (Array.isArray(report?.coverage)) {
       for (const source of report.coverage) {
-        if (typeof source?.source === 'string') coverage.set(source.source, source);
+        if (typeof source?.source !== 'string') continue;
+        const stale = coverage.get(source.source)?.stale === true;
+        coverage.set(source.source, stale ? {...source, stale} : source);
       }
     }
-    if (simulation?.storage_changing) {
+    if (simulation?.storage_changing || facts.storageChanging) {
       for (const key of ['storage-path-resolution', 'unraid-storage']) {
         const source = coverage.get(key);
         if (source) coverage.set(key, {...source, stale: true});
       }
     }
+  }
+
+  function setFacts(nextFacts) {
+    facts = nextFacts;
+    updateCoverage();
+    if (!overview.hidden) renderOverviewRows();
+    renderTopology();
   }
 
   function setSnapshot(graph, nextIndex, snapshotFacts) {
@@ -1755,7 +1782,8 @@ export function createDependencyMap(root, {
 
   function setReport(value, captureState) {
     report = value?.selected?.id === selection ? value : null;
-    if (report && ['fresh', 'stale', 'unknown', 'demo'].includes(captureState)) {
+    if (report && ['fresh', 'stale', 'unknown', 'demo'].includes(captureState)
+      && !(facts.captureState === 'stale' && captureState === 'fresh')) {
       facts = {...facts, captureState};
     }
     trace = null;
@@ -1849,7 +1877,7 @@ export function createDependencyMap(root, {
       trace = null;
       if (inspection?.type === 'impact') inspection = {type: 'node', key: selection};
     }
-    renderTopology({reflow: true});
+    renderTopology({reflow: true, filterChanged: true});
   }
 
   for (const control of modeButtons) {
@@ -1874,7 +1902,7 @@ export function createDependencyMap(root, {
   overviewNext.addEventListener('click', () => changeOverviewPage(1));
   for (const input of [confidence, relation]) input.addEventListener('change', () => {
     detail?.event(`${diagnosticEvent}_filter_changed`);
-    renderTopology({reflow: true});
+    renderTopology({reflow: true, filterChanged: true});
   });
   zoomOut.addEventListener('click', () => viewport.zoomBy(0.8));
   zoomIn.addEventListener('click', () => viewport.zoomBy(1.25));
@@ -1885,5 +1913,5 @@ export function createDependencyMap(root, {
   });
   renderTopology();
 
-  return {setSnapshot, setSelection, setReport, setSimulation, setResultExclusions, focusImpact, focusComponent};
+  return {setSnapshot, setFacts, setSelection, setReport, setSimulation, setResultExclusions, focusImpact, focusComponent};
 }

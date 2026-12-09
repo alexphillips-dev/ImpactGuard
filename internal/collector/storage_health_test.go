@@ -163,11 +163,12 @@ fsStatus="Unmounted"
 	parked := nodes[model.StableID("pool", "parked")]
 	if runCalls != 1 || nodes[poolID].Attributes["storage_members"] != "2" ||
 		nodes[poolID].Attributes[model.PoolMembershipObservedAtAttribute] != graph.CollectedAt ||
+		nodes[poolID].Attributes["storage_topology_observed_at"] != graph.CollectedAt ||
 		chosen.Attributes["storage_member_outcome"] != "available" || second.Attributes["storage_member_outcome"] != "available" ||
 		chosen.Attributes["storage_smart"] != "warning" || second.Attributes["storage_smart"] != "" ||
 		arrayDisk.Attributes["storage_array_access"] != "emulated" || emulatedWithoutDevice.Attributes["storage_array_access"] != "emulated" ||
 		absent.Attributes["storage_array_access"] != "" || parked.Attributes["storage_health"] != "standby" ||
-		parked.Attributes[model.PoolMembershipObservedAtAttribute] != "" {
+		parked.Attributes[model.PoolMembershipObservedAtAttribute] != "" || parked.Attributes["storage_topology_observed_at"] != "" {
 		t.Fatalf("storage evidence did not distinguish health, stale SMART, emulation and standby: %+v", graph)
 	}
 	fault, ok := model.DecodePoolFaultModel(nodes[poolID].Attributes[model.StoragePoolFaultModelAttribute])
@@ -207,7 +208,7 @@ fsStatus="Unmounted"
 		if node.Attributes[model.StoragePoolFaultModelAttribute] != "" {
 			t.Fatalf("published a fault model across a concurrent remount: %+v", node)
 		}
-		if node.Attributes["storage_array_access"] != "" || node.Attributes["storage_members"] != "" ||
+		if node.Attributes["storage_array_access"] != "" || node.Attributes["storage_members"] != "" || node.Attributes["storage_topology_observed_at"] != "" ||
 			node.Attributes[model.PoolMembershipObservedAtAttribute] != "" {
 			t.Fatalf("remounted storage kept uncertain topology: %+v", node)
 		}

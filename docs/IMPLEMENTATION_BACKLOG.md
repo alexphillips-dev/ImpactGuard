@@ -43,6 +43,7 @@
 - [x] Render full storage paths and component names on one line, with layout, connections, and Fit based on each card’s width.
 - [x] Group live and configured network observations by verified endpoints across Diagram, List, Planner, and PDF with distinct patterns and source evidence. Show a uniquely matched saved Docker template on the installed component.
 - [x] Group installed Docker mounts and saved-template assignments for the same path while preserving both records in the inspector, Planner, and reports.
+- [x] Reconcile the diagram inspector when an explicit filter hides its selection.
 - **Accept:** no graph element relies on color alone; no user-supplied string enters `innerHTML`.
 
 ### IG-004 — Docker collector hardening
@@ -53,6 +54,7 @@
 - [x] Read Unraid Docker image/directory intent and verify active engine backing with local mount evidence. Link installed containers only with a complete current Docker inventory.
 - [x] Re-inspect workloads affected by observed Docker runtime events and fall back to a complete source capture when a targeted update cannot be reconciled.
 - [x] Reconcile same-name Docker network references using the current read-only Engine inventory. Preserve distinct network IDs and record references to absent IDs.
+- [x] Preserve case-sensitive custom network names in saved Docker templates.
 - **Accept:** sanitized real lab capture plus fixture tests; at least 2 containers with shared network and **no peer edge**.
 
 ### IG-005 — Storage/path collector (critical correctness item)
@@ -71,6 +73,7 @@
 - [x] Verify regular file locations under configured user-share paths within a separate capture budget. Preserve bounded aggregate evidence across the snapshot and show positively verified file impact for a simulated pool outage.
 - [x] Share one identity for Docker bind and volume references to the same exact local path while retaining each mount relationship and its evidence.
 - [x] Capture supported ZFS and Btrfs topology, mounted array emulation, and bounded observations from Unraid's existing SMART cache.
+- [x] Match valid Unraid pool names containing punctuation and verify supported encrypted Btrfs backing through mounted filesystem and device-mapper evidence.
 - **Accept:** test cache_apps and cache_data, multi-pool share, share with mover, symbolic link; no false pool attribution.
 
 ### IG-006 — Libvirt VM collector
@@ -78,6 +81,7 @@
 - [ ] Validate domain IDs, offline VMs, escaped XML, missing disk path, RBD/network volumes; do not fetch guest credentials.
 - [x] Distinguish explicit VM Manager disablement, local service failures, timeouts, and a successfully enumerated empty inventory.
 - [x] Re-inspect VM definitions identified by libvirt events, with full inspection on insufficient evidence.
+- [x] Record live and next-start dependencies for running persistent VMs and keep the roles distinct in maintenance and history.
 - **Accept:** fixture VM vdisk on cache_apps is found; VM under `/mnt/user/domains` remains ambiguous pending share resolution.
 
 ### IG-007 — Unraid native API adapter
@@ -95,6 +99,7 @@
 - [x] Dismiss the temporary rate-limit notice once the retry window ends when saved inventory is available.
 - [x] Coalesce native lifecycle, Mover, workload, configuration, device and network events, reuse unaffected verified sources, and expose updated captures through an authenticated activity feed.
 - [x] Supervise foreground and background captures with a process deadline and preserve history warnings and rate limiting through the native task queue.
+- [x] Retry incomplete native capture work with bounded backoff and replace stale watches when config directories move.
 - **Accept:** simulated collector timeout leaves last-good data intact and flags it stale.
 
 ## Phase 2: preflight / scenario engine
@@ -109,6 +114,7 @@
 - [x] Explain Planner outcomes with dependency paths and support a bounded file-placement recheck for a selected user-share path.
 - [x] Evaluate supported abrupt pool-member failure scenarios and show observed array emulation. Hold back new verification claims during storage changes.
 - [x] Carry verified pool file placement through an abrupt member failure and identify workloads with observed mounts that lose access to those files.
+- [x] Qualify logical disk removal consistently in quick and ordered previews, separate conditional from blocked restarts, and display disconnected cumulative actions.
 - [ ] Model proposed replacement paths and evaluate multiple staged changes together.
 - **Accept:** changing port on proxy differs from failing cache pool; tables in phase spec pass.
 
@@ -130,6 +136,7 @@
 - [ ] Always show unknown coverage and changed-since-capture badge.
 - [x] Display capture freshness and collection coverage independently. Scope preflight coverage and unknown risk to the selected component and scenario.
 - [x] Require current scoped evidence for live conclusions and treat optional GraphQL enrichment independently of dependency coverage.
+- [x] Reassess browser evidence when a saved capture ages or storage revalidation changes without a new snapshot ID.
 - **Accept:** no 'safe' verdict when critical collector source unavailable.
 
 ### IG-013 — Export/share offline plan (read-only)
@@ -140,6 +147,7 @@
 - [x] Export the full filtered graph as a vector overview and detail pages with linked component and relationship evidence.
 - [x] Export a Planner maintenance brief, aligned A/B outcomes, and a share-safe mode with report-local aliases and coarse evidence times.
 - [x] Align each relationship observation with its evidence and time in the same PDF table row.
+- [x] Match current-view PDF evidence to the visible connector geometry and include simulation legend markers and highlights.
 - [ ] Include evidence timestamps, graph hash, source freshness and unknowns.
 - **Accept:** deterministic report from the same snapshot/scenario.
 
@@ -148,6 +156,7 @@
 ### IG-014 — Durable local snapshot store
 - [ ] SQLite schema/migrations, transactions, schema versions, retention by count/size/time; non-USB state path.
 - [x] Dev preview has atomic JSON history with digest validation, retention by count and size, and an optional private directory through the CLI.
+- [x] Keep bounded native history listings usable when retention cleanup has fallen behind.
 - [ ] Atomic write + restore after reboot, corruption check, timezone-safe timestamps.
 - **Accept:** power-loss simulation, migration tests, bounded storage.
 
@@ -156,6 +165,7 @@
 - [x] Compare saved boot-local captures in the authenticated WebGUI and display coverage-related limits on removal claims.
 - [x] Detect removal of Docker-owned port and mount configuration when Docker coverage is current across both captures.
 - [x] Compare pool members using a complete census for the same pool and exclude runtime path verification from configuration changes.
+- [x] Verify Docker removals against Docker's own coverage and reconcile exact storage path aliases across captures.
 - [ ] Detect named-pool migration and Docker image/digest, mount and network changes.
 - **Accept:** deterministic cross-order diff, no spurious change on collector order.
 
@@ -190,6 +200,7 @@
 - [ ] `.plg` + package checksum/signature, safe upgrade/uninstall, boot/persistence, offline reinstall, lab verification.
 - [x] Dev manifest uses SHA-256 and has isolated vendor lifecycle coverage. Live host qualification remains pending.
 - [x] Preserve runtime and rollback data when installed package records conflict with the manifest, and verify the packaged manifest and executable against source in CI.
+- [x] Recover the inventory watcher after a failed same-version reinstall or failed removal when a verified package can be restored or the installed files are intact.
 - **Accept:** fresh install/uninstall and upgrade tested across supported Unraid versions, no public unauthenticated listener.
 
 ### IG-020 — Hardening and distributable beta
@@ -197,6 +208,7 @@
 - [x] Restrict native readers with mount, PID, capability, and syscall controls, and read Btrfs topology through the verified mount descriptor.
 - [x] Require matching host mount provenance for live storage conclusions, reject malformed proof and JSON, and require meaningful restore validation.
 - [x] Separate storage refresh progress from evidence availability in the native activity banner and preserve Planner's proof checks.
+- [x] Distinguish a verified missing path from an unverified mount in opt-in native alerts.
 - [x] Separate development write commands from the native build, enroll private history explicitly, and verify signed installer, package, and rollback bytes with an external trust anchor.
 - [ ] Vulnerability scan, permission audit, filesystem write audit, memory/CPU benchmarks, stress and fuzzing.
 - [ ] Support matrix, recovery guide, changelog, reproducible builds, rollback package.

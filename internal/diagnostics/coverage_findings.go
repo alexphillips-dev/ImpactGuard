@@ -29,6 +29,7 @@ var sourceFindings = map[string]map[string]string{
 	},
 	"libvirt-dependencies": {
 		"Some VM disk backing or network types cannot be resolved from the supported metadata.": "vm_backing_or_network_unresolved",
+		"Some VM definitions or status fields were unavailable or could not be validated.":      "vm_definitions_incomplete",
 	},
 	"operator-dependencies": {
 		"The operator dependency catalog could not be read.":                                                 "operator_catalog_unreadable",

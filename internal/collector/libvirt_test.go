@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -51,7 +52,7 @@ func TestCollectLibvirtKeepsSourceEvidenceAndOmitsSecrets(t *testing.T) {
 		case reflect.DeepEqual(args, []string{"dumpxml", testVM2}):
 			return []byte(raw2), nil
 		case reflect.DeepEqual(args, []string{"dominfo", testVM1}):
-			return []byte("State: running\nAutostart: enable\nOther: private-state"), nil
+			return []byte("State: running\nPersistent: no\nAutostart: enable\nOther: private-state"), nil
 		case reflect.DeepEqual(args, []string{"dominfo", testVM2}):
 			return []byte("State: shut off\nAutostart: disable"), nil
 		default:
@@ -111,7 +112,7 @@ func TestVMNetworkAttachmentRequiresCurrentDefinition(t *testing.T) {
 				case "list":
 					return []byte(testVM1), nil
 				case "dominfo":
-					return []byte("State: " + test.state), nil
+					return []byte("State: " + test.state + "\nPersistent: no"), nil
 				case "dumpxml":
 					id := ""
 					if test.id != "" {
@@ -129,6 +130,77 @@ func TestVMNetworkAttachmentRequiresCurrentDefinition(t *testing.T) {
 			}
 			if got := len(g.Coverage) > 1 && g.Coverage[1].Source == "libvirt-dependencies"; got != test.unresolved {
 				t.Fatalf("unexpected dependency coverage: %+v", g.Coverage)
+			}
+		})
+	}
+}
+
+func TestLibvirtCapturesNextStartDefinitionOfRunningPersistentGuest(t *testing.T) {
+	const liveDisk = "/mnt/cache/domains/live.qcow2"
+	const savedDisk = "/mnt/cache/domains/saved.qcow2"
+	const liveXML = `<domain id="2"><name>guest</name><uuid>` + testVM1 + `</uuid><devices>
+		<disk type="file" device="disk"><source file="` + liveDisk + `"/><target dev="vda"/></disk>
+		<interface type="bridge"><source bridge="br0"/></interface></devices></domain>`
+	const savedXML = `<domain><name>guest</name><uuid>` + testVM1 + `</uuid><devices>
+		<disk type="file" device="disk"><source file="` + savedDisk + `"/><target dev="vda"/></disk>
+		<interface type="bridge"><source bridge="br1"/></interface></devices></domain>`
+	for _, tc := range []struct {
+		name, persistence, xml, saved string
+		reads                         int
+		failure                       error
+	}{
+		{name: "persistent", persistence: "yes", xml: savedXML, saved: "complete", reads: 1},
+		{name: "empty persistent config", persistence: "yes", xml: `<domain><name>guest</name><uuid>` + testVM1 + `</uuid></domain>`, saved: "complete", reads: 1},
+		{name: "failed saved read", persistence: "yes", saved: "partial", failure: context.DeadlineExceeded, reads: 1},
+		{name: "invalid saved domain UUID", persistence: "yes", xml: strings.ReplaceAll(savedXML, testVM1, testVM2), saved: "partial", reads: 1},
+		{name: "live XML returned as saved", persistence: "yes", xml: liveXML, saved: "partial", reads: 1},
+		{name: "unresolved saved disk", persistence: "yes", xml: strings.Replace(savedXML, `type="file"`, `type="network"`, 1), saved: "partial", reads: 1},
+		{name: "transient", persistence: "no"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			reads := 0
+			g, err := collectLibvirt(context.Background(), func(_ context.Context, args ...string) ([]byte, error) {
+				switch {
+				case slices.Equal(args, []string{"list", "--all", "--uuid"}):
+					return []byte(testVM1 + "\n"), nil
+				case slices.Equal(args, []string{"dumpxml", testVM1}):
+					return []byte(liveXML), nil
+				case slices.Equal(args, []string{"dumpxml", testVM1, "--inactive"}):
+					reads++
+					return []byte(tc.xml), tc.failure
+				case slices.Equal(args, []string{"dominfo", testVM1}):
+					return []byte("State: running\nPersistent: " + tc.persistence + "\n"), nil
+				default:
+					t.Fatalf("unexpected libvirt call %v", args)
+					return nil, errors.New("unexpected call")
+				}
+			}, false)
+			if err != nil || reads != tc.reads {
+				t.Fatalf("capture or read count failed: %v, %d", err, reads)
+			}
+			if g.Coverage[0].Status != "complete" || (len(g.Coverage) == 2 && g.Coverage[1].Status == "partial") != (tc.saved == "partial") {
+				t.Fatalf("saved read changed live coverage or hid incomplete dependencies: %+v", g.Coverage)
+			}
+			relations := map[string]model.Edge{}
+			for _, edge := range g.Edges {
+				relations[edge.To] = edge
+			}
+			vmID := model.StableID("vm", testVM1)
+			if i := slices.IndexFunc(g.Nodes, func(n model.Node) bool { return n.ID == vmID }); i < 0 || g.Nodes[i].Attributes["vm_saved_definition"] != tc.saved {
+				t.Fatalf("incorrect saved definition state: %+v", g.Nodes)
+			}
+			live := relations[model.StableID("mount", "bind", liveDisk)]
+			saved := relations[model.StableID("mount", "bind", savedDisk)]
+			if live.Relation != "disk_on" || live.Confidence != "observed" || !strings.Contains(live.Evidence[0].Detail, "vda in the current definition") {
+				t.Fatalf("incorrect live storage evidence: %+v", live)
+			}
+			if tc.name == "persistent" && (saved.Relation != "configured_for" || saved.Confidence != "observed" ||
+				!strings.Contains(saved.Evidence[0].Detail, "vda in the saved definition") ||
+				relations[model.StableID("network", "libvirt", "bridge", "br1")].Relation != "configured_for") {
+				t.Fatalf("incorrect next-start evidence: %+v", g.Edges)
+			}
+			if tc.name != "persistent" && saved.To != "" {
+				t.Fatalf("unverified saved disk was published: %+v", saved)
 			}
 		})
 	}

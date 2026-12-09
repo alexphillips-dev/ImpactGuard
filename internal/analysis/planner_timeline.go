@@ -182,7 +182,7 @@ func applyPlannerStep(step PlannerStep, node model.Node, active map[string]Plann
 			if !unavailable[member] {
 				continue
 			}
-			state, pool := assessPlannerPool(graph, now, include, member, unavailable)
+			state, pool := assessTimelinePool(graph, now, include, member, unavailable, active)
 			if pool == step.Node && state == "pool_expected_available" {
 				continue
 			}
@@ -204,6 +204,9 @@ func applyPlannerStep(step PlannerStep, node model.Node, active map[string]Plann
 		if node.Attributes["storage_device_class"] != "pool_member" {
 			return blocked("replacement_not_pool_member")
 		}
+		if current == "remove_disk" {
+			return blocked("target_removed")
+		}
 		if current == "replace_disk" {
 			return blocked("already_unavailable")
 		}
@@ -212,7 +215,7 @@ func applyPlannerStep(step PlannerStep, node model.Node, active map[string]Plann
 		if current != "replace_disk" {
 			return blocked("rebuild_not_started")
 		}
-		state, pool := assessPlannerPool(graph, now, include, step.Node, unavailableDisks(nodes, active))
+		state, pool := assessTimelinePool(graph, now, include, step.Node, unavailableDisks(nodes, active), active)
 		if active[pool].Action == "offline_pool" || state == "pool_expected_unavailable" {
 			return blocked("rebuild_storage_unavailable")
 		}
@@ -258,7 +261,7 @@ func containerRestartBlockers(prerequisites []model.Edge, components []Simulatio
 			continue
 		}
 		reason := "prerequisite_uncertain"
-		if edge.Confidence == "observed" && (state == "unavailable" || state == "affected") {
+		if edge.Confidence == "observed" && state == "unavailable" {
 			status, reason = "blocked", "prerequisite_unavailable"
 		} else if status != "blocked" {
 			status = "conditional"
@@ -294,11 +297,26 @@ func plannerForecasts(graph model.Graph, nodes map[string]model.Node, active map
 	forecasts := make(map[string]diskForecast, len(unavailable))
 	for id := range unavailable {
 		if nodes[id].Attributes["storage_device_class"] == "pool_member" {
-			state, pool := assessPlannerPool(graph, now, include, id, unavailable)
+			state, pool := assessTimelinePool(graph, now, include, id, unavailable, active)
 			forecasts[id] = diskForecast{state, pool}
 		}
 	}
 	return forecasts
+}
+
+func assessTimelinePool(graph model.Graph, now time.Time, include bool, member string, unavailable map[string]bool, active map[string]PlannerStep) (string, string) {
+	state, pool := assessPlannerPool(graph, now, include, member, unavailable)
+	if state == "pool_outcome_unknown" {
+		return state, pool
+	}
+	// Physical failure and rebuild use the captured layout. A logical
+	// removal can change the allocation and redundancy of that same pool.
+	for _, edge := range graph.Edges {
+		if edge.From == pool && edge.Relation == "pool_member" && active[edge.To].Action == "remove_disk" {
+			return "pool_outcome_unknown", pool
+		}
+	}
+	return state, pool
 }
 
 func plannerEffect(g model.Graph, step PlannerStep, disk diskForecast, cache map[plannerEffectKey]Simulation, now time.Time, include bool) (Simulation, error) {

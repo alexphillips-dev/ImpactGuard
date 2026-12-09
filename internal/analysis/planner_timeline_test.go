@@ -113,6 +113,104 @@ func TestPlannerTimelineChecksCapturedMountsBeforeRestart(t *testing.T) {
 	}
 }
 
+func TestPlannerRestartDistinguishesPotentialImpactFromUnavailableNamespace(t *testing.T) {
+	graph := model.Graph{
+		Origin: "unraid-host", CollectedAt: plannerTopologyObserved,
+		Nodes: []model.Node{
+			{ID: "web", Kind: "container"},
+			{ID: "namespace", Kind: "container"},
+			{ID: "path", Kind: "storage_path", Attributes: map[string]string{"storage_resolution": "verified"}},
+			{ID: "pool", Kind: "pool"},
+		},
+		Edges: []model.Edge{
+			{From: "web", To: "namespace", Relation: "shares_network_namespace", Confidence: "observed"},
+			{From: "namespace", To: "path", Relation: "mounts", Confidence: "observed"},
+			{From: "path", To: "pool", Relation: "hosted_on", Confidence: "observed"},
+		},
+		Coverage: []model.Coverage{
+			{Source: "docker", Status: "complete", ObservedAt: plannerTopologyObserved},
+			{Source: "storage-path-resolution", Status: "complete", ObservedAt: plannerTopologyObserved},
+			{Source: "unraid-storage", Status: "complete", ObservedAt: plannerTopologyObserved},
+		},
+	}
+	for _, tc := range []struct {
+		change                    PlannerStep
+		peerState, status, reason string
+	}{
+		{PlannerStep{"pool", "offline_pool"}, "affected", "conditional", "prerequisite_uncertain"},
+		{PlannerStep{"namespace", "stop_container"}, "unavailable", "blocked", "prerequisite_unavailable"},
+	} {
+		t.Run(tc.status, func(t *testing.T) {
+			steps := []PlannerStep{{"web", "stop_container"}, tc.change, {"web", "start_container"}}
+			result, timeline, err := SimulateTimeline(graph, steps, 2, time.Time{}, true)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Contains(timeline[1].Components, SimulationComponent{"namespace", tc.peerState}) ||
+				timeline[2].Status != tc.status ||
+				!slices.Equal(timeline[2].Blockers, []PlannerBlocker{{"namespace", tc.reason}}) ||
+				!slices.Contains(result.Components, SimulationComponent{"web", "unavailable"}) {
+				t.Fatalf("wrong restart status for provider effect %s: %+v", tc.peerState, timeline)
+			}
+		})
+	}
+}
+
+func TestPlannerTimelineLogicalRemovalUsesQuickPreviewSemantics(t *testing.T) {
+	graph := plannerTopologyGraph(model.PoolFaultGroup{Members: []string{"slot-a", "slot-b"}, ToleratedLosses: 1, Exact: true})
+	graph.Nodes = append(graph.Nodes,
+		model.Node{ID: "mount", Name: "/mnt/cache/appdata", Kind: "storage_path"},
+		model.Node{ID: "app", Name: "Fixture workload", Kind: "container"})
+	graph.Edges = append(graph.Edges,
+		model.Edge{From: "mount", To: "cache", Relation: "hosted_on", Confidence: "observed"},
+		model.Edge{From: "app", To: "mount", Relation: "mounts", Confidence: "observed"})
+
+	for _, tc := range []struct {
+		action, assessment, workload string
+	}{
+		{"remove_disk", "pool_outcome_unknown", "uncertain"},
+		{"fail_disk", "pool_expected_available", ""},
+	} {
+		t.Run(tc.action, func(t *testing.T) {
+			quick, err := SimulateAt(graph, "slot-a", tc.action, time.Time{}, true)
+			if err != nil {
+				t.Fatal(err)
+			}
+			ordered, timeline, err := SimulateTimeline(graph, []PlannerStep{{"slot-a", tc.action}}, 0, time.Time{}, true)
+			if err != nil || quick.StorageAssessment != tc.assessment || ordered.StorageAssessment != tc.assessment ||
+				quick.StorageOutcomeUnknown != ordered.StorageOutcomeUnknown || timeline[0].StorageAssessment != tc.assessment ||
+				plannerComponentState(quick.Components, "app") != tc.workload || plannerComponentState(ordered.Components, "app") != tc.workload {
+				t.Fatalf("quick and ordered disagree about %s: %+v / %+v, %v", tc.action, quick, ordered, err)
+			}
+		})
+	}
+	steps := []PlannerStep{{"slot-a", "remove_disk"}, {"slot-b", "fail_disk"}, {"slot-a", "replace_disk"},
+		{"cache", "offline_pool"}, {"cache", "restore_pool"}}
+	ordered, timeline, err := SimulateTimeline(graph, steps, 1, time.Time{}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ordered.StorageAssessment != "pool_outcome_unknown" || !ordered.StorageOutcomeUnknown ||
+		plannerComponentState(ordered.Components, "app") != "uncertain" ||
+		timeline[2].Status != "blocked" || !slices.Contains(timeline[2].Blockers, PlannerBlocker{"slot-a", "target_removed"}) ||
+		timeline[4].Status != "conditional" {
+		t.Fatalf("changed layout qualified another storage action: %+v", timeline)
+	}
+
+	alternate := plannerTopologyGraph(model.PoolFaultGroup{Members: []string{"slot-c", "slot-d"}, ToleratedLosses: 1, Exact: true})
+	alternate.Nodes[0].ID = "independent-pool"
+	for i := range alternate.Edges {
+		alternate.Edges[i].From = "independent-pool"
+	}
+	graph.Nodes = append(graph.Nodes, alternate.Nodes...)
+	graph.Edges = append(graph.Edges, alternate.Edges...)
+	steps = []PlannerStep{{"slot-a", "remove_disk"}, {"slot-c", "fail_disk"}}
+	_, timeline, err = SimulateTimeline(graph, steps, 1, time.Time{}, true)
+	if err != nil || timeline[1].StorageAssessment != "pool_expected_available" {
+		t.Fatalf("logical removal affected the independent pool forecast: %+v, %v", timeline, err)
+	}
+}
+
 func TestPlannerTimelineCombinesFileProofWithoutClaimingApplicationHealth(t *testing.T) {
 	proof := model.StorageFileVerification{ObservedAt: plannerTopologyObserved, Verified: 8, Complete: true,
 		Pools: []model.StoragePoolFileCount{{PoolID: "data", Files: 3}}}

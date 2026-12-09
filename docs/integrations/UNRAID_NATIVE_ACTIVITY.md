@@ -2,6 +2,8 @@
 
 ImpactGuard opens the saved inventory while its initial read-only capture runs. A local watcher coalesces native change signals and requests a new inventory generation. Watcher and manual captures use the same supervised worker, a 30-second deadline, and a shared exclusive lock. An interrupted attempt leaves the last committed snapshot readable. A newly accepted capture invalidates cached Diagnostics. Existing Planner sessions retain their selected capture until the operator chooses **Use latest snapshot**.
 
+An incomplete automatic capture keeps unverified source work queued for bounded retries. Storage revalidation completes when the published observation matches the current mount generation. Intentionally disabled services are treated as expected coverage limits.
+
 ## Sources and evidence
 
 - Unraid’s mount, unmount and Docker start hooks flag a source change. The hooks return quickly and collection runs in the separate worker.
@@ -18,6 +20,6 @@ On every supported Unraid version, the authenticated page uses direct inventory 
 
 The storage banner reports live Mover activity or a watcher refresh that is actively rechecking storage. It clears after that work ends or activity polling becomes unavailable. Planner and Diagnostics continue to show unconfirmed evidence until their validation succeeds.
 
-Native alerts are opt-in. Create `/boot/config/plugins/impactguard/notifications.cfg` containing only `enabled=yes` to enable native Unraid notifications for new verified warnings. Alerts use fixed summaries and carry no workload names, device identifiers, or paths. Remove that setting to disable alerts again.
+Native alerts are opt-in. Create `/boot/config/plugins/impactguard/notifications.cfg` containing only `enabled=yes` to enable native Unraid notifications. Alerts distinguish a confirmed missing path from a mount that could not be verified. They use fixed summaries and carry no workload names, device identifiers, or paths. Remove that setting to disable alerts again.
 
 The activity feed contains fixed source categories and snapshot metadata. Raw log lines, device identifiers, and GraphQL credentials remain outside support exports. Full installation and behavior on a running host still require a live Unraid check.
