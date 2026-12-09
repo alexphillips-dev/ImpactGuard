@@ -908,6 +908,29 @@ html:not(:where(.Theme--white, .Theme--black, .Theme--azure, .Theme--gray)) #imp
   list-style: none;
 }
 #impactguard-app .diagnostic-storage-counts > li { font-weight: 650; }
+#impactguard-app .diagnostic-coverage-details {
+  margin-top: 12px;
+  padding: 9px 12px;
+  border: 1px solid var(--ig-border);
+  border-radius: 8px;
+  background: var(--ig-inset);
+}
+#impactguard-app .diagnostic-coverage-details > summary { font-weight: 650; cursor: pointer; }
+#impactguard-app .diagnostic-coverage-detail-list { margin: 10px 0 0; padding: 0; list-style: none; }
+#impactguard-app .diagnostic-coverage-detail-list > li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 4px 12px;
+  padding: 8px 0;
+  border-top: 1px solid var(--ig-border);
+  overflow-wrap: anywhere;
+}
+#impactguard-app .diagnostic-coverage-detail-list > li > span { grid-column: 2; color: var(--ig-muted); }
+#impactguard-app .diagnostic-coverage-pagination { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+@media (max-width: 600px) {
+  #impactguard-app .diagnostic-coverage-detail-list > li { grid-template-columns: minmax(0, 1fr); }
+  #impactguard-app .diagnostic-coverage-detail-list > li > span { grid-column: 1; }
+}
 #impactguard-app .support-file-header { gap: 12px 24px; }
 #impactguard-app .support-file-header > div { flex: 1 1 26rem; min-width: 0; }
 #impactguard-app .support-file-header p { margin: 5px 0 0; }

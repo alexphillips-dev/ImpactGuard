@@ -46,6 +46,9 @@ const unavailableInventory = {
 const sourceFindings = [
   'docker_namespace_unresolved', 'docker_active_backing_saved_settings_unavailable', 'docker_storage_settings_unavailable',
   'docker_disabled', 'docker_active_backing_unverified', 'docker_templates_unreadable', 'docker_templates_incomplete',
+  'docker_template_entry_type', 'docker_template_too_large', 'docker_template_read_failed', 'docker_template_changed',
+  'docker_template_xml_invalid', 'docker_template_duplicate_name', 'docker_template_paths_invalid',
+  'docker_template_ports_invalid', 'docker_template_network_invalid', 'docker_template_scan_limit',
   'vm_definitions_incomplete', 'vm_backing_or_network_unresolved', 'operator_catalog_unreadable', 'operator_catalog_invalid',
   'operator_workloads_unavailable', 'proxy_catalog_unreadable', 'proxy_routes_unmatched', 'operator_workloads_unmatched',
   'api_key_unavailable', 'api_version_unsupported', 'api_status_partial', 'api_status_unavailable',

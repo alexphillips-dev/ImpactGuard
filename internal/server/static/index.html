@@ -303,6 +303,17 @@
           </div>
           <p id="coverage-status" class="state-notice" role="status" hidden></p>
           <ul id="coverage-list" class="coverage-list" role="list"><li>Source coverage is unavailable.</li></ul>
+          <details id="diagnostic-storage-path-details" class="diagnostic-coverage-details" hidden>
+            <summary>Storage paths needing verification</summary>
+            <p id="diagnostic-storage-path-freshness" class="impact-note" hidden>Stale evidence</p>
+            <ul class="diagnostic-coverage-detail-list" role="list"></ul>
+            <div class="diagnostic-coverage-pagination" hidden>
+              <button class="secondary" type="button">Previous</button>
+              <span aria-live="polite"></span>
+              <button class="secondary" type="button">Next</button>
+            </div>
+          </details>
+          <div id="diagnostic-docker-template-issues" hidden></div>
         </section>
         <section class="panel diagnostic-card" aria-labelledby="diagnostic-support-heading">
           <div class="panel-header support-file-header">

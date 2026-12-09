@@ -38,7 +38,7 @@ func TestSavedDockerTemplateReconciliation(t *testing.T) {
 		t.Fatalf("incorrect structured configuration: %+v", saved)
 	}
 	runtime := exampleDockerTemplateRuntime(t, saved)
-	g, err := collectDockerTemplates(context.Background(), runtime, []dockerTemplate{saved}, false, false)
+	g, err := collectDockerTemplates(context.Background(), runtime, []dockerTemplate{saved}, nil, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -62,7 +62,7 @@ func TestSavedDockerTemplateReconciliation(t *testing.T) {
 	saved.binds[0].ReadOnly = false
 	saved.networks = []string{"bridge", "lab", "missing-network"}
 	saved.ports["8000/udp"] = []dockerBinding{{HostPort: "19000"}}
-	g, err = collectDockerTemplates(context.Background(), runtime, []dockerTemplate{saved}, false, false)
+	g, err = collectDockerTemplates(context.Background(), runtime, []dockerTemplate{saved}, nil, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -93,7 +93,7 @@ func TestSavedDockerTemplateComparesDockerInspectionFacts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	g, err := collectDockerTemplates(context.Background(), runtime, []dockerTemplate{saved}, false, false)
+	g, err := collectDockerTemplates(context.Background(), runtime, []dockerTemplate{saved}, nil, false)
 	id = model.StableID("docker-template", "example")
 	if attrs := templateAttributes(g, id); err != nil || attrs["template_status"] != "matches" {
 		t.Fatalf("installed bind configuration was not reconciled: %+v, %v", attrs, err)
@@ -122,7 +122,7 @@ func TestSavedDockerTemplateDistinguishesUnavailableFromAbsent(t *testing.T) {
 			if !test.installed {
 				runtime.Nodes, runtime.Edges = nil, nil
 			}
-			g, err := collectDockerTemplates(context.Background(), runtime, []dockerTemplate{saved}, false, false)
+			g, err := collectDockerTemplates(context.Background(), runtime, []dockerTemplate{saved}, nil, false)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -139,7 +139,7 @@ func TestSavedDockerTemplateAvoidsAmbiguousIdentity(t *testing.T) {
 		t.Fatal(err)
 	}
 	id := model.StableID("docker-template", "example")
-	g, err := collectDockerTemplates(context.Background(), model.Graph{}, []dockerTemplate{saved, saved}, false, false)
+	g, err := collectDockerTemplates(context.Background(), model.Graph{}, []dockerTemplate{saved, saved}, nil, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -148,7 +148,7 @@ func TestSavedDockerTemplateAvoidsAmbiguousIdentity(t *testing.T) {
 	}
 	runtime := exampleDockerTemplateRuntime(t, saved)
 	runtime.Nodes[0].Name = "Example"
-	g, err = collectDockerTemplates(context.Background(), runtime, []dockerTemplate{saved}, false, false)
+	g, err = collectDockerTemplates(context.Background(), runtime, []dockerTemplate{saved}, nil, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -191,7 +191,7 @@ func TestSavedDockerTemplateMaskedPathAndCustomPortLimit(t *testing.T) {
 	if status, differences := compareDockerTemplate(template, runtime, []string{"custom"}, ""); status != "installed" || len(differences) != 0 {
 		t.Fatalf("unverified custom-network port mapping reported as drift: %s %v", status, differences)
 	}
-	g, err := collectDockerTemplates(context.Background(), model.Graph{}, []dockerTemplate{template}, false, false)
+	g, err := collectDockerTemplates(context.Background(), model.Graph{}, []dockerTemplate{template}, nil, false)
 	if err != nil || !template.invalidPaths || len(g.Edges) != 1 || g.Coverage[0].Status != "partial" {
 		t.Fatalf("unsafe path treated as usable: %+v, %v", g, err)
 	}

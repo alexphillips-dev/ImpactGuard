@@ -202,6 +202,8 @@
 - **Accept:** authenticated plugin install, declared permissions, green Unraid 8 beta suite; never infer SDK behavior from announcements.
 
 ### IG-022 — Sanitized support diagnostics
+
+- [x] Restore stock Unraid runtime storage state discovery and expose per-path and per-template coverage issues only in the authenticated workspace.
 - [x] Dedicated Diagnostics tab with preview, local JSON download, and a browser-only fallback.
 - [x] Group the support file preview, metadata, and download. Keep refresh and browser activity in the sanitized export.
 - [x] Invalidate the cached Diagnostics summary after a capture and reload it when Diagnostics is next opened.

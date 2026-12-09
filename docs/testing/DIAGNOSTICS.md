@@ -21,6 +21,10 @@ Use the `storage-path-resolution` reason to distinguish mount table access, read
 
 **Saved Docker templates** shows how much saved configuration was read. **Docker engine storage** distinguishes configured storage from the active Linux mount. **Operator dependencies** appears when a catalog is present. The support bundle includes source outcomes and aggregate categories. Authenticated Evidence shows exact paths, settings, and relationship details.
 
+Under **Data coverage**, open **Saved Docker template findings** for local filenames and rejection reasons and **Storage paths needing verification** for individual paths and recorded backing limits. The sanitized support file includes aggregate template reasons under `server.coverage[].source_findings` and aggregate storage reasons under `server.inventory.storage_unresolved_reasons`. Both private lists use the current workspace capture.
+
+Captures containing the new template findings require ImpactGuard 2026.12.09.09 or later. After a manual downgrade to an earlier dev build, run **Refresh** to create a capture in the format that build accepts.
+
 Planner uses capture-time file location counts for a simulated pool outage. The metadata check is limited to configured user-share paths with a pool backing candidate. It budgets up to 1,024 entries per capture, up to 128 per path, with a two-second scan budget. Evidence reports unique verified locations, multiple reported locations, unverified entries, and incomplete scans. Descendant filenames are omitted from the capture and support export. A verified file subset preserves the inferred backing classification of the whole share path. [Linux file descriptor mount IDs](https://www.man7.org/linux/man-pages/man5/proc_pid_fdinfo.5.html)
 
 The `libvirt` reason distinguishes an explicitly disabled VM Manager, connection or permission failures, timeouts, and successful enumeration with zero VMs. Some incomplete captures retain older observations. Their coverage rows mark the evidence as stale and can show a reason from the latest attempt.

@@ -15,10 +15,17 @@ import (
 const (
 	// Unraid 7.4.1 WebGUI DockerClient.php, dockerManPaths and getUserTemplatePath.
 	unraidDockerTemplateDir     = "/boot/config/plugins/dockerMan/templates-user"
-	maxDockerTemplateFiles      = 500
+	maxDockerTemplateFiles      = model.MaxDockerTemplateIssues - 1
 	maxDockerTemplateDirEntries = 2048
 	maxDockerTemplateBytes      = 4 << 20
 	maxDockerTemplateFacts      = 4096
+)
+
+var (
+	errDockerTemplateType     = errors.New("non-regular saved Docker template")
+	errDockerTemplateTooLarge = errors.New("saved Docker template exceeds file size limit")
+	errDockerTemplateBudget   = errors.New("saved Docker template exceeds remaining capture budget")
+	errDockerTemplateChanged  = errors.New("saved Docker template changed during capture")
 )
 
 // CollectDockerTemplates reads local user templates independently of the
@@ -33,20 +40,21 @@ func collectDockerTemplatesAt(ctx context.Context, docker model.Graph, directory
 	}
 	dir, missing, err := openDockerTemplateDirectory(directory)
 	if err != nil || missing {
-		return collectDockerTemplates(ctx, docker, nil, false, err != nil)
+		return collectDockerTemplates(ctx, docker, nil, nil, err != nil)
 	}
 	defer dir.Close()
 	entries, err := dir.ReadDir(maxDockerTemplateDirEntries + 1)
 	if err != nil && !errors.Is(err, io.EOF) {
-		return collectDockerTemplates(ctx, docker, nil, false, true)
+		return collectDockerTemplates(ctx, docker, nil, nil, true)
 	}
 	if len(entries) > maxDockerTemplateDirEntries {
-		return collectDockerTemplates(ctx, docker, nil, true, false)
+		issues := model.DockerTemplateIssues{dockerTemplateIssue("", model.DockerTemplateScanLimit)}
+		return collectDockerTemplates(ctx, docker, nil, issues, false)
 	}
 	slices.SortFunc(entries, func(a, b os.DirEntry) int { return strings.Compare(a.Name(), b.Name()) })
 	var templates []dockerTemplate
 	var captureBytes, files, facts int
-	partial := false
+	var issues model.DockerTemplateIssues
 	for _, e := range entries {
 		if err := ctx.Err(); err != nil {
 			return model.Graph{}, err
@@ -55,23 +63,34 @@ func collectDockerTemplatesAt(ctx context.Context, docker model.Graph, directory
 			continue
 		}
 		if files == maxDockerTemplateFiles || captureBytes >= maxDockerTemplateBytes {
-			partial = true
+			issues = append(issues, dockerTemplateIssue("", model.DockerTemplateScanLimit))
 			break
 		}
 		files++
 		if !e.Type().IsRegular() {
-			partial = true
+			issues = append(issues, dockerTemplateIssue(e.Name(), model.DockerTemplateEntryType))
 			continue
 		}
-		raw, err := readDockerTemplateFile(dir, e.Name(), min(maxDockerTemplateSize, maxDockerTemplateBytes-captureBytes))
+		raw, err := readDockerTemplateFile(dir, e.Name(), maxDockerTemplateBytes-captureBytes)
 		captureBytes += len(raw)
 		if err != nil {
-			partial = true
+			reason := model.DockerTemplateReadFailed
+			switch {
+			case errors.Is(err, errDockerTemplateType):
+				reason = model.DockerTemplateEntryType
+			case errors.Is(err, errDockerTemplateTooLarge):
+				reason = model.DockerTemplateTooLarge
+			case errors.Is(err, errDockerTemplateBudget):
+				reason = model.DockerTemplateScanLimit
+			case errors.Is(err, errDockerTemplateChanged):
+				reason = model.DockerTemplateChanged
+			}
+			issues = append(issues, dockerTemplateIssue(e.Name(), reason))
 			continue
 		}
 		template, err := parseDockerTemplate(raw)
 		if err != nil {
-			partial = true
+			issues = append(issues, dockerTemplateIssue(e.Name(), model.DockerTemplateXMLInvalid))
 			continue
 		}
 		count := len(template.binds) + len(template.networks)
@@ -79,13 +98,14 @@ func collectDockerTemplatesAt(ctx context.Context, docker model.Graph, directory
 			count += len(portBindings)
 		}
 		if facts+count > maxDockerTemplateFacts {
-			partial = true
+			issues = append(issues, dockerTemplateIssue("", model.DockerTemplateScanLimit))
 			break
 		}
 		facts += count
+		template.file = e.Name()
 		templates = append(templates, template)
 	}
-	return collectDockerTemplates(ctx, docker, templates, partial, false)
+	return collectDockerTemplates(ctx, docker, templates, issues, false)
 }
 
 func openDockerTemplateDirectory(name string) (*os.File, bool, error) {
@@ -112,7 +132,7 @@ func openDockerTemplateDirectory(name string) (*os.File, bool, error) {
 	return os.NewFile(uintptr(fd), "docker-templates"), false, nil
 }
 
-func readDockerTemplateFile(dir *os.File, name string, sizeLimit int) ([]byte, error) {
+func readDockerTemplateFile(dir *os.File, name string, remaining int) ([]byte, error) {
 	// The directory descriptor pins the verified path even if it is renamed
 	// during capture. O_NONBLOCK avoids waiting on a FIFO in a malformed tree.
 	fd, err := syscall.Openat(int(dir.Fd()), name, syscall.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK|syscall.O_CLOEXEC, 0)
@@ -125,16 +145,23 @@ func readDockerTemplateFile(dir *os.File, name string, sizeLimit int) ([]byte, e
 	if err != nil {
 		return nil, err
 	}
-	if !info.Mode().IsRegular() || info.Size() > int64(sizeLimit) {
-		return nil, errors.New("unsupported saved Docker template file")
+	if !info.Mode().IsRegular() {
+		return nil, errDockerTemplateType
 	}
+	if info.Size() > maxDockerTemplateSize {
+		return nil, errDockerTemplateTooLarge
+	}
+	if info.Size() > int64(remaining) {
+		return nil, errDockerTemplateBudget
+	}
+	sizeLimit := min(maxDockerTemplateSize, remaining)
 	raw, err := io.ReadAll(io.LimitReader(f, int64(sizeLimit)+1))
 	if err != nil {
 		return raw, err
 	}
 	after, err := f.Stat()
 	if err != nil || len(raw) > sizeLimit || int64(len(raw)) != info.Size() || after.Size() != info.Size() || after.ModTime() != info.ModTime() {
-		return raw, errors.New("saved Docker template changed during capture")
+		return raw, errDockerTemplateChanged
 	}
 	return raw, nil
 }

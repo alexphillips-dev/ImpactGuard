@@ -18,12 +18,15 @@ import (
 )
 
 const (
-	unraidDisksFile  = "/usr/local/emhttp/state/disks.ini"
-	unraidSharesFile = "/usr/local/emhttp/state/shares.ini"
-	unraidMountInfo  = "/proc/self/mountinfo"
-	maxStorageState  = 4 << 20
-	maxStoragePaths  = 4096
-	maxBackingChecks = 4096
+	// Unraid 7.4.1 links /usr/local/emhttp/state to this directory.
+	// The state reader deliberately refuses symlinks in any path component.
+	unraidStateDirectory = "/var/local/emhttp"
+	unraidDisksFile      = unraidStateDirectory + "/disks.ini"
+	unraidSharesFile     = unraidStateDirectory + "/shares.ini"
+	unraidMountInfo      = "/proc/self/mountinfo"
+	maxStorageState      = 4 << 20
+	maxStoragePaths      = 4096
+	maxBackingChecks     = 4096
 )
 
 var (

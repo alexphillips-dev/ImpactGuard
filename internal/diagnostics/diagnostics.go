@@ -295,6 +295,15 @@ func describeCoverage(records []model.Coverage, now time.Time) []Coverage {
 		if finding := sourceFinding(record.Source, record.Detail); finding != "" {
 			row.SourceFindings[finding]++
 		}
+		if record.Source == "docker-templates" && record.TemplateIssues != nil {
+			for _, issue := range *record.TemplateIssues {
+				for _, reason := range issue.Reasons {
+					if model.KnownDockerTemplateIssueReason(reason) {
+						row.SourceFindings[reason] = min(row.SourceFindings[reason]+1, maxDiagnosticCount)
+					}
+				}
+			}
+		}
 		row.Count++
 		groups[key] = row
 	}

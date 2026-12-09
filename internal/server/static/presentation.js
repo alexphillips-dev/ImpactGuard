@@ -21,34 +21,47 @@ export function kindLabel(kind) {
 }
 
 export function renderCoverage(elements, facts) {
+  const sources = facts.coverage.map(source => ({source, state: inventorySourceState(source)}));
+  const enabled = sources.filter(({state}) => state !== 'disabled');
+  const vmDisabled = enabled.length !== sources.length;
+  const enabledComplete = vmDisabled && !facts.limited && facts.coverageState === 'partial' && enabled.length > 0
+    && enabled.every(({source, state}) => source.stale !== true && (state === 'complete' || (facts.isDemo && state === 'demo')));
+  const vmDetail = vmDisabled ? t('VM Manager is disabled. Stored VM definitions could not be checked.') : '';
   const recordedAt = dateText(facts.capturedAt);
-  elements.freshness.textContent = [captureStateLabel(facts.captureState), coverageStateLabel(facts.coverageState),
+  const coverageLabel = enabledComplete ? t('Complete coverage for enabled sources') : coverageStateLabel(facts.coverageState);
+  elements.freshness.textContent = [captureStateLabel(facts.captureState), coverageLabel,
     recordedAt ? t('Captured {time}', {time: recordedAt}) : t('Capture time unavailable')].join(' · ');
   const notices = [];
   if (facts.isDemo) notices.push(t('Synthetic example. These results do not describe a live server.'));
   if (facts.captureState === 'stale') notices.push(t('This snapshot is stale. Current dependencies may differ.'));
-  if (facts.coverageState === 'partial') notices.push(t('Inventory coverage is incomplete. Some dependencies may be missing.'));
+  if (facts.coverageState === 'partial' && !enabledComplete) notices.push(t('Inventory coverage is incomplete. Some dependencies may be missing.'));
   if (facts.coverageState === 'unknown') notices.push(t('Inventory coverage could not be determined.'));
+  if (vmDisabled) notices.push(vmDetail);
   elements.coverageStatus.textContent = notices.join(' ');
   elements.coverageStatus.hidden = notices.length === 0;
   elements.coverageList.replaceChildren();
-  for (const source of facts.coverage) {
-    const state = coverageSourceState(source);
+  for (const {source, state} of sources) {
     const item = element('li', undefined, 'coverage-source');
     const heading = element('div', undefined, 'coverage-source-header');
-    const label = element('span', displayLabel(state), 'coverage-source-status');
+    const label = element('span', state === 'disabled' ? t('Disabled') : displayLabel(state), 'coverage-source-status');
     label.dataset.state = state;
     heading.append(element('strong', coverageSourceLabel(source.source)), label);
     item.append(heading);
-    const description = [source.stale === true ? t('retained stale data') : '', coverageReasonLabel(source.reason)].filter(Boolean);
+    const description = [source.stale === true ? t('retained stale data') : '', state !== 'disabled' && coverageReasonLabel(source.reason)].filter(Boolean);
     if (description.length) item.append(element('p', description.join(' · '), 'coverage-source-reason'));
-    if (typeof source.detail === 'string' && source.detail) item.append(element('p', backendText(source.detail)));
+    if (state === 'disabled') item.append(element('p', vmDetail));
+    else if (typeof source.detail === 'string' && source.detail) item.append(element('p', backendText(source.detail)));
     const observedAt = dateText(source.last_success_at ?? source.observed_at);
     if (observedAt) item.append(element('small', t('Last observed {time}', {time: observedAt})));
     elements.coverageList.append(item);
   }
   if (facts.limited) elements.coverageList.append(element('li', t('Additional coverage is available in the support file.')));
   if (!facts.coverage.length) elements.coverageList.append(element('li', t('Source coverage is unavailable.')));
+}
+
+function inventorySourceState(source) {
+  return source.source === 'libvirt' && source.reason === 'vm_manager_disabled' && !source.reason_counts?.not_reported
+    && (source.status === 'unavailable' || (source.status === 'partial' && source.stale === true)) ? 'disabled' : coverageSourceState(source);
 }
 
 function coverageSourceState(source) {

@@ -32,7 +32,7 @@ type dockerBindConfig struct {
 }
 
 type dockerTemplate struct {
-	name, network                              string
+	name, network, file                        string
 	networks                                   []string
 	binds                                      []dockerBindConfig
 	ports                                      map[string][]dockerBinding
@@ -215,7 +215,16 @@ func normalizeDockerPort(port string) (string, bool) {
 	return strconv.FormatUint(n, 10), err == nil && n != 0
 }
 
-func collectDockerTemplates(ctx context.Context, docker model.Graph, templates []dockerTemplate, partial, unavailable bool) (model.Graph, error) {
+func dockerTemplateIssue(file string, reasons ...string) model.DockerTemplateIssue {
+	if !model.ValidDockerTemplateIssueFile(file) {
+		file = ""
+	}
+	return model.DockerTemplateIssue{File: file, Reasons: reasons}
+}
+
+func collectDockerTemplates(ctx context.Context, docker model.Graph, templates []dockerTemplate,
+	issues model.DockerTemplateIssues, unavailable bool,
+) (model.Graph, error) {
 	when := time.Now().UTC().Format(time.RFC3339Nano)
 	coverage := model.Coverage{Source: dockerTemplateSource, Status: "complete", Detail: "Saved Unraid Docker paths, published port settings, and network assignments."}
 	g := model.Graph{SchemaVersion: "1.0", CollectedAt: when, Origin: dockerTemplateSource}
@@ -260,11 +269,27 @@ func collectDockerTemplates(ctx context.Context, docker model.Graph, templates [
 		id := model.StableID("docker-template", t.name)
 		attrs := map[string]string{}
 		nodes[id] = model.Node{ID: id, Kind: "docker_template", Name: t.name, Attributes: attrs}
+		var reasons []string
+		if t.invalidPaths {
+			reasons = append(reasons, model.DockerTemplatePathsInvalid)
+		}
+		if t.invalidPorts {
+			reasons = append(reasons, model.DockerTemplatePortsInvalid)
+		}
+		if t.invalidNetwork {
+			reasons = append(reasons, model.DockerTemplateNetworkInvalid)
+		}
+		duplicate := templatesByName[strings.ToLower(t.name)] > 1
+		if duplicate {
+			reasons = append(reasons, model.DockerTemplateDuplicateName)
+		}
+		if len(reasons) > 0 {
+			issues = append(issues, dockerTemplateIssue(t.file, reasons...))
+		}
 		candidates := installedByName[strings.ToLower(t.name)]
 		switch {
-		case templatesByName[strings.ToLower(t.name)] > 1:
+		case duplicate:
 			attrs["template_status"] = "ambiguous"
-			partial = true
 			continue
 		case len(candidates) > 1 || len(candidates) == 1 && candidates[0].Name != t.name:
 			attrs["template_status"] = "ambiguous"
@@ -287,7 +312,6 @@ func collectDockerTemplates(ctx context.Context, docker model.Graph, templates [
 			raw, _ := json.Marshal(t.ports)
 			attrs["ports_configured"] = string(raw)
 		}
-		partial = partial || t.invalidPaths || t.invalidPorts || t.invalidNetwork
 		add := func(target model.Node, detail string) {
 			nodes[target.ID] = target
 			g.Edges = append(g.Edges, model.Edge{
@@ -314,8 +338,9 @@ func collectDockerTemplates(ctx context.Context, docker model.Graph, templates [
 	switch {
 	case unavailable:
 		coverage.Status, coverage.Detail = "unavailable", "Saved Docker templates could not be read."
-	case partial:
+	case len(issues) > 0:
 		coverage.Status, coverage.Detail = "partial", "Some saved Docker templates or settings could not be verified."
+		coverage.TemplateIssues = &issues
 	}
 	g.Coverage = []model.Coverage{coverage}
 	g.Normalize()

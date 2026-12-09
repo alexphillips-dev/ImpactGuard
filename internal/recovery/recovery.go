@@ -183,7 +183,7 @@ func Build(graph model.Graph, report analysis.Report, catalog Catalog, now time.
 	plan := Plan{
 		ScopeID: scopeID, Selected: selected, CollectedAt: graph.CollectedAt, Scenario: report.Scenario,
 		Readiness: readiness, Basis: basis, Order: []string{}, Unresolved: []string{},
-		Prerequisites: []string{}, Coverage: append([]model.Coverage{}, graph.Coverage...),
+		Prerequisites: []string{}, Coverage: model.ReportCoverage(graph.Coverage),
 		Checks: []string{
 			"Capture current workload, storage, and network mappings and retain a rollback copy.",
 			"Confirm the selected component and all physical backing paths in Unraid.",

@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026.12.09.09 — Restore Unraid storage coverage
+
+Read Unraid’s live disk and share inventory through its native runtime directory. Diagnostics identify storage paths and saved Docker templates that need attention. An intentionally disabled VM Manager has a distinct coverage status. See the [release notes](docs/releases/2026.12.09.09.md).
+
 ## 2026.12.09.08 — Align relationship evidence in PDFs
 
 Dependency Map and Planner PDFs keep each relationship, evidence entry, and observation time on the same row. See the [release notes](docs/releases/2026.12.09.08.md).

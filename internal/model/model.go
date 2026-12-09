@@ -48,12 +48,13 @@ func (e Edge) key() edgeKey {
 }
 
 type Coverage struct {
-	Source     string `json:"source"`
-	Status     string `json:"status"` // complete | partial | unavailable | demo
-	Detail     string `json:"detail,omitempty"`
-	Reason     string `json:"reason,omitempty"`
-	ObservedAt string `json:"observed_at,omitempty"`
-	Stale      bool   `json:"stale,omitempty"`
+	Source         string                `json:"source"`
+	Status         string                `json:"status"` // complete | partial | unavailable | demo
+	Detail         string                `json:"detail,omitempty"`
+	Reason         string                `json:"reason,omitempty"`
+	ObservedAt     string                `json:"observed_at,omitempty"`
+	Stale          bool                  `json:"stale,omitempty"`
+	TemplateIssues *DockerTemplateIssues `json:"template_issues,omitempty"`
 }
 
 // KnownCoverageReason identifies fixed diagnostic categories that are safe to
@@ -135,6 +136,9 @@ func (g Graph) Validate() error {
 		}
 		if !KnownCoverageReason(c.Reason) {
 			return fmt.Errorf("coverage[%d] has an invalid reason", i)
+		}
+		if c.TemplateIssues != nil && (c.Source != "docker-templates" || c.Status != "partial" || !c.TemplateIssues.valid()) {
+			return fmt.Errorf("coverage[%d] has invalid Docker template findings", i)
 		}
 		if c.ObservedAt != "" {
 			if _, err := time.Parse(time.RFC3339, c.ObservedAt); err != nil {

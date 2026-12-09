@@ -18,7 +18,44 @@
     "node": {"type": "object", "additionalProperties": false, "required": ["id","kind","name"], "properties": {"id": {"type":"string","minLength":1,"maxLength":256}, "kind": {"type":"string","minLength":1}, "name": {"type":"string","minLength":1}, "criticality": {"enum":["high","normal","low", ""]}, "attributes": {"type":"object", "additionalProperties":{"type":"string"}}}},
     "evidence": {"type": "object", "additionalProperties": false, "required": ["source","detail"], "properties": {"source":{"type":"string","minLength":1}, "detail":{"type":"string","minLength":1}, "observed_at":{"type":"string","format":"date-time"}}},
     "edge": {"type":"object", "additionalProperties":false, "required":["from","to","relation","confidence","evidence"],"properties":{"from":{"type":"string","minLength":1},"to":{"type":"string","minLength":1},"relation":{"type":"string","minLength":1},"confidence":{"enum":["observed","inferred"]},"evidence":{"type":"array","minItems":1,"items":{"$ref":"#/$defs/evidence"}}}},
-    "coverage": {"type":"object","additionalProperties":false,"required":["source","status"],"properties":{"source":{"type":"string","minLength":1},"status":{"enum":["complete","partial","unavailable","demo"]},"detail":{"type":"string"},"observed_at":{"type":"string","format":"date-time"},"stale":{"type":"boolean"},"reason":{"$ref":"#/$defs/coverageReason"}}},
+    "coverage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["source", "status"],
+      "properties": {
+        "source": {"type": "string", "minLength": 1},
+        "status": {"enum": ["complete", "partial", "unavailable", "demo"]},
+        "detail": {"type": "string"},
+        "observed_at": {"type": "string", "format": "date-time"},
+        "stale": {"type": "boolean"},
+        "reason": {"$ref": "#/$defs/coverageReason"},
+        "template_issues": {"type": "array", "minItems": 1, "maxItems": 501, "items": {"$ref": "#/$defs/dockerTemplateIssue"}}
+      },
+      "allOf": [{
+        "if": {"required": ["template_issues"]},
+        "then": {"properties": {"source": {"const": "docker-templates"}, "status": {"const": "partial"}}}
+      }]
+    },
+    "dockerTemplateIssue": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["reasons"],
+      "properties": {
+        "file": {"type": "string", "maxLength": 255, "pattern": "^my-[^/\\\\\\u0000-\\u001F\\u007F]*\\.xml$"},
+        "reasons": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 10,
+          "uniqueItems": true,
+          "items": {"enum": [
+            "docker_template_entry_type", "docker_template_too_large", "docker_template_read_failed",
+            "docker_template_changed", "docker_template_xml_invalid", "docker_template_duplicate_name",
+            "docker_template_paths_invalid", "docker_template_ports_invalid", "docker_template_network_invalid",
+            "docker_template_scan_limit"
+          ]}
+        }
+      }
+    },
     "coverageReason": {
       "enum": [
         "mountinfo_open_failed", "mountinfo_access_denied", "mountinfo_read_failed", "mountinfo_too_large",

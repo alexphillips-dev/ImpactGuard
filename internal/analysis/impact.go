@@ -182,7 +182,7 @@ func analyze(g model.Graph, selectedID, scenario string, coverage map[string]mod
 
 	report := Report{
 		Selected: selected, Scenario: scenario, Assessment: definition.Assessment,
-		Coverage: append([]model.Coverage{}, g.Coverage...),
+		Coverage: model.ReportCoverage(g.Coverage),
 		ByKind:   make(map[string]int), Impacts: make([]Impacted, 0, min(len(ordered), maxDetailedImpacts)),
 		DetailsLimited: len(ordered) > maxDetailedImpacts,
 		Disclaimer:     "Evidence-backed configuration dependencies do not guarantee an outage. Impact is a scenario estimate, not a command to change the system.",
@@ -203,7 +203,7 @@ func analyze(g model.Graph, selectedID, scenario string, coverage map[string]mod
 	}
 
 	checks := preflight(g, coverage, nodes, selected, scenario, found, unclassified)
-	report.Findings, report.CoverageState, report.CoverageLimits = checks.findings, checks.coverageState, checks.coverageLimits
+	report.Findings, report.CoverageState, report.CoverageLimits = checks.findings, checks.coverageState, model.ReportCoverage(checks.coverageLimits)
 	report.RelevantCoverage = checks.relevantCoverage
 	for _, warning := range g.Warnings {
 		if warning != model.VirtualShareBackingWarning || checks.virtualShare {

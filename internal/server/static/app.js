@@ -8,6 +8,8 @@ import {createSnapshotComparison} from './comparison.js';
 import {createResultFilters} from './result-filters.js';
 import {msg, number, p, t} from './i18n.js';
 import {watchNativeActivity} from './native-activity.js';
+import {createStorageCoverageDetails} from './storage-coverage-details.js';
+import {createDockerTemplateIssues} from './docker-template-issues.js';
 
 const historyCopyWarning = msg('Inventory refreshed. The history copy could not be saved.');
 const savedTemplatePrompt = msg('Saved templates are available for configuration review.');
@@ -34,6 +36,8 @@ let refreshNoticeTimer;
 const diagnostics = createDiagnostics(root, async (route, signal) => {
   return (await fetchJSON(apiURL(route), {signal}, route)).value;
 });
+const showStorageCoverageDetails = createStorageCoverageDetails(root);
+const showDockerTemplateIssues = createDockerTemplateIssues(root);
 const {detail} = diagnostics;
 const containerIconURL = root.dataset.apiGateway ? name => apiURL('container-icon', {name}) : null;
 const planner = createPlanner(root, {
@@ -245,6 +249,8 @@ function installGraph(graph, status, snapshotID) {
   showRefreshNotice('');
   dependencyMap.setSnapshot(graph, state.index, facts);
   planner.setLatest(graph, state.index, facts);
+  showStorageCoverageDetails(graph, state.index, facts);
+  showDockerTemplateIssues(graph.coverage);
 
   const kindBefore = elements.kind.value;
   const kinds = [...new Set(graph.nodes.map(node => node.kind))].sort();

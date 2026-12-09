@@ -16,7 +16,7 @@ import (
 )
 
 const (
-	unraidSMARTDirectory = "/var/local/emhttp/smart/"
+	unraidSMARTDirectory = unraidStateDirectory + "/smart/"
 	maxNativeHealthData  = 128 << 10
 	maxNativePools       = 32
 	maxNativeDisks       = 256

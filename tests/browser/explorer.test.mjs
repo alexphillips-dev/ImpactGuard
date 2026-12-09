@@ -200,6 +200,7 @@ const browserAssets = new Set([
   '/native-activity.js', '/aurora-heading.js', '/workspace-pdf.js', '/pdf-content.js', '/pdf-diagram.js', '/pdf-format.js',
   '/pdf-brief.js', '/pdf-graph.js', '/pdf-privacy.js',
   '/diagnostics-browser.js', '/diagnostics-inventory.js', '/diagnostics-runtime.js',
+  '/storage-coverage-details.js', '/docker-template-issues.js',
 ]);
 const nativeShieldPath = '/plugins/impactguard/images/impactguard.png';
 const localeManifest = JSON.parse(await readFile(new URL('locales/manifest.json', assets), 'utf8'));
@@ -1380,6 +1381,11 @@ test('impact explorer works with Chromium and the native gateway contract', {tim
   let diagnosticReads = 0;
   let coverageMode = 'available';
   const detail = 'Fixture local collector detail <b>unescaped text</b>';
+  const privatePath = {id: 'storage-path:local-coverage', kind: 'storage_path', name: '/mnt/user/<img>private-path-fixture',
+    attributes: {storage_resolution: 'virtual_share', storage_share_backing_reason: 'multiple_locations'}};
+  const privateTemplate = 'my-private-template-fixture.xml';
+  const templateCoverage = {source: 'docker-templates', status: 'partial',
+    template_issues: [{file: privateTemplate, reasons: ['docker_template_xml_invalid']}]};
   let failGraph = false;
   let noSavedGraph = false;
   let captureExpired = false;
@@ -1393,7 +1399,8 @@ test('impact explorer works with Chromium and the native gateway contract', {tim
         if (route === 'graph') {
           if (failGraph) return json(response, {error: diagnosticsSecret}, 503);
           if (noSavedGraph) return json(response, {...initialGraph, origin: 'unavailable', nodes: [], edges: []});
-          const graph = additionalComponent ? {...initialGraph, nodes: [...initialGraph.nodes, additionalComponent]} : initialGraph;
+          const graph = {...initialGraph, nodes: [...initialGraph.nodes, privatePath, ...(additionalComponent ? [additionalComponent] : [])],
+            coverage: [...coverage, templateCoverage]};
           return json(response, graph, 200, {'X-ImpactGuard-Snapshot-ID': snapshotID});
         }
         if (route === 'status') {
@@ -1497,7 +1504,8 @@ test('impact explorer works with Chromium and the native gateway contract', {tim
             coverage: diagnosticSummary.coverage.map(row => row.source === 'libvirt'
               ? {...row, reason: 'vm_service_unreachable'} : row),
           };
-          return json(response, summary);
+          return json(response, {...summary, coverage: [...summary.coverage, {source: 'docker-templates', status: 'partial',
+            source_findings: {docker_template_xml_invalid: 1}, template_issues: templateCoverage.template_issues}]});
         }
       }
       if (url.pathname === '/api/v1/graph') {
@@ -1630,7 +1638,15 @@ test('impact explorer works with Chromium and the native gateway contract', {tim
   assert.match(await state("document.querySelector('#coverage-status').textContent"), /incomplete/i);
   assert.match(await state("document.querySelector('#snapshot-freshness').textContent"), /Fresh capture · Partial coverage · Captured/);
   assert.match(await state("document.querySelector('#coverage-list').textContent"), /Docker.*partial.*stale/);
-  assert.match(await state("document.querySelector('#coverage-list').textContent"), /VM Manager disabled/);
+  assert.equal(await state("document.querySelector('#coverage-list [data-state=disabled]').textContent"), 'Disabled');
+  assert.match(await state("document.querySelector('#coverage-list').textContent"), /Stored VM definitions could not be checked/);
+  assert.equal(await state("document.querySelector('#diagnostic-storage-path-details').hidden"), false);
+  await evaluate("document.querySelector('#diagnostic-storage-path-details summary').click()");
+  await waitFor("document.querySelector('#diagnostic-storage-path-details ul').textContent.includes('private-path-fixture')",
+    'Diagnostics did not show the private storage path');
+  assert.match(await state("document.querySelector('#diagnostic-storage-path-details ul').textContent"), /multiple storage locations/);
+  assert.equal(await state("document.querySelector('#diagnostic-storage-path-details ul img')"), null);
+  assert.match(await state("document.querySelector('#diagnostic-docker-template-issues').textContent"), /my-private-template-fixture\.xml/);
   assert.equal(await state(`document.querySelector('#coverage-list').textContent.includes(${JSON.stringify(detail)})`), true);
   assert.equal(await state("document.querySelector('#coverage-list b')"), null);
   assert.match(await state("document.querySelector('#coverage-list small').textContent"), /Last observed/);
@@ -1686,6 +1702,9 @@ test('impact explorer works with Chromium and the native gateway contract', {tim
   assert.equal(support.server.inventory.evidence_sources.operator_dependencies, 1);
   assert.equal(support.server.inventory.storage_possible_backing, 1);
   assert.equal(support.server.inventory.storage_multiple_backing, 1);
+  assert.deepEqual(support.server.coverage.find(row => row.source === 'docker-templates').source_findings,
+    {docker_template_xml_invalid: 1});
+  assert.doesNotMatch(supportText, /private-path-fixture|private-template-fixture/);
   assert.deepEqual(support.server.inventory.docker_template_status, {different: 1});
   assert.deepEqual(support.server.inventory.storage_mount_kind, {smb: 2});
   assert.deepEqual(support.server.inventory.storage_unresolved_reasons, {outside_managed_storage: 2, mount_scope_uncertain: 1});
@@ -1955,17 +1974,17 @@ test('impact explorer works with Chromium and the native gateway contract', {tim
   refreshStatus = 429;
   await cdp('Page.navigate', {url: `${address}/ImpactGuard?visit=limited`});
   await waitFor("document.querySelector('#refresh-status').textContent.includes('Showing the latest saved capture')", 'Rate-limited startup did not fall back to saved inventory');
-  assert.equal(await state("document.querySelector('#node-count').textContent"), '2');
+  assert.equal(await state("document.querySelector('#node-count').textContent"), '3');
   assert.equal(await state("document.querySelector('#refresh').disabled"), false);
   await waitFor("document.querySelector('#refresh-status').hidden", 'The rate-limit notice stayed visible after the retry window');
   assert.equal(refreshRequests, 3, 'Rate-limited startup retried the capture');
-  assert.equal(await state("document.querySelector('#node-count').textContent"), '2', 'Dismissing the notice dropped the saved inventory');
+  assert.equal(await state("document.querySelector('#node-count').textContent"), '3', 'Dismissing the notice dropped the saved inventory');
   snapshotID = 'd'.repeat(64);
   additionalComponent = {id: 'network:later', kind: 'network', name: 'Another session’s new network'};
   await evaluate("document.querySelector('#refresh').click()");
   await until(() => refreshRequests === 4, 'Manual capture could not be requested after rate limiting');
   await waitFor("!document.querySelector('#refresh').disabled", 'Refresh did not finish after rate-limit response');
-  assert.equal(await state("document.querySelector('#node-count').textContent"), '3', 'Manual rate limit kept the earlier saved capture');
+  assert.equal(await state("document.querySelector('#node-count').textContent"), '4', 'Manual rate limit kept the earlier saved capture');
   assert.match(await state("document.querySelector('#refresh-status').textContent"), /Showing the latest saved capture/);
   assert.equal(await state("document.querySelector('#selected-badge').textContent"), first.name);
 
@@ -1977,7 +1996,7 @@ test('impact explorer works with Chromium and the native gateway contract', {tim
     await until(() => refreshRequests === expectedRequests, 'Saved-capture reload was not requested');
     await waitFor("!document.querySelector('#refresh').disabled", 'Saved-capture reload did not finish');
     assert.match(await state("document.querySelector('#refresh-status').textContent"), /Showing the previously loaded data/);
-    assert.equal(await state("document.querySelector('#node-count').textContent"), '3');
+    assert.equal(await state("document.querySelector('#node-count').textContent"), '4');
     assert.equal(await state("document.querySelector('#selected-badge').textContent"), first.name);
   }
   await delay(2_100);
