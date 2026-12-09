@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"path"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -44,6 +45,12 @@ type storagePathReaders struct {
 // a supported local mount root.
 func CollectStorage(ctx context.Context, paths []model.Node) (model.Graph, error) {
 	return collectStorageWithReaders(ctx, paths, readStorageState, nativeStoragePathReaders, storageVerificationReaders, nativeStorageHealth)
+}
+
+// CollectStorageWithPathRecheck reserves a larger metadata budget for one
+// already captured path. Other paths retain their ordinary collection budget.
+func CollectStorageWithPathRecheck(ctx context.Context, paths []model.Node, id string) (model.Graph, error) {
+	return collectStorageWithPathRecheck(ctx, paths, id, readStorageState, nativeStoragePathReaders, storageVerificationReaders, nativeStorageHealth)
 }
 
 func readStorageState(ctx context.Context, name string) ([]byte, error) {
@@ -94,6 +101,20 @@ type storagePathResult struct {
 func collectStorageWithReaders(ctx context.Context, paths []model.Node, read storageRead, readers storagePathReaders,
 	verification storageFileReaders, health storageHealthReaders,
 ) (model.Graph, error) {
+	return collectStorageWithPathRecheck(ctx, paths, "", read, readers, verification, health)
+}
+
+func collectStorageWithPathRecheck(ctx context.Context, paths []model.Node, priority string, read storageRead, readers storagePathReaders,
+	verification storageFileReaders, health storageHealthReaders,
+) (model.Graph, error) {
+	if priority != "" {
+		if i := slices.IndexFunc(paths, func(node model.Node) bool { return node.ID == priority }); i > 0 {
+			paths = slices.Clone(paths)
+			selected := paths[i]
+			copy(paths[1:i+1], paths[:i])
+			paths[0] = selected
+		}
+	}
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	g := model.Graph{SchemaVersion: "1.0", CollectedAt: now, Origin: "unraid-storage"}
 	nodes := map[string]model.Node{}
@@ -206,11 +227,10 @@ func collectStorageWithReaders(ctx context.Context, paths []model.Node, read sto
 					coverage.Detail = "The storage path inspection limit was reached."
 				}
 				links = append(links, backing...)
-				for _, candidate := range backing {
-					if candidate.target.Kind == "pool" {
-						verificationPaths = append(verificationPaths, p.ID)
-						break
-					}
+				if p.ID == priority || slices.ContainsFunc(backing, func(candidate storagePathResult) bool {
+					return candidate.target.Kind == "pool"
+				}) {
+					verificationPaths = append(verificationPaths, p.ID)
 				}
 			}
 		}
@@ -254,7 +274,7 @@ func collectStorageWithReaders(ctx context.Context, paths []model.Node, read sto
 	if virtual > 0 {
 		g.Warnings = append(g.Warnings, model.VirtualShareBackingWarning)
 	}
-	verifyStorageFiles(ctx, &g, verificationPaths, nodes, volumes, mounts, mountReason, read, verification)
+	verifyStorageFiles(ctx, &g, verificationPaths, nodes, volumes, mounts, mountReason, read, verification, priority)
 	if disksWarning == "" {
 		enrichStorageHealth(ctx, &g, nodes, volumes, disks, mounts, mountReason, read, health)
 	}

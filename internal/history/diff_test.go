@@ -208,6 +208,31 @@ func TestDiffVerifiesLegacyMembershipAgainstCurrentPoolEvidence(t *testing.T) {
 	}
 }
 
+func TestDiffOmitsTransientPlannerFaultModel(t *testing.T) {
+	snapshot := func(at string, proof bool) model.Graph {
+		attributes := map[string]string{"storage_health": "healthy"}
+		if proof {
+			attributes[model.StoragePoolFaultModelAttribute] = model.PoolFaultModel{
+				Version: model.PoolFaultModelVersion, ObservedAt: at,
+				Groups: []model.PoolFaultGroup{{Members: []string{"slot"}, Exact: true}},
+			}.Encode()
+		}
+		return model.Graph{SchemaVersion: "1.0", Origin: "unraid-host", CollectedAt: at,
+			Nodes:    []model.Node{{ID: "cache", Kind: "pool", Name: "cache", Attributes: attributes}},
+			Coverage: []model.Coverage{{Source: "unraid-storage", Status: "complete", ObservedAt: at}},
+		}
+	}
+	first := snapshot("2026-12-09T14:00:00Z", true)
+	for _, second := range []model.Graph{snapshot("2026-12-09T14:01:00Z", true), snapshot("2026-12-09T14:01:00Z", false)} {
+		if report := requireDiff(t, first, second); len(report.Resources) != 0 || len(report.Dependencies) != 0 {
+			t.Fatalf("runtime topology observations appeared as configuration changes: %+v", report)
+		}
+	}
+	if first.Nodes[0].Attributes[model.StoragePoolFaultModelAttribute] == "" {
+		t.Fatal("configuration diff changed the underlying captured fault model")
+	}
+}
+
 func TestDiffUsesCurrentDockerCoverageForSurvivingContainerEdges(t *testing.T) {
 	for _, tc := range []struct {
 		name    string

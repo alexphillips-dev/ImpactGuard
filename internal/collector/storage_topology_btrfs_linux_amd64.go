@@ -130,7 +130,7 @@ func inspectBtrfsTopology(ctx context.Context, ioctl func(uintptr, unsafe.Pointe
 	if ctx.Err() != nil || ioctl(btrfsSpaceInfoRequest, unsafe.Pointer(&spaces)) != nil || spaces.Total > btrfsMaxSpaces {
 		return result, true
 	}
-	profile, redundantMinimum := btrfsProfiles(spaces.Spaces[:spaces.Total])
+	profile, redundantMinimum, toleratedLosses := btrfsProfiles(spaces.Spaces[:spaces.Total])
 	result.profile = profile
 	if unstable || result.health == "degraded" {
 		return result, true
@@ -145,17 +145,37 @@ func inspectBtrfsTopology(ctx context.Context, ioctl func(uintptr, unsafe.Pointe
 			return result, true
 		}
 	}
+	// Replacement can start while reading the profile and counters. Recheck
+	// the filesystem identity and the reserved replacement target before
+	// claiming that the observed members represent the steady-state layout.
+	var after btrfsFSInfo
+	target := btrfsDevInfo{ID: btrfsReplaceTarget}
+	if ctx.Err() != nil || ioctl(btrfsFSInfoRequest, unsafe.Pointer(&after)) != nil ||
+		after.FSID != info.FSID || after.Devices != info.Devices || after.MaxID != info.MaxID {
+		result.membershipUnverified = true
+		return result, true
+	}
+	if err := ioctl(btrfsDevInfoRequest, unsafe.Pointer(&target)); !errors.Is(err, syscall.ENODEV) && !errors.Is(err, syscall.ENOENT) {
+		result.membershipUnverified = true
+		return result, true
+	}
 	result.health = "healthy"
+	replicated := redundantMinimum > 0 && result.expected >= redundantMinimum
+	if replicated || result.expected == 1 {
+		// These profiles guarantee cross-device copies or one-device survival
+		// for RAID10. Beyond that bound, the ioctl exposes no chunk placement.
+		result.faultGroups = []poolFaultGroup{{toleratedLosses: toleratedLosses, exact: toleratedLosses == len(devices)-1}}
+	}
 	for i := range result.members {
 		result.members[i].health = "healthy"
-		if redundantMinimum > 0 && result.expected >= redundantMinimum {
+		if replicated {
 			result.members[i].outcome = "available"
 		}
 	}
 	return result, true
 }
 
-func btrfsProfiles(spaces []btrfsSpaceInfo) (string, int) {
+func btrfsProfiles(spaces []btrfsSpaceInfo) (string, int, int) {
 	const (
 		data = 1 << iota
 		system
@@ -173,7 +193,7 @@ func btrfsProfiles(spaces []btrfsSpaceInfo) (string, int) {
 	)
 	var seen uint64
 	var profiles []string
-	replicated, minimum := true, 2
+	minimum, toleratedLosses := 2, 3
 	for _, row := range spaces {
 		if row.Flags == reserve {
 			continue
@@ -182,38 +202,40 @@ func btrfsProfiles(spaces []btrfsSpaceInfo) (string, int) {
 		case data, system, metadata, data | metadata:
 			seen |= row.Flags & classes
 		default:
-			return "unknown", 0
+			return "unknown", 0, 0
 		}
 		var profile string
+		var losses int
 		switch row.Flags &^ classes {
 		case raid1:
-			profile = "raid1"
+			profile, losses = "raid1", 1
 		case raid1c3:
-			profile, minimum = "raid1c3", max(minimum, 3)
+			profile, losses, minimum = "raid1c3", 2, max(minimum, 3)
 		case raid1c4:
-			profile, minimum = "raid1c4", max(minimum, 4)
+			profile, losses, minimum = "raid1c4", 3, max(minimum, 4)
 		case raid10:
-			profile, minimum = "raid10", max(minimum, 4)
+			profile, losses, minimum = "raid10", 1, max(minimum, 4)
 		case 0:
-			profile, replicated = "single", false
+			profile = "single"
 		case dup:
-			profile, replicated = "dup", false
+			profile = "dup"
 		case raid0:
-			profile, replicated = "raid0", false
+			profile = "raid0"
 		case raid5:
-			profile, replicated = "raid5", false
+			profile = "raid5"
 		case raid6:
-			profile, replicated = "raid6", false
+			profile = "raid6"
 		default:
-			return "unknown", 0
+			return "unknown", 0, 0
 		}
 		profiles = append(profiles, profile)
+		toleratedLosses = min(toleratedLosses, losses)
 	}
 	if seen != classes {
-		return "unknown", 0
+		return "unknown", 0, 0
 	}
-	if !replicated {
+	if toleratedLosses == 0 {
 		minimum = 0
 	}
-	return summarizeProfiles(profiles), minimum
+	return summarizeProfiles(profiles), minimum, toleratedLosses
 }

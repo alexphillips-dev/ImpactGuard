@@ -177,6 +177,54 @@ func TestCollectStorageVerifiesMixedShareFiles(t *testing.T) {
 	}
 }
 
+func TestStoragePathRecheckScansRequestedPathFirstWithExpandedBound(t *testing.T) {
+	const root = "/mnt/user/appdata/"
+	const selected = root + "selected"
+	const other = root + "other"
+	directory, file, _ := verificationFixtureMetadata(t)
+	names := make([]string, 256)
+	for i := range names {
+		names[i] = fmt.Sprintf("file-%d", i)
+	}
+	var opens []string
+	readers := storageFileReaders{
+		stat: func(name, _ string) (fs.FileInfo, error) {
+			if name == selected || name == other {
+				return directory, nil
+			}
+			return file, nil
+		},
+		locations: func(string, string) (string, error) { return "cache_apps", nil },
+		directory: func(name, _ string) (storageDirectory, error) {
+			opens = append(opens, name)
+			return &verificationDirectory{names: names}, nil
+		},
+	}
+	paths := []model.Node{
+		{ID: "a-other", Name: other, Kind: "storage_path"},
+		{ID: "z-chosen", Name: selected, Kind: "storage_path"},
+	}
+	g, err := collectStorageWithPathRecheck(context.Background(), paths, "z-chosen",
+		fixtureStorageReader(storageTestDisks, storageTestShares, verificationFixtureMounts),
+		fixtureStoragePaths(func(string) (fs.FileInfo, error) { return directory, nil }, nil,
+			func(string) (string, error) { return "cache_apps", nil }), readers, storageHealthReaders{})
+	if err != nil || !slices.Equal(opens, []string{selected, other}) || paths[0].Name != other {
+		t.Fatalf("recheck did not prioritize only its selected path: opens=%v err=%v", opens, err)
+	}
+	checks := map[string]model.StorageFileVerification{}
+	for _, node := range g.Nodes {
+		if proof, ok := model.DecodeStorageFileVerification(node.Attributes[model.StorageFileVerificationAttribute]); ok {
+			checks[node.ID] = proof
+		}
+	}
+	if proof := checks["z-chosen"]; proof.Verified != len(names) || !proof.Complete || proof.ObservedAt != g.CollectedAt {
+		t.Fatalf("selected path lacks expanded proof: %+v", proof)
+	}
+	if proof := checks["a-other"]; proof.Verified != maxStorageEntriesPerPath-1 || proof.Complete || proof.ObservedAt != g.CollectedAt {
+		t.Fatalf("other path should receive an ordinary fresh scan: %+v", proof)
+	}
+}
+
 func TestStorageVerificationVisitsNestedFilesWithinWideDirectoryBudget(t *testing.T) {
 	const root = "/mnt/user/appdata/example"
 	directory, file, _ := verificationFixtureMetadata(t)

@@ -226,9 +226,9 @@ function reportWarnings(entries) {
   return warnings;
 }
 
-function preflightSection(report, names) {
+export function preflightSection(report, names, headingID = 'impact-preflight-heading') {
   const findings = report.findings ?? [];
-  const preflight = impactSection('impact-preflight-heading', p('Preflight checks ({count} finding)', 'Preflight checks ({count} findings)', findings.length));
+  const preflight = impactSection(headingID, p('Preflight checks ({count} finding)', 'Preflight checks ({count} findings)', findings.length));
   if (report.assessment?.manual_checks?.length) {
     const checks = element('ul');
     for (const item of report.assessment.manual_checks) checks.append(element('li', backendText(item)));

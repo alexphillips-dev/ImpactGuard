@@ -50,18 +50,26 @@ func TestNativeBtrfsTopologyUsesOnlyCurrentMembershipProfilesAndCounters(t *test
 		{"missing member", 2, profiles, "missing", "", "degraded", "raid1", "", false},
 		{"one device with incomplete health", 1, nil, "missing", "", "unknown", "unknown", "unavailable", false},
 		{"replacement in flight", 2, profiles, "replace", "", "unknown", "raid1", "", true},
+		{"replacement starts while probing", 2, profiles, "late replace", "", "unknown", "raid1", "", true},
 		{"seed device", 2, profiles, "seed", "", "unknown", "raid1", "", true},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			fsid := [16]byte{1}
+			replaceLookups := 0
 			result, ok := inspectBtrfsTopology(context.Background(), func(request uintptr, value unsafe.Pointer) error {
 				switch request {
 				case btrfsFSInfoRequest:
 					*(*btrfsFSInfo)(value) = btrfsFSInfo{Devices: tc.count, MaxID: 2, FSID: fsid}
 				case btrfsDevInfoRequest:
 					device := (*btrfsDevInfo)(value)
-					if device.ID == 0 && tc.deviceState != "replace" || device.ID == 2 && tc.deviceState == "missing" {
+					if device.ID == 0 {
+						replaceLookups++
+						if tc.deviceState != "replace" && !(tc.deviceState == "late replace" && replaceLookups > 1) {
+							return syscall.ENODEV
+						}
+					}
+					if device.ID == 2 && tc.deviceState == "missing" {
 						return syscall.ENODEV
 					}
 					device.FSID, device.Size = fsid, 1
@@ -97,6 +105,48 @@ func TestNativeBtrfsTopologyUsesOnlyCurrentMembershipProfilesAndCounters(t *test
 			if !ok || result.health != tc.health || result.profile != tc.profile || result.members[0].outcome != tc.outcome ||
 				result.membershipUnverified != tc.unverified {
 				t.Fatalf("unexpected Btrfs topology: %+v", result)
+			}
+			if tc.name == "all mirrored" {
+				if len(result.faultGroups) != 1 || !result.faultGroups[0].exact || result.faultGroups[0].toleratedLosses != 1 {
+					t.Fatalf("two-device Btrfs mirror did not retain an exact forecast: %+v", result)
+				}
+			} else if len(result.faultGroups) != 0 {
+				t.Fatalf("unexpected fault model for incomplete or unstable evidence: %+v", result)
+			}
+		})
+	}
+}
+
+func TestBtrfsProfileToleranceUsesTheWeakestDataAndMetadataCopyCount(t *testing.T) {
+	const (
+		data     = 1 << 0
+		system   = 1 << 1
+		metadata = 1 << 2
+		raid1    = 1 << 4
+		raid10   = 1 << 6
+		raid1c3  = 1 << 9
+		raid1c4  = 1 << 10
+	)
+	for _, test := range []struct {
+		name            string
+		flags           []uint64
+		minimum, losses int
+	}{
+		{"three copies", []uint64{data | raid1c3, system | raid1c3, metadata | raid1c3}, 3, 2},
+		{"two-copy minimum", []uint64{data | raid1c4, system | raid1c4, metadata | raid1}, 4, 1},
+		{"four copies", []uint64{data | metadata | raid1c4, system | raid1c4}, 4, 3},
+		{"RAID10 only assures one failure", []uint64{data | raid10, system | raid10, metadata | raid10}, 4, 1},
+		{"migration still has single-copy data", []uint64{data, data | raid1c3, system | raid1c3, metadata | raid1c3}, 0, 0},
+		{"system profile missing", []uint64{data | raid1c3, metadata | raid1c3}, 0, 0},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			var spaces []btrfsSpaceInfo
+			for _, flags := range test.flags {
+				spaces = append(spaces, btrfsSpaceInfo{Flags: flags})
+			}
+			_, minimum, losses := btrfsProfiles(spaces)
+			if minimum != test.minimum || losses != test.losses {
+				t.Fatalf("wrong loss tolerance: need %d members, tolerate %d losses", minimum, losses)
 			}
 		})
 	}

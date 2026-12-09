@@ -1,0 +1,448 @@
+package analysis
+
+import (
+	"cmp"
+	"errors"
+	"slices"
+	"time"
+
+	"github.com/alexphillips-dev/ImpactGuard/internal/model"
+)
+
+const MaxPlannerSteps = 8
+
+type PlannerStep struct {
+	Node   string `json:"node"`
+	Action string `json:"action"`
+}
+
+type PlannerBlocker struct {
+	ID     string `json:"id"`
+	Reason string `json:"reason"`
+}
+
+type PlannerStepSummary struct {
+	PlannerStep
+	Components        []SimulationComponent `json:"components"`
+	KeepsAccess       []SimulationComponent `json:"keeps_access,omitempty"`
+	Status            string                `json:"status"`
+	Blockers          []PlannerBlocker      `json:"blockers,omitempty"`
+	StorageAssessment string                `json:"storage_assessment,omitempty"`
+	RebuildPhase      string                `json:"rebuild_phase,omitempty"`
+}
+
+type plannerEffectKey struct {
+	step     PlannerStep
+	forecast diskForecast
+}
+
+// SimulateTimeline applies hypothetical changes in order to a pinned graph.
+// No step changes graph configuration or the snapshot. The response contains
+// compact summaries plus the complete overlay for the requested index.
+func SimulateTimeline(g model.Graph, steps []PlannerStep, selected int, now time.Time, includeStorageVerification bool) (Simulation, []PlannerStepSummary, error) {
+	if len(steps) == 0 || len(steps) > MaxPlannerSteps || selected < 0 || selected >= len(steps) {
+		return Simulation{}, nil, errors.New("invalid planner step count or index")
+	}
+	nodes := make(map[string]model.Node, len(g.Nodes))
+	for _, node := range g.Nodes {
+		nodes[node.ID] = node
+	}
+	for _, step := range steps {
+		definition, supported := simulationActions[plannerEffectAction(step.Action)]
+		if !supported || nodes[step.Node].Kind != definition.kind {
+			return Simulation{}, nil, errors.New("unsupported planner action or target")
+		}
+	}
+	prerequisites := make(map[string][]model.Edge)
+	poolMembers := make(map[string][]string)
+	for _, edge := range g.Edges {
+		if edge.Relation == "pool_member" {
+			poolMembers[edge.From] = append(poolMembers[edge.From], edge.To)
+		}
+		if allowed, _ := impactRelation(edge.Relation, "failure", "container", true); allowed &&
+			nodes[edge.From].Kind == "container" && !configuredNetworkAssignment(edge, nodes[edge.From], nodes[edge.To]) {
+			prerequisites[edge.From] = append(prerequisites[edge.From], edge)
+		}
+	}
+
+	active := make(map[string]PlannerStep)
+	cache := make(map[plannerEffectKey]Simulation)
+	var previous Simulation
+	var displayed Simulation
+	summaries := make([]PlannerStepSummary, 0, len(steps))
+	for i, step := range steps {
+		node := nodes[step.Node]
+		status, blockers := applyPlannerStep(step, node, active, previous.Components, prerequisites[step.Node], poolMembers[step.Node], nodes, g, now, includeStorageVerification)
+		forecasts := plannerForecasts(g, nodes, active, now, includeStorageVerification)
+		baseStep := PlannerStep{Node: step.Node, Action: plannerEffectAction(step.Action)}
+		base, err := plannerEffect(g, baseStep, forecasts[step.Node], cache, now, includeStorageVerification)
+		if err != nil {
+			return Simulation{}, nil, err
+		}
+		combined := base
+		if i == selected && (step.Action == "start_container" || step.Action == "restore_pool" || step.Action == "finish_rebuild") {
+			// Restarting a workload and restoring access require the captured
+			// prerequisites, while a hypothetical outage evaluates consumers.
+			combined.Report, err = AnalyzeAt(g, step.Node, "update", now)
+			if err != nil {
+				return Simulation{}, nil, err
+			}
+		}
+		combined.Action = step.Action
+		combined.Components = nil
+		combined.Relationships = nil
+		combined.StorageVerification = nil
+		combined.KeepsAccess = nil
+		combined.Explanations = nil
+		combined.StorageAssessment = ""
+		combined.StorageOutcomeUnknown = false
+		if active[step.Node].Node != "" {
+			combined.StorageAssessment = base.StorageAssessment
+			combined.StorageOutcomeUnknown = base.StorageOutcomeUnknown
+		}
+		var phase string
+		switch {
+		case step.Action == "finish_rebuild" && status == "applied":
+			phase = "rebuild_complete"
+			combined.StorageAssessment = "pool_expected_available"
+		case active[step.Node].Action == "replace_disk":
+			forecast := forecasts[step.Node]
+			phase = "replacement_pending"
+			if forecast.state == "pool_expected_available" && active[forecast.pool].Action != "offline_pool" {
+				phase = "rebuild_in_progress"
+			}
+			if step.Action == "replace_disk" && status == "applied" && phase == "replacement_pending" {
+				status = "conditional"
+				reason := "rebuild_survivability_unverified"
+				if forecast.state == "pool_expected_unavailable" || active[forecast.pool].Action == "offline_pool" {
+					reason = "rebuild_storage_unavailable"
+				}
+				blockers = []PlannerBlocker{{ID: step.Node, Reason: reason}}
+			}
+		}
+
+		err = combinePlannerEffects(&combined, g, nodes, active, forecasts, cache, now, includeStorageVerification)
+		if err != nil {
+			return Simulation{}, nil, err
+		}
+		summaries = append(summaries, PlannerStepSummary{
+			PlannerStep: step, Components: combined.Components, KeepsAccess: combined.KeepsAccess,
+			Status: status, Blockers: blockers, StorageAssessment: combined.StorageAssessment, RebuildPhase: phase,
+		})
+		if i == selected {
+			displayed = combined
+		}
+		previous = combined
+	}
+	return displayed, summaries, nil
+}
+
+func plannerEffectAction(action string) string {
+	switch action {
+	case "start_container":
+		return "stop_container"
+	case "restore_pool":
+		return "offline_pool"
+	case "replace_disk", "finish_rebuild":
+		return "fail_disk"
+	default:
+		return action
+	}
+}
+
+func applyPlannerStep(step PlannerStep, node model.Node, active map[string]PlannerStep, components []SimulationComponent, prerequisites []model.Edge, members []string, nodes map[string]model.Node, graph model.Graph, now time.Time, include bool) (string, []PlannerBlocker) {
+	blocked := func(reason string) (string, []PlannerBlocker) {
+		return "blocked", []PlannerBlocker{{ID: step.Node, Reason: reason}}
+	}
+	current := active[step.Node].Action
+	switch step.Action {
+	case "start_container":
+		if current == "remove_container" {
+			return blocked("target_removed")
+		}
+		if current != "stop_container" {
+			return blocked("nothing_to_restore")
+		}
+		if status, blockers := containerRestartBlockers(prerequisites, components, nodes, graph, now, include); len(blockers) > 0 {
+			return status, blockers
+		}
+		delete(active, step.Node)
+	case "restore_pool":
+		if current != "offline_pool" {
+			return blocked("nothing_to_restore")
+		}
+		if include && node.Attributes["storage_health"] == "unavailable" &&
+			StorageSourceObservation(graph, "unraid-storage", now).state == "current" {
+			return blocked("prerequisite_unavailable")
+		}
+		unavailable := unavailableDisks(nodes, active)
+		status := "applied"
+		var blockers []PlannerBlocker
+		for _, member := range members {
+			if !unavailable[member] {
+				continue
+			}
+			state, pool := assessPlannerPool(graph, now, include, member, unavailable)
+			if pool == step.Node && state == "pool_expected_available" {
+				continue
+			}
+			if pool == step.Node && state == "pool_expected_unavailable" {
+				status = "blocked"
+				blockers = append(blockers, PlannerBlocker{ID: member, Reason: "prerequisite_unavailable"})
+			} else {
+				if status != "blocked" {
+					status = "conditional"
+				}
+				blockers = append(blockers, PlannerBlocker{ID: member, Reason: "prerequisite_uncertain"})
+			}
+		}
+		if len(blockers) > 0 {
+			return status, sortPlannerBlockers(blockers)
+		}
+		delete(active, step.Node)
+	case "replace_disk":
+		if node.Attributes["storage_device_class"] != "pool_member" {
+			return blocked("replacement_not_pool_member")
+		}
+		if current == "replace_disk" {
+			return blocked("already_unavailable")
+		}
+		active[step.Node] = step
+	case "finish_rebuild":
+		if current != "replace_disk" {
+			return blocked("rebuild_not_started")
+		}
+		state, pool := assessPlannerPool(graph, now, include, step.Node, unavailableDisks(nodes, active))
+		if active[pool].Action == "offline_pool" || state == "pool_expected_unavailable" {
+			return blocked("rebuild_storage_unavailable")
+		}
+		if state != "pool_expected_available" {
+			return "conditional", []PlannerBlocker{{ID: step.Node, Reason: "rebuild_survivability_unverified"}}
+		}
+		delete(active, step.Node)
+	default:
+		if current == "remove_container" || current == "remove_disk" {
+			return blocked("target_removed")
+		}
+		if current == step.Action || current == "replace_disk" || current == "fail_disk" && step.Action != "remove_disk" ||
+			current == "stop_container" && step.Action != "remove_container" {
+			return blocked("already_unavailable")
+		}
+		active[step.Node] = step
+	}
+	return "applied", nil
+}
+
+func containerRestartBlockers(prerequisites []model.Edge, components []SimulationComponent, nodes map[string]model.Node, graph model.Graph, now time.Time, include bool) (string, []PlannerBlocker) {
+	states := make(map[string]string, len(components))
+	for _, component := range components {
+		states[component.ID] = component.State
+	}
+	pathCurrent := include && StorageSourceObservation(graph, "storage-path-resolution", now).state == "current"
+	status := "applied"
+	var blockers []PlannerBlocker
+	seen := make(map[PlannerBlocker]bool)
+	for _, edge := range prerequisites {
+		state := states[edge.To]
+		if peer := nodes[edge.To]; peer.Kind == "storage_path" {
+			resolution := peer.Attributes["storage_resolution"]
+			switch {
+			case pathCurrent && resolution == "missing":
+				state = "unavailable"
+			case state == "" && (resolution == "missing" || resolution == "unresolved" ||
+				graph.Origin == "unraid-host" && (resolution == "" || !pathCurrent)):
+				state = "uncertain"
+			}
+		}
+		if state == "" {
+			continue
+		}
+		reason := "prerequisite_uncertain"
+		if edge.Confidence == "observed" && (state == "unavailable" || state == "affected") {
+			status, reason = "blocked", "prerequisite_unavailable"
+		} else if status != "blocked" {
+			status = "conditional"
+		}
+		blocker := PlannerBlocker{ID: edge.To, Reason: reason}
+		if !seen[blocker] {
+			blockers = append(blockers, blocker)
+			seen[blocker] = true
+		}
+	}
+	return status, sortPlannerBlockers(blockers)
+}
+
+func sortPlannerBlockers(blockers []PlannerBlocker) []PlannerBlocker {
+	slices.SortFunc(blockers, func(a, b PlannerBlocker) int {
+		return cmp.Or(cmp.Compare(a.ID, b.ID), cmp.Compare(a.Reason, b.Reason))
+	})
+	return slices.Compact(blockers)
+}
+
+func unavailableDisks(nodes map[string]model.Node, active map[string]PlannerStep) map[string]bool {
+	result := make(map[string]bool)
+	for id := range active {
+		if nodes[id].Kind == "disk" {
+			result[id] = true
+		}
+	}
+	return result
+}
+
+func plannerForecasts(graph model.Graph, nodes map[string]model.Node, active map[string]PlannerStep, now time.Time, include bool) map[string]diskForecast {
+	unavailable := unavailableDisks(nodes, active)
+	forecasts := make(map[string]diskForecast, len(unavailable))
+	for id := range unavailable {
+		if nodes[id].Attributes["storage_device_class"] == "pool_member" {
+			state, pool := assessPlannerPool(graph, now, include, id, unavailable)
+			forecasts[id] = diskForecast{state, pool}
+		}
+	}
+	return forecasts
+}
+
+func plannerEffect(g model.Graph, step PlannerStep, disk diskForecast, cache map[plannerEffectKey]Simulation, now time.Time, include bool) (Simulation, error) {
+	key := plannerEffectKey{step, disk}
+	if result, ok := cache[key]; ok {
+		return result, nil
+	}
+	var forecast *diskForecast
+	if disk.state != "" {
+		forecast = &disk
+	}
+	result, err := simulateAt(g, step.Node, step.Action, now, include, forecast, true)
+	if err == nil {
+		cache[key] = result
+	}
+	return result, err
+}
+
+func combinePlannerEffects(result *Simulation, g model.Graph, nodes map[string]model.Node, active map[string]PlannerStep, forecasts map[string]diskForecast, cache map[plannerEffectKey]Simulation, now time.Time, include bool) error {
+	components := make(map[string]string)
+	relationships := make(map[Hop]string)
+	explanations := make(map[string]SimulationExplanation)
+	proofs := make(map[string]PoolPathVerification)
+	kept := make(map[string]bool)
+	seenLostPools := make(map[string]bool)
+	unknownDiskOutcome := false
+	ids := make([]string, 0, len(active))
+	for id := range active {
+		ids = append(ids, id)
+	}
+	slices.Sort(ids)
+	for _, id := range ids {
+		step := active[id]
+		step.Action = plannerEffectAction(step.Action)
+		forecast := forecasts[id]
+		effect, err := plannerEffect(g, step, forecast, cache, now, include)
+		if err != nil {
+			return err
+		}
+		components[id] = "unavailable"
+		explanations[id] = SimulationExplanation{ID: id, TargetID: id, Reason: "simulated_unavailable", Path: []string{id}, Hops: []Hop{}}
+		unknownDiskOutcome = unknownDiskOutcome || nodes[id].Kind == "disk" && effect.StorageOutcomeUnknown
+		effectExplanations := make(map[string]SimulationExplanation, len(effect.Explanations))
+		for _, explanation := range effect.Explanations {
+			effectExplanations[explanation.ID] = explanation
+		}
+		for _, component := range effect.Components {
+			previous := components[component.ID]
+			if plannerStateRank(component.State) > plannerStateRank(previous) {
+				components[component.ID] = component.State
+				if explanation, ok := effectExplanations[component.ID]; ok {
+					explanations[component.ID] = explanation
+				} else {
+					delete(explanations, component.ID)
+				}
+			}
+		}
+		for _, relationship := range effect.Relationships {
+			if plannerStateRank(relationship.State) > plannerStateRank(relationships[relationship.Hop]) {
+				relationships[relationship.Hop] = relationship.State
+			}
+		}
+		if forecast.state == "pool_expected_available" {
+			// Capture evidence that membership is interrupted while redundancy
+			// keeps the pool accessible in this scenario.
+			relationships[Hop{From: forecast.pool, To: id, Relation: "pool_member", Confidence: "observed"}] = "broken"
+		}
+		for _, access := range effect.KeepsAccess {
+			kept[access.ID] = true
+			if components[access.ID] == "" && explanations[access.ID].ID == "" {
+				if explanation, ok := effectExplanations[access.ID]; ok {
+					explanations[access.ID] = explanation
+				}
+			}
+		}
+		pool := forecast.pool
+		if step.Action == "offline_pool" {
+			pool = id
+		}
+		if len(effect.StorageVerification) > 0 && !seenLostPools[pool] {
+			seenLostPools[pool] = true
+			for _, verification := range effect.StorageVerification {
+				if previous, exists := proofs[verification.PathID]; exists {
+					// These counters share a capture and the same verified sample.
+					// Counts assigned to one pool are disjoint from other pools.
+					verification.FilesOnPool += previous.FilesOnPool
+					verification.FilesElsewhere -= previous.FilesOnPool
+				}
+				proofs[verification.PathID] = verification
+			}
+		}
+	}
+	result.Components = make([]SimulationComponent, 0, len(components))
+	for id, state := range components {
+		result.Components = append(result.Components, SimulationComponent{ID: id, State: state})
+	}
+	slices.SortFunc(result.Components, func(a, b SimulationComponent) int { return cmp.Compare(a.ID, b.ID) })
+	result.Relationships = make([]SimulationRelationship, 0, len(relationships))
+	for hop, state := range relationships {
+		result.Relationships = append(result.Relationships, SimulationRelationship{Hop: hop, State: state})
+	}
+	slices.SortFunc(result.Relationships, func(a, b SimulationRelationship) int {
+		return cmp.Or(cmp.Compare(a.From, b.From), cmp.Compare(a.To, b.To), cmp.Compare(a.Relation, b.Relation), cmp.Compare(a.Confidence, b.Confidence))
+	})
+	for id, proof := range proofs {
+		result.StorageVerification = append(result.StorageVerification, proof)
+		if kept[id] && components[id] == "" && !unknownDiskOutcome && pathKeepsAccess(proof) {
+			result.KeepsAccess = append(result.KeepsAccess, SimulationComponent{ID: id, State: "keeps_access"})
+		} else if explanations[id].Reason == "placement_verified_elsewhere" {
+			delete(explanations, id)
+		}
+	}
+	slices.SortFunc(result.StorageVerification, func(a, b PoolPathVerification) int { return cmp.Compare(a.PathID, b.PathID) })
+	slices.SortFunc(result.KeepsAccess, func(a, b SimulationComponent) int { return cmp.Compare(a.ID, b.ID) })
+	for _, explanation := range explanations {
+		result.Explanations = append(result.Explanations, explanation)
+	}
+	slices.SortFunc(result.Explanations, func(a, b SimulationExplanation) int {
+		// Keep the selected action's paths first when the cumulative overlay
+		// includes multiple earlier steps with large numbers of dependents.
+		selectedID := result.Report.Selected.ID
+		if (a.TargetID == selectedID) != (b.TargetID == selectedID) {
+			if a.TargetID == selectedID {
+				return -1
+			}
+			return 1
+		}
+		return cmp.Or(cmp.Compare(len(a.Path), len(b.Path)), cmp.Compare(a.ID, b.ID))
+	})
+	result.Explanations = result.Explanations[:min(len(result.Explanations), maxDetailedImpacts)]
+	return nil
+}
+
+func plannerStateRank(state string) int {
+	switch state {
+	case "unavailable", "broken":
+		return 4
+	case "affected":
+		return 3
+	case "partial":
+		return 2
+	case "uncertain":
+		return 1
+	default:
+		return 0
+	}
+}

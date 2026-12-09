@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026.12.09.02 — Ordered maintenance planning and storage evidence
+
+Build and compare maintenance timelines, inspect evidence behind each affected path, recheck file placement, and preview pool replacement and rebuild scenarios. See the [release notes](docs/releases/2026.12.09.02.md).
+
 ## 2026.12.09.01 — Storage activity banner
 
 Clear the storage banner when a recheck ends, even if storage evidence is still incomplete. See the [release notes](docs/releases/2026.12.09.01.md).

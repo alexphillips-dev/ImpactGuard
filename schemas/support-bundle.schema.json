@@ -107,7 +107,7 @@
       "required": ["operation", "outcome", "duration"],
       "properties": {
         "operation": {
-          "enum": ["graph", "status", "impact", "planner", "refresh", "diagnostics", "history", "compare"]
+          "enum": ["graph", "status", "impact", "planner", "planner-recheck", "refresh", "diagnostics", "history", "compare"]
         },
         "outcome": {
           "enum": ["ok", "warning", "http_error", "network_error", "invalid_response", "aborted", "timed_out", "snapshot_changed"]

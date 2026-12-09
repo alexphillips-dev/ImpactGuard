@@ -12,12 +12,19 @@ type poolTopology struct {
 	members              []poolMember
 	expected             int
 	membershipUnverified bool
+	faultGroups          []poolFaultGroup
 }
 
 type poolMember struct {
-	device  string
-	health  string
-	outcome string
+	device     string
+	health     string
+	outcome    string
+	faultGroup int
+}
+
+type poolFaultGroup struct {
+	toleratedLosses int
+	exact           bool
 }
 
 type zfsDataVdev struct {
@@ -128,7 +135,7 @@ func parseZFSStatus(data []byte, pool string) (poolTopology, bool) {
 			if topology.health == "" {
 				return poolTopology{}, false
 			}
-		case strings.HasPrefix(value, "scan:"):
+		case strings.HasPrefix(value, "scan:"), strings.HasPrefix(value, "expand:"), strings.HasPrefix(value, "remove:"):
 			dirty = dirty || strings.Contains(value, "in progress")
 		case value == "config:":
 			inConfig = true
@@ -212,14 +219,23 @@ func parseZFSStatus(data []byte, pool string) (poolTopology, bool) {
 		return poolTopology{}, false
 	}
 	var profiles []string
-	for _, group := range groups {
+	for i, group := range groups {
 		minMembers := map[string]int{"single": 1, "mirror": 2, "raidz1": 2, "raidz2": 3, "raidz3": 4}[group.profile]
 		if len(group.members) < minMembers {
 			return poolTopology{}, false
 		}
 		profiles = append(profiles, group.profile)
+		current := !dirty && !auxiliary && topology.health == "healthy"
+		if current {
+			tolerated := minMembers - 1
+			if group.profile == "mirror" {
+				tolerated = len(group.members) - 1
+			}
+			topology.faultGroups = append(topology.faultGroups, poolFaultGroup{toleratedLosses: tolerated, exact: true})
+		}
 		for _, member := range group.members {
-			if !dirty && !auxiliary && topology.health == "healthy" {
+			if current {
+				member.faultGroup = i
 				member.outcome = "available"
 				if group.profile == "single" {
 					member.outcome = "unavailable"

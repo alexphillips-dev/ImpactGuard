@@ -130,17 +130,30 @@ paths:
   /api/v1/planner:
     get:
       operationId: simulateMaintenance
-      summary: Preview one maintenance action against a pinned capture
+      summary: Preview one action or an ordered maintenance plan against a pinned capture
+      description: Supply node and action for a single preview, or steps and step for a timeline preview.
       parameters:
         - name: node
           in: query
-          required: true
           description: An existing component ID, up to 256 UTF-8 bytes.
           schema: {type: string, minLength: 1, maxLength: 256}
         - name: action
           in: query
-          required: true
-          schema: {$ref: '#/components/schemas/PlannerAction'}
+          schema: {$ref: '#/components/schemas/SinglePlannerAction'}
+        - name: steps
+          in: query
+          description: Ordered plan encoded as compact JSON. The full encoded query is limited to 4096 bytes.
+          content:
+            application/json:
+              schema:
+                type: array
+                minItems: 1
+                maxItems: 8
+                items: {$ref: '#/components/schemas/PlannerStep'}
+        - name: step
+          in: query
+          description: Zero-based position to display for a timeline preview.
+          schema: {type: integer, minimum: 0, maximum: 7}
         - name: snapshot
           in: query
           required: true
@@ -328,9 +341,77 @@ components:
           required: [recovery]
           properties:
             recovery: {$ref: '#/components/schemas/Recovery'}
-    PlannerAction:
+    SinglePlannerAction:
       type: string
       enum: [stop_container, remove_container, offline_pool, fail_disk, remove_disk]
+    PlannerAction:
+      type: string
+      enum: [stop_container, start_container, remove_container, offline_pool, restore_pool, fail_disk, remove_disk, replace_disk, finish_rebuild]
+    PlannerStep:
+      type: object
+      additionalProperties: false
+      required: [node, action]
+      properties:
+        node: {type: string, minLength: 1, maxLength: 256}
+        action: {$ref: '#/components/schemas/PlannerAction'}
+    PlannerComponent:
+      type: object
+      required: [id, state]
+      properties:
+        id: {type: string}
+        state: {type: string, enum: [affected, uncertain, partial, unavailable]}
+    PlannerRetainedAccess:
+      type: object
+      required: [id, state]
+      properties:
+        id: {type: string}
+        state: {const: keeps_access}
+    PlannerStorageAssessment:
+      type: string
+      enum: [pool_expected_available, pool_expected_unavailable, pool_outcome_unknown, array_slot_emulated]
+    PlannerStepSummary:
+      type: object
+      required: [node, action, components, status]
+      properties:
+        node: {type: string}
+        action: {$ref: '#/components/schemas/PlannerAction'}
+        components: {type: array, items: {$ref: '#/components/schemas/PlannerComponent'}}
+        keeps_access: {type: array, items: {$ref: '#/components/schemas/PlannerRetainedAccess'}}
+        status: {type: string, enum: [applied, blocked, conditional]}
+        storage_assessment: {$ref: '#/components/schemas/PlannerStorageAssessment'}
+        rebuild_phase: {type: string, enum: [replacement_pending, rebuild_in_progress, rebuild_complete]}
+        blockers:
+          type: array
+          items:
+            type: object
+            required: [id, reason]
+            properties:
+              id: {type: string}
+              reason:
+                type: string
+                enum: [already_unavailable, nothing_to_restore, target_removed, prerequisite_unavailable, prerequisite_uncertain, rebuild_not_started, rebuild_storage_unavailable, rebuild_survivability_unverified, replacement_not_pool_member]
+    PlannerExplanation:
+      type: object
+      required: [id, target_id, reason, path, hops]
+      properties:
+        id: {type: string}
+        target_id: {type: string}
+        reason:
+          type: string
+          enum: [simulated_unavailable, recorded_dependency, verified_file_impact, placement_verified_elsewhere, storage_changing, storage_evidence_stale, pool_outcome_unknown, disk_access_unverified, file_placement_not_captured, file_placement_incomplete, inferred_dependency]
+        path: {type: array, maxItems: 24, items: {type: string}}
+        hops:
+          type: array
+          maxItems: 23
+          items:
+            type: object
+            required: [from, to, relation, confidence]
+            properties:
+              from: {type: string}
+              to: {type: string}
+              relation: {type: string}
+              confidence: {type: string, enum: [observed, inferred]}
+        path_truncated: {type: boolean}
     PlannerPreview:
       allOf:
         - $ref: '#/components/schemas/SnapshotMetadata'
@@ -339,14 +420,18 @@ components:
           properties:
             action: {$ref: '#/components/schemas/PlannerAction'}
             report: {$ref: '#/components/schemas/ScenarioReport'}
-            components:
+            components: {type: array, items: {$ref: '#/components/schemas/PlannerComponent'}}
+            keeps_access: {type: array, items: {$ref: '#/components/schemas/PlannerRetainedAccess'}}
+            explanations:
               type: array
-              items:
-                type: object
-                required: [id, state]
-                properties:
-                  id: {type: string}
-                  state: {type: string, enum: [affected, uncertain, partial]}
+              maxItems: 250
+              items: {$ref: '#/components/schemas/PlannerExplanation'}
+            step: {type: integer, minimum: 0, maximum: 7}
+            timeline:
+              type: array
+              minItems: 1
+              maxItems: 8
+              items: {$ref: '#/components/schemas/PlannerStepSummary'}
             relationships:
               type: array
               items:
@@ -362,9 +447,7 @@ components:
             storage_changing:
               type: boolean
               description: The native host reports Mover activity or pending storage revalidation.
-            storage_assessment:
-              type: string
-              enum: [pool_expected_available, pool_expected_unavailable, pool_outcome_unknown, array_slot_emulated]
+            storage_assessment: {$ref: '#/components/schemas/PlannerStorageAssessment'}
             storage_verification:
               type: array
               description: File-placement observations available for a pool outage or a member failure expected to take the pool offline.

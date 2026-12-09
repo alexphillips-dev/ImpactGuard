@@ -18,9 +18,10 @@ import (
 )
 
 type providerInput struct {
-	Graph   *model.Graph `json:"graph,omitempty"`
-	Paths   []model.Node `json:"paths,omitempty"`
-	Targets []string     `json:"targets,omitempty"`
+	Graph       *model.Graph `json:"graph,omitempty"`
+	Paths       []model.Node `json:"paths,omitempty"`
+	Targets     []string     `json:"targets,omitempty"`
+	PathRecheck string       `json:"path_recheck,omitempty"`
 }
 
 var errNativeRead = errors.New("native read provider unavailable")
@@ -104,7 +105,11 @@ func hostReadProvider(args []string) error {
 	case "libvirt":
 		g, err = collector.CollectLibvirt(ctx)
 	case "storage":
-		g, err = collector.CollectStorage(ctx, input.Paths)
+		if input.PathRecheck != "" {
+			g, err = collector.CollectStorageWithPathRecheck(ctx, input.Paths, input.PathRecheck)
+		} else {
+			g, err = collector.CollectStorage(ctx, input.Paths)
+		}
 	case "docker-templates":
 		g, err = collector.CollectDockerTemplates(ctx, *input.Graph)
 	case "docker-engine":
@@ -145,6 +150,9 @@ func readProviderInput(source string, input io.Reader) (providerInput, error) {
 	wantsTargets := source == "docker-refresh" || source == "libvirt-refresh"
 	if wantsGraph != (request.Graph != nil) || !wantsTargets && len(request.Targets) > 0 ||
 		len(request.Targets) > maxActivityTargets || source != "storage" && len(request.Paths) > 0 {
+		return request, errNativeRead
+	}
+	if request.PathRecheck != "" && (source != "storage" || !validPathRecheckID(request.PathRecheck)) {
 		return request, errNativeRead
 	}
 	return request, nil

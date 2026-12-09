@@ -17,6 +17,8 @@ type Simulation struct {
 	StorageOutcomeUnknown bool                     `json:"storage_outcome_unknown"`
 	StorageAssessment     string                   `json:"storage_assessment,omitempty"`
 	StorageVerification   []PoolPathVerification   `json:"storage_verification,omitempty"`
+	KeepsAccess           []SimulationComponent    `json:"keeps_access,omitempty"`
+	Explanations          []SimulationExplanation  `json:"explanations,omitempty"`
 }
 
 type SimulationComponent struct {
@@ -27,6 +29,15 @@ type SimulationComponent struct {
 type SimulationRelationship struct {
 	Hop
 	State string `json:"state"`
+}
+
+type SimulationExplanation struct {
+	ID            string   `json:"id"`
+	TargetID      string   `json:"target_id"`
+	Reason        string   `json:"reason"`
+	Path          []string `json:"path"`
+	Hops          []Hop    `json:"hops"`
+	PathTruncated bool     `json:"path_truncated,omitempty"`
 }
 
 type PoolPathVerification struct {
@@ -67,17 +78,30 @@ func SimulateWithStorageVerification(g model.Graph, selectedID, action string, i
 // SimulateAt applies the current freshness limits to a simulation over a pinned graph.
 // A zero time evaluates the graph as of capture.
 func SimulateAt(g model.Graph, selectedID, action string, now time.Time, includeStorageVerification bool) (Simulation, error) {
+	return simulateAt(g, selectedID, action, now, includeStorageVerification, nil, false)
+}
+
+type diskForecast struct {
+	state string
+	pool  string
+}
+
+func simulateAt(g model.Graph, selectedID, action string, now time.Time, includeStorageVerification bool, forecast *diskForecast, pruneSurvivingPaths bool) (Simulation, error) {
 	definition, supported := simulationActions[action]
 	if !supported {
 		return Simulation{}, fmt.Errorf("unsupported simulation action %q", action)
 	}
 	reference := assessmentReference(g, now)
 	pathObservation := StorageSourceObservation(g, "storage-path-resolution", now)
+	storageChanging := !includeStorageVerification
 	includeStorageVerification = includeStorageVerification && ObservationCurrent(g.CollectedAt, reference)
 	assessment := ""
 	var assessedPool string
 	if definition.kind == "disk" {
 		assessment, assessedPool = assessSimulationStorage(g, now, pathObservation, selectedID, action, includeStorageVerification)
+		if forecast != nil {
+			assessment, assessedPool = forecast.state, forecast.pool
+		}
 	}
 	if assessment == "pool_expected_available" {
 		// A supported redundant layout can tolerate the selected member
@@ -86,6 +110,21 @@ func SimulateAt(g model.Graph, selectedID, action string, now time.Time, include
 		g.Edges = slices.DeleteFunc(slices.Clone(g.Edges), func(edge model.Edge) bool {
 			return edge.From == assessedPool && edge.To == selectedID && edge.Relation == "pool_member"
 		})
+	}
+	var verifiedPaths map[string]PoolPathVerification
+	lostPool := ""
+	if action == "offline_pool" {
+		lostPool = selectedID
+	} else if assessment == "pool_expected_unavailable" {
+		lostPool = assessedPool
+	}
+	if includeStorageVerification && lostPool != "" && pathObservation.state == "current" {
+		verifiedPaths = poolPathVerifications(g, pathObservation, lostPool)
+		if pruneSurvivingPaths {
+			g.Edges = slices.DeleteFunc(slices.Clone(g.Edges), func(edge model.Edge) bool {
+				return edge.To == lostPool && edge.Relation == "hosted_on" && edge.Confidence == "inferred" && pathKeepsAccess(verifiedPaths[edge.From])
+			})
+		}
 	}
 	coverage := coverageBySource(g, now)
 	report, trace, err := analyze(g, selectedID, definition.scenario, coverage)
@@ -101,15 +140,7 @@ func SimulateAt(g model.Graph, selectedID, action string, now time.Time, include
 		StorageOutcomeUnknown: definition.kind == "disk" && assessment != "pool_expected_available" && assessment != "pool_expected_unavailable",
 		StorageAssessment:     assessment,
 	}
-	var verifiedPaths map[string]PoolPathVerification
-	lostPool := ""
-	if action == "offline_pool" {
-		lostPool = selectedID
-	} else if assessment == "pool_expected_unavailable" {
-		lostPool = assessedPool
-	}
-	if includeStorageVerification && lostPool != "" && pathObservation.state == "current" {
-		verifiedPaths = poolPathVerifications(g, pathObservation, lostPool)
+	if len(verifiedPaths) > 0 {
 		for _, path := range verifiedPaths {
 			simulation.StorageVerification = append(simulation.StorageVerification, path)
 		}
@@ -120,7 +151,7 @@ func SimulateAt(g model.Graph, selectedID, action string, now time.Time, include
 	// Disk hardware failure does not establish whether the array still exposes the slot.
 	// Removal assumes the slot is absent from the resulting configuration.
 	conditional := action == "fail_disk" && assessment != "pool_expected_unavailable" ||
-		action == "remove_disk" && report.Selected.Attributes["storage_device_class"] == "pool_member"
+		action == "remove_disk" && assessment != "pool_expected_unavailable" && report.Selected.Attributes["storage_device_class"] == "pool_member"
 	// Current physical loss depends on the native path observations. Keep
 	// recorded link confidence while qualifying the corresponding simulation.
 	_, hasPathSource := coverage["storage-path-resolution"]
@@ -199,7 +230,76 @@ func SimulateAt(g model.Graph, selectedID, action string, now time.Time, include
 	slices.SortFunc(simulation.Relationships, func(a, b SimulationRelationship) int {
 		return cmp.Or(cmp.Compare(a.From, b.From), cmp.Compare(a.To, b.To), cmp.Compare(a.Relation, b.Relation), cmp.Compare(a.Confidence, b.Confidence))
 	})
+	explainSimulation(&simulation, g, conditional, verifiedPaths, lostPool, pathObservation, storageChanging)
 	return simulation, nil
+}
+
+func explainSimulation(result *Simulation, g model.Graph, conditional bool, verifiedPaths map[string]PoolPathVerification, lostPool string, observation StorageObservation, storageChanging bool) {
+	states := make(map[string]string, len(result.Components))
+	for _, component := range result.Components {
+		states[component.ID] = component.State
+	}
+	virtualPaths := make(map[string]bool)
+	if lostPool != "" {
+		for _, node := range g.Nodes {
+			if node.Kind == "storage_path" && node.Attributes["storage_resolution"] == "virtual_share" {
+				virtualPaths[node.ID] = true
+			}
+		}
+	}
+	for _, impact := range result.Report.Impacts {
+		reason := "recorded_dependency"
+		state := states[impact.ID]
+		switch {
+		case state == "partial":
+			reason = "verified_file_impact"
+		case state == "uncertain":
+			switch {
+			case storageChanging && (result.Report.Selected.Kind == "disk" || result.Report.Selected.Kind == "pool"):
+				reason = "storage_changing"
+			case conditional && observation.state != "current" && g.Origin == "unraid-host":
+				reason = "storage_evidence_stale"
+			case result.StorageOutcomeUnknown && !(result.Action == "remove_disk" && !conditional):
+				if result.Report.Selected.Attributes["storage_device_class"] == "pool_member" {
+					reason = "pool_outcome_unknown"
+				} else {
+					reason = "disk_access_unverified"
+				}
+			case impact.Classification == "inferred":
+				reason = "inferred_dependency"
+				for _, id := range impact.Path {
+					if !virtualPaths[id] {
+						continue
+					}
+					if _, exists := verifiedPaths[id]; exists {
+						reason = "file_placement_incomplete"
+					} else {
+						reason = "file_placement_not_captured"
+					}
+					break
+				}
+			}
+		}
+		result.Explanations = append(result.Explanations, SimulationExplanation{
+			ID: impact.ID, TargetID: result.Report.Selected.ID, Reason: reason,
+			Path: impact.Path, Hops: impact.Hops, PathTruncated: impact.PathTruncated,
+		})
+	}
+	for _, proof := range result.StorageVerification {
+		if pathKeepsAccess(proof) && states[proof.PathID] == "" {
+			result.KeepsAccess = append(result.KeepsAccess, SimulationComponent{ID: proof.PathID, State: "keeps_access"})
+			if len(result.Explanations) < maxDetailedImpacts {
+				result.Explanations = append(result.Explanations, SimulationExplanation{
+					ID: proof.PathID, TargetID: result.Report.Selected.ID, Reason: "placement_verified_elsewhere",
+					Path: []string{proof.PathID, lostPool}, Hops: []Hop{{From: proof.PathID, To: lostPool, Relation: "hosted_on", Confidence: "inferred"}},
+				})
+			}
+		}
+	}
+}
+
+func pathKeepsAccess(proof PoolPathVerification) bool {
+	return proof.Complete && proof.FilesOnPool == 0 && proof.FilesElsewhere > 0 && proof.MultipleLocations == 0 && proof.Unverified == 0
 }
 
 func assessSimulationStorage(g model.Graph, now time.Time, paths StorageObservation, selectedID, action string, include bool) (string, string) {

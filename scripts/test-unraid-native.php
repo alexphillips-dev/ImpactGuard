@@ -101,6 +101,26 @@ PHP);
             'error' => 'Inventory collection is already running.',
         ]], 'Refresh preserves active capture rate limiting');
     }
+    $snapshot = str_repeat('a', 64);
+    $pathId = 'mount:' . str_repeat('b', 64);
+    $recheck = 'route=planner-recheck&snapshot=' . $snapshot . '&node=' . urlencode($pathId);
+    check_native($request('GET', $recheck)[0] === 404, 'GET cannot start a Planner recheck');
+    check_native($request('POST', $recheck, false)[0] === 401, 'Planner recheck requires a WebGUI login');
+    check_native($request('POST', $recheck, true, false)[0] === 403, 'Planner recheck requires native CSRF protection');
+    check_native($request('POST', $recheck, true, true, ['node' => '/mnt/private-fixture'])[0] === 400,
+        'Planner recheck rejects additional form fields');
+    check_native($request('POST', $recheck . '&node=%2Fmnt%2Fprivate-fixture')[0] === 400,
+        'Planner recheck rejects duplicate node parameters');
+    check_native($request('POST', str_replace(urlencode($pathId), '%2Fmnt%2Fprivate-fixture', $recheck))[0] === 400,
+        'Planner recheck only accepts an opaque captured path ID');
+    check_native($request('POST', $recheck)[1]['worker'] === ['capture-unraid', $snapshot, $pathId],
+        'Planner recheck passes only the digest and captured ID to the existing capture worker');
+    $steps = json_encode(array_fill(0, 8, ['node' => $pathId, 'action' => 'fail_disk']));
+    $planner = 'route=planner&snapshot=' . $snapshot . '&steps=' . urlencode($steps) . '&step=0';
+    check_native(strlen($steps) > 512 && $request('GET', $planner)[1]['worker'] ===
+        ['web-api', 'planner', substr($planner, strlen('route=planner&'))], 'Planner forwards longer bounded timeline parameters');
+    check_native($request('GET', str_replace('route=planner&', 'route=graph&', $planner))[0] === 400,
+        'Non-Planner routes reject timeline parameters');
 } finally {
     foreach (['api.php', 'bridge.php', 'i18n.php', 'native.php', 'request.php'] as $file) {
         if (is_file($fixture . '/' . $file)) {

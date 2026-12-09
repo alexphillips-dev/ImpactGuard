@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -436,6 +437,86 @@ func TestPlannerRejectsStaleAndInvalidRequests(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestPlannerTimelineHTTPUsesPinnedSnapshotAndSelectedOverlay(t *testing.T) {
+	h := Server{Graph: testGraph()}.Handler()
+	capture := request(t, h, http.MethodGet, "/api/v1/graph", http.StatusOK).Header().Get(snapshotHeader)
+	query := url.Values{
+		"snapshot": {capture}, "step": {"0"},
+		"steps": {`[{"node":"a","action":"offline_pool"},{"node":"a","action":"restore_pool"}]`},
+	}
+	w := request(t, h, http.MethodGet, "/api/v1/planner?"+query.Encode(), http.StatusOK)
+	var result struct {
+		analysis.Simulation
+		Snapshot string                        `json:"snapshot_id"`
+		Step     *int                          `json:"step"`
+		Timeline []analysis.PlannerStepSummary `json:"timeline"`
+	}
+	decodeResponse(t, w, &result)
+	if result.Snapshot != capture || w.Header().Get(snapshotHeader) != capture || result.Step == nil || *result.Step != 0 ||
+		result.Action != "offline_pool" || len(result.Components) != 2 || len(result.Relationships) != 1 || len(result.Timeline) != 2 ||
+		result.Timeline[1].Status != "applied" || len(result.Timeline[1].Components) != 0 || len(result.Explanations) != 2 {
+		t.Fatalf("unexpected preview contract: %+v", result)
+	}
+	query.Set("step", "1")
+	w = request(t, h, http.MethodGet, "/api/v1/planner?"+query.Encode(), http.StatusOK)
+	decodeResponse(t, w, &result)
+	if result.Step == nil || *result.Step != 1 || result.Action != "restore_pool" || len(result.Components) != 0 || len(result.Relationships) != 0 {
+		t.Fatalf("selected restore returned an unrelated overlay: %+v", result)
+	}
+	query.Set("snapshot", strings.Repeat("0", 64))
+	w = request(t, h, http.MethodGet, "/api/v1/planner?"+query.Encode(), http.StatusConflict)
+	if w.Header().Get(snapshotHeader) != capture {
+		t.Fatal("stale timeline response omitted current snapshot")
+	}
+}
+
+func TestPlannerTimelineBoundsAndRejectsMixedParameters(t *testing.T) {
+	graph := testGraph()
+	longID := strings.Repeat("n", 248)
+	graph.Nodes = append(graph.Nodes, model.Node{ID: longID, Name: "Synthetic long ID", Kind: "pool"})
+	h := Server{Graph: graph}.Handler()
+	capture := request(t, h, http.MethodGet, "/api/v1/graph", http.StatusOK).Header().Get(snapshotHeader)
+	const valid = `[{"node":"a","action":"offline_pool"}]`
+	for _, tc := range []struct {
+		name   string
+		steps  string
+		index  string
+		append string
+		code   string
+	}{
+		{"mixed", valid, "0", "&node=a", "invalid_query"},
+		{"missing index", valid, "", "", "invalid_query"},
+		{"index out of range", valid, "1", "", "invalid_query"},
+		{"noncanonical index", valid, "00", "", "invalid_query"},
+		{"empty plan", `[]`, "0", "", "invalid_query"},
+		{"too many steps", `[` + strings.Repeat(valid[1:len(valid)-1]+",", analysis.MaxPlannerSteps) + valid[1:], "0", "", "invalid_query"},
+		{"too many bytes", strings.Repeat(" ", maxPlannerQueryBytes) + valid, "0", "", "invalid_query"},
+		{"unknown field", `[{"node":"a","action":"offline_pool","private_input":true}]`, "0", "", "invalid_query"},
+		{"duplicate field", `[{"node":"private_input","node":"a","action":"offline_pool"}]`, "0", "", "invalid_query"},
+		{"folded key", `[{"Node":"a","action":"offline_pool"}]`, "0", "", "invalid_query"},
+		{"null field", `[{"node":null,"action":"offline_pool"}]`, "0", "", "invalid_query"},
+		{"escaped controls", `[{"node":"a\n","action":"offline_pool"}]`, "0", "", "invalid_query"},
+		{"unknown action", `[{"node":"a","action":"private_input"}]`, "0", "", "invalid_selection"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			query := url.Values{"snapshot": {capture}, "step": {tc.index}, "steps": {tc.steps}}
+			w := request(t, h, http.MethodGet, "/api/v1/planner?"+query.Encode()+tc.append, http.StatusBadRequest)
+			var response apiError
+			decodeResponse(t, w, &response)
+			if response.Code != tc.code || strings.Contains(w.Body.String(), "private_input") {
+				t.Fatalf("invalid plan did not return a safe rejection: %s", w.Body.String())
+			}
+		})
+	}
+	entry := `{"node":"` + longID + `","action":"offline_pool"}`
+	steps := `[` + strings.Repeat(entry+",", analysis.MaxPlannerSteps-1) + entry + `]`
+	query := url.Values{"snapshot": {capture}, "step": {"7"}, "steps": {steps}}
+	if len(query.Encode()) <= maxQueryBytes {
+		t.Fatal("test plan did not exercise expanded timeline query length")
+	}
+	request(t, h, http.MethodGet, "/api/v1/planner?"+query.Encode(), http.StatusOK)
 }
 
 func TestAPIRejections(t *testing.T) {

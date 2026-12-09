@@ -167,6 +167,11 @@ func enrichStorageHealth(ctx context.Context, graph *model.Graph, nodes map[stri
 			topology.expected > 0 && !topology.membershipUnverified && probeCtx.Err() == nil
 		if completeMembership && (volume.filesystem != "btrfs" || topology.health != "degraded") {
 			node.Attributes[model.PoolMembershipObservedAtAttribute] = graph.CollectedAt
+			if topology.health == "healthy" && len(topology.faultGroups) != 0 {
+				if encoded := poolFaultModelForSlots(topology, matched, name, graph.CollectedAt); encoded != "" {
+					node.Attributes[model.StoragePoolFaultModelAttribute] = encoded
+				}
+			}
 		}
 		for i, member := range topology.members {
 			slot := matched[i]
@@ -215,6 +220,21 @@ func enrichStorageHealth(ctx context.Context, graph *model.Graph, nodes map[stri
 	}
 	maps.Copy(nodes, staged)
 	graph.Edges = append(graph.Edges, topologyEdges...)
+}
+
+func poolFaultModelForSlots(topology poolTopology, slots []poolSlot, poolName, observedAt string) string {
+	fault := model.PoolFaultModel{
+		Version: model.PoolFaultModelVersion, ObservedAt: observedAt,
+		Groups: make([]model.PoolFaultGroup, len(topology.faultGroups)),
+	}
+	for i, group := range topology.faultGroups {
+		fault.Groups[i].ToleratedLosses, fault.Groups[i].Exact = group.toleratedLosses, group.exact
+	}
+	for i, member := range topology.members {
+		group := &fault.Groups[member.faultGroup]
+		group.Members = append(group.Members, model.StableID("disk", "pool-member", poolName, slots[i].name))
+	}
+	return fault.Encode()
 }
 
 func matchPoolTopology(topology poolTopology, slots []poolSlot) ([]poolSlot, int) {

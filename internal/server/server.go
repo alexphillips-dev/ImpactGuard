@@ -24,6 +24,7 @@ import (
 	"github.com/alexphillips-dev/ImpactGuard/internal/history"
 	"github.com/alexphillips-dev/ImpactGuard/internal/model"
 	"github.com/alexphillips-dev/ImpactGuard/internal/recovery"
+	"github.com/alexphillips-dev/ImpactGuard/internal/strictjson"
 )
 
 //go:embed static/*
@@ -36,12 +37,14 @@ type Server struct {
 }
 
 const (
-	snapshotHeader = "X-ImpactGuard-Snapshot-ID"
-	requestHeader  = "X-Request-ID"
-	maxQueryBytes  = 2048
-	defaultLimit   = 50
-	maxLimit       = 200
-	maxOffset      = 1<<31 - 1
+	snapshotHeader       = "X-ImpactGuard-Snapshot-ID"
+	requestHeader        = "X-Request-ID"
+	maxQueryBytes        = 2048
+	maxPlannerQueryBytes = 4096
+	maxPlannerStepsBytes = 3900
+	defaultLimit         = 50
+	maxLimit             = 200
+	maxOffset            = 1<<31 - 1
 	// The native worker wraps the body in a status line and a 64-character snapshot ID line.
 	maxPlannerResponseBytes = 16<<20 - len("200\n") - 64 - len("\n")
 )
@@ -127,8 +130,8 @@ func writeAPIError(w http.ResponseWriter, status int, id, code, message string) 
 	writeJSON(w, status, apiError{Error: message, Code: code, Message: message, RequestID: id})
 }
 
-func parseQuery(raw string, limits map[string]int) (url.Values, bool) {
-	if len(raw) > maxQueryBytes {
+func parseQuery(raw string, limits map[string]int, maxBytes int) (url.Values, bool) {
+	if len(raw) > maxBytes {
 		return nil, false
 	}
 	values, err := url.ParseQuery(raw)
@@ -237,7 +240,21 @@ func (s *snapshot) planner(w http.ResponseWriter, query url.Values, id string, s
 	}
 	now := time.Now()
 	metadata := s.metadata(now)
-	result, err := analysis.SimulateAt(s.graph, query.Get("node"), query.Get("action"), now, !storageChanging)
+	var result analysis.Simulation
+	var timeline []analysis.PlannerStepSummary
+	var selectedStep *int
+	var err error
+	if query.Has("steps") || query.Has("step") {
+		steps, index, valid := parsePlannerSteps(query)
+		if !valid {
+			writeAPIError(w, http.StatusBadRequest, id, "invalid_query", "Choose a valid timeline and step for this simulation.")
+			return
+		}
+		result, timeline, err = analysis.SimulateTimeline(s.graph, steps, index, now, !storageChanging)
+		selectedStep = &index
+	} else {
+		result, err = analysis.SimulateAt(s.graph, query.Get("node"), query.Get("action"), now, !storageChanging)
+	}
 	if err != nil {
 		writeAPIError(w, http.StatusBadRequest, id, "invalid_selection", "Choose a component and supported action for this snapshot.")
 		return
@@ -246,8 +263,10 @@ func (s *snapshot) planner(w http.ResponseWriter, query url.Values, id string, s
 	response := struct {
 		analysis.Simulation
 		snapshotMetadata
-		StorageChanging bool `json:"storage_changing,omitempty"`
-	}{result, metadata, storageChanging}
+		StorageChanging bool                          `json:"storage_changing,omitempty"`
+		Step            *int                          `json:"step,omitempty"`
+		Timeline        []analysis.PlannerStepSummary `json:"timeline,omitempty"`
+	}{result, metadata, storageChanging, selectedStep, timeline}
 	payload, err := json.Marshal(response)
 	if err != nil || len(payload) > maxPlannerResponseBytes {
 		writeAPIError(w, http.StatusServiceUnavailable, id, "preview_unavailable", "The simulation result could not be displayed.")
@@ -255,6 +274,34 @@ func (s *snapshot) planner(w http.ResponseWriter, query url.Values, id string, s
 	}
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(payload)
+}
+
+func parsePlannerSteps(query url.Values) ([]analysis.PlannerStep, int, bool) {
+	if query.Has("node") || query.Has("action") {
+		return nil, 0, false
+	}
+	indexText := query.Get("step")
+	index, err := strconv.Atoi(indexText)
+	if err != nil || index < 0 || strconv.Itoa(index) != indexText {
+		return nil, 0, false
+	}
+	raw := query.Get("steps")
+	if err := strictjson.Check([]byte(raw), ""); err != nil {
+		return nil, 0, false
+	}
+	decode := json.NewDecoder(strings.NewReader(raw))
+	decode.DisallowUnknownFields()
+	var steps []analysis.PlannerStep
+	if err := decode.Decode(&steps); err != nil || len(steps) == 0 || len(steps) > analysis.MaxPlannerSteps || index >= len(steps) {
+		return nil, 0, false
+	}
+	for _, step := range steps {
+		if step.Node == "" || len(step.Node) > 256 || strings.IndexFunc(step.Node, unicode.IsControl) >= 0 ||
+			step.Action == "" || len(step.Action) > 64 || strings.IndexFunc(step.Action, unicode.IsControl) >= 0 {
+			return nil, 0, false
+		}
+	}
+	return steps, index, true
 }
 
 func (s Server) Handler() http.Handler {
@@ -276,7 +323,7 @@ func (s Server) Handler() http.Handler {
 		"/api/v1/status":     {serve: assessment.status},
 		"/api/v1/components": {params: map[string]int{"kind": 64, "offset": 10, "limit": 3}, serve: snap.components},
 		"/api/v1/impact":     {params: map[string]int{"node": 256, "scenario": 64}, serve: assessment.impact},
-		"/api/v1/planner": {params: map[string]int{"node": 256, "action": 64, "snapshot": 64},
+		"/api/v1/planner": {params: map[string]int{"node": 256, "action": 64, "snapshot": 64, "steps": maxPlannerStepsBytes, "step": 1},
 			serve: func(w http.ResponseWriter, query url.Values, id string) {
 				assessment.planner(w, query, id, s.StorageChanging)
 			}},
@@ -314,7 +361,11 @@ func (s Server) Handler() http.Handler {
 			writeAPIError(w, http.StatusMethodNotAllowed, id, "method_not_allowed", "This API route accepts GET and HEAD requests.")
 			return
 		}
-		query, valid := parseQuery(r.URL.RawQuery, route.params)
+		queryLimit := maxQueryBytes
+		if r.URL.Path == "/api/v1/planner" {
+			queryLimit = maxPlannerQueryBytes
+		}
+		query, valid := parseQuery(r.URL.RawQuery, route.params, queryLimit)
 		if !valid {
 			writeAPIError(w, http.StatusBadRequest, id, "invalid_query", "Check the request parameters and their lengths.")
 			return

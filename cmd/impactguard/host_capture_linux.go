@@ -9,7 +9,9 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -25,19 +27,25 @@ import (
 )
 
 const (
-	hostStateDir         = "/run/impactguard"
-	minCaptureInterval   = 15 * time.Second
-	captureTimeLimit     = 28 * time.Second
-	captureWorkerLimit   = 30 * time.Second
-	captureScopeLimit    = 48 << 10
-	captureResponseLimit = 1024
-	captureUnavailable   = `{"error":"Unable to publish inventory. Check plugin state and try again."}`
+	hostStateDir                = "/run/impactguard"
+	minCaptureInterval          = 15 * time.Second
+	captureTimeLimit            = 28 * time.Second
+	captureWorkerLimit          = 30 * time.Second
+	captureScopeLimit           = 48 << 10
+	captureResponseLimit        = 1024
+	captureUnavailable          = `{"error":"Unable to publish inventory. Check plugin state and try again."}`
+	recheckInvalid              = `{"code":"invalid_selection","error":"Choose a captured user-share path to recheck."}`
+	recheckSnapshotChanged      = `{"code":"snapshot_changed","error":"The inventory snapshot changed. Load the latest snapshot to recheck this path."}`
+	recheckStorageChanging      = `{"code":"storage_changing","error":"Storage activity prevented a stable path recheck."}`
+	recheckPlacementUnavailable = `{"code":"placement_unavailable","error":"The selected path could not be verified in the current inventory."}`
 )
 
 type nativeCaptureRequest struct {
 	inventory.Scope
-	Trigger string   `json:"trigger,omitempty"`
-	Events  []string `json:"events,omitempty"`
+	Trigger         string   `json:"trigger,omitempty"`
+	Events          []string `json:"events,omitempty"`
+	PlannerSnapshot string   `json:"planner_snapshot,omitempty"`
+	PlannerPath     string   `json:"planner_path,omitempty"`
 }
 
 func runtimeDirectory(path string, create bool) error {
@@ -89,11 +97,23 @@ func openSnapshot() (*os.File, error) {
 }
 
 func captureHost(args []string) error {
-	if len(args) != 0 || os.Geteuid() != 0 {
+	if os.Geteuid() != 0 {
 		return errors.New("native collection requires the Unraid WebGUI worker")
 	}
-	status, body := superviseHostCapture(context.Background(), nativeCaptureRequest{Scope: fullCaptureScope(), Trigger: "webgui"})
+	request := nativeCaptureRequest{Scope: fullCaptureScope(), Trigger: "webgui"}
+	if len(args) != 0 {
+		if len(args) != 2 || !history.ValidID(args[0]) || !validPathRecheckID(args[1]) {
+			return writeCaptureResult(os.Stdout, 400, recheckInvalid)
+		}
+		request = nativeCaptureRequest{Scope: inventory.Scope{Storage: true}, Trigger: "webgui", PlannerSnapshot: args[0], PlannerPath: args[1]}
+	}
+	status, body := superviseHostCapture(context.Background(), request)
 	return writeCaptureResult(os.Stdout, status, body)
+}
+
+func validPathRecheckID(id string) bool {
+	digest, ok := strings.CutPrefix(id, "mount:")
+	return ok && history.ValidID(digest)
 }
 
 func writeCaptureResult(output io.Writer, status int, body string) error {
@@ -109,9 +129,16 @@ func hostCaptureWorker(args []string) error {
 	if err != nil {
 		return err
 	}
-	status, body := refreshInventoryScoped(context.Background(), hostStateDir, hostInventoryProviders(), request, func() storageMountGeneration {
-		return readStorageMountGeneration(hostStateDir, hostevents.MountGeneration)
-	})
+	gate := &captureStorageGate{
+		sampleMount: func() storageMountGeneration {
+			return readStorageMountGeneration(hostStateDir, hostevents.MountGeneration)
+		},
+		readMover: hostevents.ReadMover,
+		readPath: func(ctx context.Context, paths []model.Node, id string) (model.Graph, error) {
+			return nativeProvider(ctx, "storage", providerInput{Paths: paths, PathRecheck: id})
+		},
+	}
+	status, body := refreshInventoryScoped(context.Background(), hostStateDir, hostInventoryProviders(), request, gate)
 	return writeCaptureResult(os.Stdout, status, body)
 }
 
@@ -131,6 +158,12 @@ func readCaptureScope(input io.Reader) (nativeCaptureRequest, error) {
 	if scope.Trigger != "" && scope.Trigger != "watcher" && scope.Trigger != "webgui" ||
 		scope.Trigger != "watcher" && len(scope.Events) != 0 {
 		return nativeCaptureRequest{}, invalid
+	}
+	if scope.PlannerSnapshot != "" || scope.PlannerPath != "" {
+		if !history.ValidID(scope.PlannerSnapshot) || !validPathRecheckID(scope.PlannerPath) || scope.Trigger != "webgui" ||
+			!scope.Storage || scope.Docker || scope.Libvirt || scope.DeferStorage || len(scope.DockerIDs) != 0 || len(scope.LibvirtNames) != 0 {
+			return nativeCaptureRequest{}, invalid
+		}
 	}
 	for _, targets := range [][]string{scope.DockerIDs, scope.LibvirtNames} {
 		for _, target := range targets {
@@ -192,7 +225,7 @@ func runCaptureProcess(ctx context.Context, binary string, request nativeCapture
 		}
 	}
 	status, body, ok := strings.Cut(output.String(), "\n\n")
-	if !ok || (status != "200" && status != "429" && status != "503") || !json.Valid([]byte(body)) {
+	if !ok || (status != "200" && status != "400" && status != "409" && status != "429" && status != "503") || !json.Valid([]byte(body)) {
 		return 503, captureUnavailable
 	}
 	code, _ := strconv.Atoi(status)
@@ -238,7 +271,13 @@ func fullCaptureScope() inventory.Scope {
 	return inventory.Scope{Docker: true, Libvirt: true, Storage: true}
 }
 
-func refreshInventoryScoped(parent context.Context, dir string, providers inventory.Providers, request nativeCaptureRequest, sampleMount func() storageMountGeneration) (int, string) {
+type captureStorageGate struct {
+	sampleMount func() storageMountGeneration
+	readMover   func() hostevents.Mover
+	readPath    func(context.Context, []model.Node, string) (model.Graph, error)
+}
+
+func refreshInventoryScoped(parent context.Context, dir string, providers inventory.Providers, request nativeCaptureRequest, gate *captureStorageGate) (int, string) {
 	if err := runtimeDirectory(dir, true); err != nil {
 		return 503, captureUnavailable
 	}
@@ -249,6 +288,21 @@ func refreshInventoryScoped(parent context.Context, dir string, providers invent
 	defer lock.Close()
 	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
 		return 429, `{"error":"Inventory collection is already running."}`
+	}
+	var selected model.Node
+	if request.PlannerPath != "" {
+		var status int
+		var body string
+		selected, status, body = selectPathRecheck(dir, request)
+		if status != 200 {
+			return status, body
+		}
+		if gate == nil || gate.readPath == nil {
+			return 503, captureUnavailable
+		}
+		if gate.readMover().State != "idle" || gate.sampleMount().Digest == "" {
+			return 409, recheckStorageChanging
+		}
 	}
 
 	now := time.Now()
@@ -273,10 +327,36 @@ func refreshInventoryScoped(parent context.Context, dir string, providers invent
 	outcome, historyOutcome := "failed", "skipped"
 	var measurements []diagnostics.CaptureSource
 	var storageProof storageObservation
-	if sampleMount != nil {
+	ctx, cancel := context.WithTimeout(parent, captureTimeLimit)
+	defer cancel()
+	var recheckFailure string
+	if selected.ID != "" {
+		providers.Storage = func(ctx context.Context, paths []model.Node) (model.Graph, error) {
+			if !slices.ContainsFunc(paths, func(node model.Node) bool {
+				return node.ID == selected.ID && node.Name == selected.Name && node.Kind == selected.Kind
+			}) {
+				return model.Graph{}, errors.New("the selected storage path is no longer configured")
+			}
+			observed, err := gate.readPath(ctx, paths, selected.ID)
+			if err == nil && !usableRecheckedPlacement(observed, selected) {
+				return model.Graph{}, errors.New("the selected storage path has no new placement observation")
+			}
+			return observed, err
+		}
+	}
+	if gate != nil {
 		collect := providers.Storage
 		providers.Storage = func(ctx context.Context, paths []model.Node) (model.Graph, error) {
-			snapshot, proof, err := captureStableStorage(ctx, paths, sampleMount, hostevents.ReadMover, collect)
+			snapshot, proof, err := captureStableStorage(ctx, paths, gate.sampleMount, gate.readMover, collect)
+			if selected.ID != "" && err != nil && ctx.Err() == nil {
+				recheckFailure = recheckPlacementUnavailable
+				if errors.Is(err, errStorageChanging) {
+					recheckFailure = recheckStorageChanging
+				}
+				// Do not replace the pinned snapshot with a cached or incomplete
+				// collection when the requested evidence could not be obtained.
+				cancel()
+			}
 			storageProof = proof
 			return snapshot, err
 		}
@@ -292,12 +372,13 @@ func refreshInventoryScoped(parent context.Context, dir string, providers invent
 			saveCaptureJournal(dir, entries)
 		}()
 	}
-	ctx, cancel := context.WithTimeout(parent, captureTimeLimit)
-	defer cancel()
 	snapshot, err := inventory.CaptureScoped(ctx, dir, providers, now, func(name string, limit int64) (*os.File, error) {
 		return openRuntimeFile(dir, name, syscall.O_RDONLY, limit)
 	}, scope)
 	if err != nil {
+		if recheckFailure != "" {
+			return 409, recheckFailure
+		}
 		if errors.Is(err, context.DeadlineExceeded) {
 			outcome = "timed_out"
 		}
@@ -305,7 +386,7 @@ func refreshInventoryScoped(parent context.Context, dir string, providers invent
 	}
 	outcome = snapshotOutcome(snapshot)
 	if storageProof.ObservedAt != "" {
-		publishStorageObservation(dir, snapshot, storageProof, sampleMount, hostevents.ReadMover)
+		publishStorageObservation(dir, snapshot, storageProof, gate.sampleMount, gate.readMover)
 	}
 	completeCaptureMeasurements(measurements, scope, snapshot.Coverage)
 	if _, err := history.NewStore(filepath.Join(dir, "history")).Save(snapshot); err != nil {
@@ -314,4 +395,55 @@ func refreshInventoryScoped(parent context.Context, dir string, providers invent
 	}
 	historyOutcome = "saved"
 	return 200, `{"status":"ok"}`
+}
+
+func selectPathRecheck(dir string, request nativeCaptureRequest) (model.Node, int, string) {
+	file, err := openRuntimeFile(dir, "snapshot.json", syscall.O_RDONLY, graph.MaxBytes)
+	if errors.Is(err, os.ErrNotExist) {
+		return model.Node{}, 409, recheckSnapshotChanged
+	}
+	if err != nil {
+		return model.Node{}, 503, captureUnavailable
+	}
+	defer file.Close()
+	g, err := graph.Decode(file)
+	if err != nil {
+		return model.Node{}, 503, captureUnavailable
+	}
+	_, canonical, err := history.Canonical(g)
+	if err != nil {
+		return model.Node{}, 503, captureUnavailable
+	}
+	if history.ID(canonical) != request.PlannerSnapshot {
+		return model.Node{}, 409, recheckSnapshotChanged
+	}
+	for _, node := range g.Nodes {
+		if node.ID == request.PlannerPath && node.Kind == "storage_path" && node.Attributes["storage_resolution"] == "virtual_share" &&
+			strings.HasPrefix(node.Name, "/mnt/user/") && path.Clean(node.Name) == node.Name {
+			return node, 200, ""
+		}
+	}
+	return model.Node{}, 400, recheckInvalid
+}
+
+func usableRecheckedPlacement(g model.Graph, selected model.Node) bool {
+	if g.Validate() != nil || !slices.ContainsFunc(g.Coverage, func(row model.Coverage) bool {
+		return row.Source == "unraid-storage" && row.Status == "complete" && !row.Stale
+	}) || !slices.ContainsFunc(g.Coverage, func(row model.Coverage) bool {
+		return row.Source == "storage-path-resolution" && (row.Status == "complete" || row.Status == "partial") && !row.Stale
+	}) {
+		return false
+	}
+	for _, node := range g.Nodes {
+		if node.ID != selected.ID || node.Name != selected.Name || node.Kind != selected.Kind {
+			continue
+		}
+		if node.Attributes["storage_resolution"] == "verified" {
+			return true
+		}
+		placement, ok := model.DecodeStorageFileVerification(node.Attributes[model.StorageFileVerificationAttribute])
+		return ok && placement.ObservedAt == g.CollectedAt &&
+			(placement.Complete || placement.Verified > 0 || placement.MultipleLocations > 0)
+	}
+	return false
 }

@@ -1,0 +1,110 @@
+#impactguard-app :is(.planner-timeline, .planner-comparison, .planner-preflight) {
+  border: 1px solid var(--ig-border);
+  border-radius: 8px;
+  background: var(--ig-inset);
+  padding: 10px 12px;
+  min-inline-size: 0;
+}
+
+#impactguard-app .planner-section-heading,
+#impactguard-app .planner-step-controls,
+#impactguard-app .planner-step {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 7px 10px;
+}
+
+#impactguard-app .planner-section-heading,
+#impactguard-app .planner-step { justify-content: space-between; }
+
+#impactguard-app .planner-section-heading h2 { font-size: 14px; }
+#impactguard-app #planner-comparison select { min-block-size: 36px; }
+#impactguard-app .planner-step-controls button { min-block-size: 35px; }
+#impactguard-app .planner-step-controls button[aria-pressed="true"],
+#impactguard-app .planner-step-select[aria-current="step"] {
+  border-color: var(--ig-accent);
+  background: var(--ig-selected);
+}
+
+#impactguard-app .planner-step-list {
+  display: grid;
+  gap: 6px;
+  list-style: none;
+  margin: 9px 0 0;
+  padding: 0;
+}
+
+#impactguard-app .planner-step-select {
+  display: flex;
+  flex: 1 1 17rem;
+  flex-wrap: wrap;
+  justify-content: flex-start;
+  align-items: center;
+  gap: 2px 7px;
+  min-inline-size: 0;
+  min-block-size: 42px;
+  text-align: start;
+  white-space: normal;
+}
+
+#impactguard-app .planner-step-select span,
+#impactguard-app .planner-compare-card h3,
+#impactguard-app .planner-compare-card li { overflow-wrap: anywhere; }
+#impactguard-app .planner-step-select span { color: var(--ig-muted); }
+#impactguard-app :is(.planner-step-state, .planner-comparison-state) {
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: var(--ig-control);
+  color: var(--ig-muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+#impactguard-app :is(.planner-step-state, .planner-comparison-state)[data-planner-state="blocked"],
+#impactguard-app .planner-comparison-state[data-planner-state="unavailable"] {
+  color: var(--ig-danger);
+  background: var(--ig-danger-surface);
+}
+#impactguard-app :is(.planner-step-state, .planner-comparison-state):is([data-planner-state="conditional"], [data-planner-state="uncertain"]) {
+  color: var(--ig-warning);
+  background: var(--ig-warning-surface);
+}
+#impactguard-app .planner-comparison-state[data-planner-state="keeps_access"] {
+  color: var(--ig-success);
+  background: var(--ig-success-surface);
+}
+
+#impactguard-app .planner-timeline-note {
+  margin: 7px 0 0;
+  color: var(--ig-muted);
+}
+
+#impactguard-app .planner-compare-results {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px 10px;
+  margin-block-start: 8px;
+}
+#impactguard-app .planner-compare-card {
+  border: 1px solid var(--ig-border);
+  border-radius: 7px;
+  background: var(--ig-panel);
+  padding: 8px 10px;
+}
+#impactguard-app .planner-compare-card :is(h3, h4, ul, p) { margin: 0; }
+#impactguard-app .planner-compare-card :is(h4, ul, p) { margin-block-start: 6px; }
+#impactguard-app .planner-compare-card ul { padding-inline-start: 19px; }
+#impactguard-app :is(.planner-reviewed-step, .planner-outcome-changes) { flex-basis: 100%; margin: 0; }
+#impactguard-app .planner-outcome-changes { min-inline-size: 0; }
+#impactguard-app .planner-compare-results > .planner-outcome-changes { grid-column: 1 / -1; }
+#impactguard-app .planner-outcome-changes :is(h3, p, ul) { margin: 0; }
+#impactguard-app .planner-outcome-changes h3 { font-size: 13px; }
+#impactguard-app .planner-outcome-changes ul { padding-inline-start: 16px; }
+#impactguard-app .planner-outcome-changes li { margin-block: 4px; overflow-wrap: anywhere; }
+#impactguard-app .planner-outcome-changes li > strong { margin-inline-end: 6px; }
+#impactguard-app .planner-outcome-changes .planner-comparison-state { display: inline-block; margin-block: 1px; }
+#impactguard-app .planner-preflight .impact-section { margin: 0; }
+
+@media (max-width: 620px) {
+  #impactguard-app .planner-compare-results { grid-template-columns: minmax(0, 1fr); }
+}

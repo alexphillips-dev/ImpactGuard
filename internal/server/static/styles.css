@@ -1,3 +1,5 @@
+@import url('./planner-timeline.css');
+
 body.ig-standalone { margin: 0; background: Canvas; color-scheme: light dark; }
 
 /* Aurora prepends its heading to the display box, above the native title. */
@@ -654,6 +656,8 @@ html:not(:where(.Theme--white, .Theme--black, .Theme--azure, .Theme--gray)) #imp
 #impactguard-app .map-evidence-endpoints .component-button { max-inline-size: 100%; }
 #impactguard-app .map-evidence-link.component-button { display: grid; gap: 3px; inline-size: 100%; padding: 6px 8px; }
 #impactguard-app .map-evidence-note { border-inline-start: 2px solid var(--ig-border); padding-inline-start: 7px; font-size: 12px; }
+#impactguard-app .map-path-recheck { display: grid; min-inline-size: 0; gap: 4px; }
+#impactguard-app .map-path-recheck .secondary[aria-disabled="true"] { opacity: .65; cursor: wait; }
 #impactguard-app .map-inspector .map-inspector-actions:not(.map-evidence-endpoints), #impactguard-app .map-impacts .map-impact-buttons { display: flex; flex-wrap: wrap; gap: 6px; }
 #impactguard-app .map-inspector-actions .component-button { max-inline-size: 100%; overflow-wrap: anywhere; }
 #impactguard-app .map-inspector .map-path-steps { list-style: decimal; padding-inline-start: 20px; }
@@ -741,6 +745,7 @@ html:not(:where(.Theme--white, .Theme--black, .Theme--azure, .Theme--gray)) #imp
 #impactguard-app [data-simulation-state="partial"] { --ig-simulation-color: var(--ig-danger); }
 #impactguard-app [data-simulation-state="uncertain"] { --ig-simulation-color: var(--ig-warning); }
 #impactguard-app [data-simulation-state="broken"] { --ig-simulation-color: var(--ig-danger); }
+#impactguard-app [data-simulation-state="keeps_access"] { --ig-simulation-color: var(--ig-success); }
 #impactguard-app [data-simulation-state="removed"],
 #impactguard-app [data-simulation-state="unavailable"] { --ig-simulation-color: var(--ig-muted); }
 #impactguard-app .map-simulation-glyph { pointer-events: none; }
@@ -750,7 +755,7 @@ html:not(:where(.Theme--white, .Theme--black, .Theme--azure, .Theme--gray)) #imp
 }
 #impactguard-app .map-edge[data-simulation-state] .edge-line { stroke: var(--ig-simulation-color); stroke-width: 2.6; }
 #impactguard-app .map-edge[data-simulation-state="uncertain"] .edge-line { stroke-dasharray: 4 4; }
-#impactguard-app .map-edge[data-simulation-state]:is(:hover, :focus-visible, [aria-pressed="true"]) .edge-line { stroke-width: 3.6; }
+#impactguard-app .map-edge[data-simulation-state]:is(:hover, :focus-visible, [aria-pressed="true"], [data-active-path="true"]) .edge-line { stroke-width: 3.6; }
 #impactguard-app .map-node[data-simulation-state] .map-node-box { stroke: var(--ig-simulation-color); stroke-width: 2.2; }
 #impactguard-app .map-node:is([data-simulation-state="removed"], [data-simulation-state="unavailable"]) .map-node-box {
   fill: var(--ig-inset); stroke-dasharray: 5 3;

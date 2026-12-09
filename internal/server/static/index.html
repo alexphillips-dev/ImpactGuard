@@ -219,7 +219,36 @@
             <button id="planner-latest" class="secondary" type="button" hidden>Use latest snapshot</button>
             <button id="planner-retry" class="secondary" type="button" hidden>Retry preview</button>
           </div>
+          <section id="planner-timeline" class="planner-timeline" aria-labelledby="planner-timeline-heading">
+            <div class="planner-section-heading">
+              <h2 id="planner-timeline-heading">Plan timeline</h2>
+              <div class="planner-step-controls">
+                <div class="planner-step-controls" id="planner-variants" role="group" aria-label="Active plan" hidden>
+                  <button id="planner-plan-a" type="button" class="secondary" aria-pressed="true">Plan A</button>
+                  <button id="planner-plan-b" type="button" class="secondary" aria-pressed="false">Plan B</button>
+                  <button id="planner-discard-b" type="button" class="secondary">Discard Plan B</button>
+                </div>
+                <button id="planner-add-step" type="button" class="secondary" disabled>Add step</button>
+                <button id="planner-fork" type="button" class="secondary" hidden>Duplicate as Plan B</button>
+              </div>
+            </div>
+            <ol id="planner-step-list" class="planner-step-list" hidden></ol>
+            <p id="planner-timeline-note" class="planner-timeline-note">Choose an action, then add it to the timeline.</p>
+          </section>
           <div id="planner-summary" class="planner-summary" hidden></div>
+          <div id="planner-preflight" class="planner-preflight" hidden></div>
+          <section id="planner-comparison" class="planner-comparison" aria-labelledby="planner-comparison-heading" hidden>
+            <div class="planner-section-heading">
+              <h2 id="planner-comparison-heading">Plan comparison</h2>
+              <div class="planner-step-controls">
+                <label for="planner-compare-step" id="planner-compare-step-label" hidden>Compare through</label>
+                <select id="planner-compare-step" hidden></select>
+                <button id="planner-compare" type="button" class="secondary">Compare plans</button>
+              </div>
+            </div>
+            <p id="planner-compare-status" class="planner-timeline-note" role="status" hidden></p>
+            <div id="planner-compare-results" class="planner-compare-results" hidden></div>
+          </section>
         </section>
         <div id="planner-map"></div>
       </div>

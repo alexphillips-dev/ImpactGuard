@@ -79,7 +79,7 @@
   },
   "$defs": {
     "count": {"type": "integer", "minimum": 0, "maximum": 1000000},
-    "operation": {"enum": ["graph", "status", "impact", "planner", "refresh", "diagnostics", "history", "compare", "activity", "refresh_task"]},
+    "operation": {"enum": ["graph", "status", "impact", "planner", "planner-recheck", "refresh", "diagnostics", "history", "compare", "activity", "refresh_task"]},
     "age": {"enum": ["under_1m", "1m_to_15m", "15m_to_1h", "1h_to_1d", "over_1d", "unknown"]},
     "kind": {
       "enum": ["backup", "container", "device", "disk", "docker_template", "filesystem", "host",
@@ -91,7 +91,8 @@
     "selectedKind": {
       "anyOf": [{"$ref": "#/$defs/kind"}, {"const": "none"}]
     },
-    "action": {"enum": ["stop_container", "remove_container", "offline_pool", "fail_disk", "remove_disk", "unknown"]},
+    "action": {"enum": ["stop_container", "start_container", "remove_container", "offline_pool", "restore_pool",
+      "fail_disk", "remove_disk", "replace_disk", "finish_rebuild", "unknown"]},
     "event": {
       "enum": [
         "open_dependency_map", "open_planner", "open_diagnostics", "map_view_changed", "planner_view_changed",
@@ -198,7 +199,7 @@
           "pool_outcome_unknown", "array_slot_emulated"]},
         "component_states": {
           "type": "object",
-          "propertyNames": {"enum": ["affected", "uncertain", "partial", "unknown"]},
+          "propertyNames": {"enum": ["affected", "uncertain", "partial", "unavailable", "unknown"]},
           "additionalProperties": {"$ref": "#/$defs/count"}
         },
         "relationship_states": {
@@ -207,6 +208,11 @@
           "additionalProperties": {"$ref": "#/$defs/count"}
         },
         "aggregation_limited": {"type": "boolean"},
+        "timeline_states": {
+          "type": "object",
+          "propertyNames": {"enum": ["applied", "blocked", "conditional", "unknown"]},
+          "additionalProperties": {"type": "integer", "minimum": 1, "maximum": 8}
+        },
         "file_verification": {
           "type": "object",
           "propertyNames": {"enum": ["paths", "complete_paths", "files_on_pool", "files_elsewhere", "multiple_locations", "unverified"]},

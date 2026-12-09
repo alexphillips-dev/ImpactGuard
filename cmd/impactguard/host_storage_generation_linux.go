@@ -11,6 +11,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/alexphillips-dev/ImpactGuard/internal/graph"
 	"github.com/alexphillips-dev/ImpactGuard/internal/history"
 	"github.com/alexphillips-dev/ImpactGuard/internal/hostevents"
 	"github.com/alexphillips-dev/ImpactGuard/internal/inventory"
@@ -33,6 +34,7 @@ type storageMountGeneration struct {
 type storageObservation struct {
 	Mount      storageMountGeneration `json:"mount"`
 	ObservedAt string                 `json:"observed_at"`
+	Snapshot   activityFileIdentity   `json:"snapshot"`
 }
 
 func readStorageMountGeneration(dir string, readMount func() ([32]byte, bool)) storageMountGeneration {
@@ -76,6 +78,18 @@ func publishStorageObservation(dir string, snapshot model.Graph, proof storageOb
 		readMover().State != "idle" || sampleMount() != proof.Mount {
 		return
 	}
+	// The worker still owns capture.lock. Record the exact file published
+	// with the validated observation before reporting the capture complete.
+	file, err := openRuntimeFile(dir, "snapshot.json", syscall.O_RDONLY, graph.MaxBytes)
+	if err != nil {
+		return
+	}
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil {
+		return
+	}
+	proof.Snapshot = activityIdentity(info)
 	data, err := json.Marshal(proof)
 	if err == nil {
 		_ = inventory.WriteAtomic(dir, storageObservationFile, data)
@@ -130,8 +144,19 @@ func nativeStorageChanging(snapshot *os.File) bool {
 func storageInTransition(latest activityFile, proof storageObservation, snapshot activityFileIdentity,
 	mover hostevents.Mover, mount storageMountGeneration, now time.Time,
 ) bool {
-	return mover.State != "idle" || latest.Mover != "idle" || latest.PendingStorage || latest.Watcher != "active" || activityExpired(latest, now) ||
+	if mover.State != "idle" || latest.Mover != "idle" || latest.PendingStorage || latest.Watcher != "active" || activityExpired(latest, now) ||
 		mount.Digest == "" || mount.Digest != latest.MountDigest || mount.Marker != latest.MountMarker ||
-		snapshot.Inode == 0 || !history.ValidID(latest.SnapshotID) || latest.StorageSnapshot != snapshot ||
-		latest.StorageObservedAt == "" || latest.StorageObservedAt != proof.ObservedAt || mount != proof.Mount
+		snapshot.Inode == 0 || !history.ValidID(latest.SnapshotID) || mount != proof.Mount {
+		return true
+	}
+	if latest.StorageSnapshot == snapshot {
+		return latest.StorageObservedAt == "" || latest.StorageObservedAt != proof.ObservedAt
+	}
+	// A foreground capture can complete between watcher heartbeats. A new
+	// receipt can bridge that gap only for the exact opened file, with a
+	// newer proof and unchanged idle watcher and mount fences.
+	prior, priorErr := time.Parse(time.RFC3339Nano, latest.StorageObservedAt)
+	observed, observedErr := time.Parse(time.RFC3339Nano, proof.ObservedAt)
+	return proof.Snapshot != snapshot || priorErr != nil || observedErr != nil || !observed.After(prior) ||
+		observed.After(now) || now.Sub(observed) >= activityHeartbeatLimit
 }

@@ -53,6 +53,32 @@ func TestZFSStorageTopologyUsesOnlyVerifiedDataVdevs(t *testing.T) {
 	}
 }
 
+func TestZFSStorageFaultDomainsRetainSeparateMirrorsAndParity(t *testing.T) {
+	body := zfsMirrorBody + "\n          raidz2-1 ONLINE 0 0 0\n" +
+		"            /dev/sdd1 ONLINE 0 0 0\n            /dev/sde1 ONLINE 0 0 0\n            /dev/sdf1 ONLINE 0 0 0"
+	raw := zfsHealthFixture("ONLINE", body)
+	topology, ok := parseZFSStatus([]byte(raw), "cache_test")
+	if !ok || !slices.Equal(topology.faultGroups, []poolFaultGroup{{1, true}, {2, true}}) {
+		t.Fatalf("wrong fault domain limits: %+v", topology)
+	}
+	for i, member := range topology.members {
+		if (i < 2 && member.faultGroup != 0) || (i >= 2 && member.faultGroup != 1) {
+			t.Fatalf("wrong fault domain for member %d: %+v", i, member)
+		}
+	}
+	for _, candidate := range []string{
+		strings.Replace(raw, "scrub repaired 0B", "resilver in progress", 1),
+		strings.Replace(raw, "config:", "expand: expansion in progress\nconfig:", 1),
+		strings.Replace(raw, "config:", "remove: Evacuation of mirror-0 in progress\nconfig:", 1),
+		zfsHealthFixture("ONLINE", body+"\n        special\n          /dev/sdg1 ONLINE 0 0 0"),
+	} {
+		topology, ok := parseZFSStatus([]byte(candidate), "cache_test")
+		if !ok || len(topology.faultGroups) != 0 {
+			t.Fatalf("claimed a steady-state model for an active or unsupported layout: %+v", topology)
+		}
+	}
+}
+
 func TestCollectStorageNativeTopologySMARTAndParkedPools(t *testing.T) {
 	disks := `["cache_test"]
 name="cache_test"
@@ -144,6 +170,12 @@ fsStatus="Unmounted"
 		parked.Attributes[model.PoolMembershipObservedAtAttribute] != "" {
 		t.Fatalf("storage evidence did not distinguish health, stale SMART, emulation and standby: %+v", graph)
 	}
+	fault, ok := model.DecodePoolFaultModel(nodes[poolID].Attributes[model.StoragePoolFaultModelAttribute])
+	if !ok || fault.ObservedAt != graph.CollectedAt || len(fault.Groups) != 1 ||
+		!fault.Groups[0].Exact || fault.Groups[0].ToleratedLosses != 1 ||
+		!slices.Contains(fault.Groups[0].Members, chosen.ID) || !slices.Contains(fault.Groups[0].Members, second.ID) {
+		t.Fatalf("the modeled mirror does not use current captured membership: %+v", fault)
+	}
 	if len(graph.Edges) != 2 {
 		t.Fatalf("unexpected pool membership: %+v", graph.Edges)
 	}
@@ -172,6 +204,9 @@ fsStatus="Unmounted"
 		t.Fatalf("remounted storage attributed to captured topology: %+v, %v", changed.Edges, err)
 	}
 	for _, node := range changed.Nodes {
+		if node.Attributes[model.StoragePoolFaultModelAttribute] != "" {
+			t.Fatalf("published a fault model across a concurrent remount: %+v", node)
+		}
 		if node.Attributes["storage_array_access"] != "" || node.Attributes["storage_members"] != "" ||
 			node.Attributes[model.PoolMembershipObservedAtAttribute] != "" {
 			t.Fatalf("remounted storage kept uncertain topology: %+v", node)

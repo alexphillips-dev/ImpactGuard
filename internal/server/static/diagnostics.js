@@ -18,7 +18,7 @@ const sources = ['docker', 'docker-dependencies', 'docker-engine', 'docker-templ
 const discoverySources = ['docker', 'docker-engine', 'docker-templates', 'operator-dependencies', 'libvirt', 'unraid-storage', 'unraid-api'];
 const coverageStates = ['complete', 'partial', 'unavailable', 'demo', 'unknown'];
 const completeness = ['complete', 'partial', 'unknown'];
-const operations = ['graph', 'status', 'impact', 'planner', 'refresh', 'diagnostics', 'history', 'compare'];
+const operations = ['graph', 'status', 'impact', 'planner', 'planner-recheck', 'refresh', 'diagnostics', 'history', 'compare'];
 const operationOutcomes = ['ok', 'warning', 'http_error', 'network_error', 'invalid_response', 'aborted', 'timed_out', 'snapshot_changed'];
 const scenarios = ['failure', 'remove', 'update', 'migration', 'path_change', 'network_change'];
 

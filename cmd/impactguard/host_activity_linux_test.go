@@ -115,6 +115,30 @@ func TestStorageReceiptRequiresFreshWatcherForTheOpenedSnapshot(t *testing.T) {
 		!check(watcher, proof, firstInfo, storageMountGeneration{Digest: mount.Digest, Marker: "new mount event"}) {
 		t.Fatal("snapshot replacement, absent receipt, or changed mount was accepted")
 	}
+	committedWhileWatcherWasIdle := storageObservation{ObservedAt: now.Add(-time.Second).Format(time.RFC3339Nano),
+		Mount: mount, Snapshot: activityIdentity(secondInfo)}
+	if check(watcher, committedWhileWatcherWasIdle, secondInfo, mount) {
+		t.Fatal("foreground capture could not use a newer receipt before the idle watcher sampled the exact committed file")
+	}
+	if !check(watcher, committedWhileWatcherWasIdle, firstInfo, mount) ||
+		!check(watcher, committedWhileWatcherWasIdle, secondInfo, storageMountGeneration{Digest: mount.Digest, Marker: "later"}) {
+		t.Fatal("a foreground receipt verified the wrong snapshot or mount")
+	}
+	pending := watcher
+	pending.PendingStorage = true
+	activeMover := watcher
+	activeMover.Mover = "active"
+	if !check(pending, committedWhileWatcherWasIdle, secondInfo, mount) || !check(activeMover, committedWhileWatcherWasIdle, secondInfo, mount) ||
+		!storageInTransition(watcher, committedWhileWatcherWasIdle, activityIdentity(secondInfo), hostevents.Mover{State: "active"}, mount, now) {
+		t.Fatal("a foreground receipt bypassed pending storage or Mover activity")
+	}
+	for _, invalid := range []string{observed, now.Add(-time.Minute).Format(time.RFC3339Nano), now.Add(time.Second).Format(time.RFC3339Nano), "malformed"} {
+		badReceipt := committedWhileWatcherWasIdle
+		badReceipt.ObservedAt = invalid
+		if !check(watcher, badReceipt, secondInfo, mount) {
+			t.Fatal("a foreground capture accepted stale or invalid receipt time")
+		}
+	}
 	for _, modify := range []func(*activityFile){
 		func(w *activityFile) { w.Watcher = "unavailable" },
 		func(w *activityFile) { w.UpdatedAt = "" },
@@ -203,6 +227,13 @@ func TestActivitySeparatesStorageProgressFromUnconfirmedEvidence(t *testing.T) {
 
 func TestStorageReceiptPublishesOnlyStableCommittedObservation(t *testing.T) {
 	dir := t.TempDir()
+	if err := inventory.WriteAtomic(dir, "snapshot.json", []byte("committed fixture")); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(filepath.Join(dir, "snapshot.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
 	at := activityTime()
 	snapshot := model.Graph{Coverage: []model.Coverage{
 		{Source: "unraid-storage", Status: "complete", ObservedAt: at},
@@ -224,6 +255,7 @@ func TestStorageReceiptPublishesOnlyStableCommittedObservation(t *testing.T) {
 	}
 	snapshot.Coverage[1].Stale = false
 	publishStorageObservation(dir, snapshot, proof, sample, mover)
+	proof.Snapshot = activityIdentity(info)
 	if record := readStorageObservation(dir); record != proof {
 		t.Fatalf("did not publish the current storage observation: %+v", record)
 	}

@@ -48,7 +48,22 @@ const simulationStates = {
   uncertain: {symbol: '?', label: t('Uncertain impact')},
   removed: {symbol: '⊘', label: t('Simulated removal')},
   unavailable: {symbol: '⊘', label: t('Simulated unavailability')},
+  keeps_access: {symbol: '✓', label: t('Verified files stay accessible')},
 };
+const simulationReasons = new Map([
+  ['simulated_unavailable', t('The selected action takes this component out of service in the preview.')],
+  ['recorded_dependency', t('Recorded configuration shows this component depends on the simulated change.')],
+  ['verified_file_impact', t('Recorded file locations show which checked files would become inaccessible.')],
+  ['placement_verified_elsewhere', t('The checked files reside on other storage and retain their backing in this preview.')],
+  ['storage_changing', t('Storage or Mover activity prevented verification. Try again after it finishes.')],
+  ['storage_evidence_stale', t('The captured storage evidence is too old or could not be matched to the current mount state.')],
+  ['pool_outcome_unknown', t('The captured pool layout or health cannot establish whether the pool would stay online.')],
+  ['disk_access_unverified', t('The captured evidence cannot establish whether this disk path would stay accessible after failure.')],
+  ['file_placement_not_captured', t('File placement for this share path was not verified in the capture.')],
+  ['file_placement_incomplete', t('Some files or folders could not be checked.')],
+  ['inferred_dependency', t('This path contains an inferred relationship. Confirm the dependency before acting.')],
+]);
+
 function evidenceFacts(fields) {
   const facts = element('dl', undefined, 'map-node-facts');
   for (const [label, value] of fields) {
@@ -69,10 +84,10 @@ function evidenceSection(key, title, ...children) {
   return section;
 }
 
-function fileVerificationSection(verification, pathName) {
+function fileVerificationSection(verification, pathName, cumulative = false) {
   const fields = [
     [kindLabel('storage_path'), pathName],
-    [t('Files found only on this pool'), number(verification.files_on_pool)],
+    [cumulative ? t('Files found only on simulated unavailable storage') : t('Files found only on this pool'), number(verification.files_on_pool)],
     [t('Files verified on other storage'), number(verification.files_elsewhere)],
     [t('Files with multiple reported locations'), number(verification.multiple_locations)],
     [t('Entries with unverified backing'), number(verification.unverified)],
@@ -216,6 +231,7 @@ function simulationBadge(state) {
 
 export function createDependencyMap(root, {
   selectComponent, containerIconURL, pdf, detail, idPrefix = '', canFocusComponent = () => true, focusLabel = t('Focus component'),
+  recheckEvidence,
 }) {
   const find = id => root.querySelector(`#${idPrefix}${id}`);
   const topology = find('map-topology');
@@ -268,6 +284,9 @@ export function createDependencyMap(root, {
   let simulation = null;
   let simulatedNodes = new Map();
   let simulatedEdges = new Map();
+  const simulatedPaths = new Map();
+  const simulatedEdgePaths = new Map();
+  let recheck;
   const verifiedPaths = new Map();
   let trace = null;
   let highlights = new Set();
@@ -298,7 +317,7 @@ export function createDependencyMap(root, {
       visibleRelationships: overviewOpen ? 0 : projection?.edges.length,
       hiddenComponents: overviewOpen ? 0 : projection?.hidden.size,
       movedCards: movedCards.size, inspectType: overviewOpen ? undefined : inspection?.type,
-      traceActive: !overviewOpen && Boolean(trace),
+      traceActive: !overviewOpen && Boolean(activeTrace()),
       zoom: view === 'diagram' && !diagram.hidden ? zoom : undefined,
     });
   }
@@ -428,10 +447,20 @@ export function createDependencyMap(root, {
     }
   }
 
+  function activeTrace() {
+    if (inspection?.type === 'edge') return simulatedEdgePaths.get(inspection.key) ?? trace;
+    if (inspection?.type === 'node') return simulatedPaths.get(inspection.key) ?? trace;
+    return trace;
+  }
+
   function inspect(type, key, moveFocus = false, listRow) {
+    const previousTrace = activeTrace();
     inspection = {type, key, listRow};
-    syncInspection();
-    renderEvidence();
+    if (simulation && previousTrace !== activeTrace()) renderTopology();
+    else {
+      syncInspection();
+      renderEvidence();
+    }
     detail?.event(`${diagnosticEvent}_evidence_selected`);
     publishDiagnostics();
     if (moveFocus) evidenceHeading.focus();
@@ -486,7 +515,7 @@ export function createDependencyMap(root, {
   function drawNode(id, node, label) {
     const position = layout.positions.get(id);
     const isStale = stale(nodeSources(node));
-    const active = trace?.path?.includes(id) === true;
+    const active = activeTrace()?.path?.includes(id) === true;
     const state = simulatedNodes.get(id);
     const title = state ? [nodeName(node), simulationStates[state].label].join(' · ') : nodeName(node);
     const group = svgControl({
@@ -608,7 +637,7 @@ export function createDependencyMap(root, {
     }
     for (const [id, {node}] of projection.nodes) content.append(drawNode(id, node, labels.get(id)));
     plot.replaceChildren(content);
-    plot.classList.toggle('map-links-muted', Boolean(trace));
+    plot.classList.toggle('map-links-muted', Boolean(activeTrace()?.hops?.length));
     if (layout.positions.size) viewport.setBounds(diagramBounds());
   }
 
@@ -820,8 +849,9 @@ export function createDependencyMap(root, {
     const consumption = state === 'partial' && verifiedPaths.get(edge.to);
     if (backing || consumption) {
       const proof = backing || consumption;
-      content.append(fileVerificationSection(proof, nodeName(index.nodes.get(proof.path_id))));
+      content.append(fileVerificationSection(proof, nodeName(index.nodes.get(proof.path_id)), Boolean(simulation?.timeline)));
     }
+    appendSimulationEvidence(content, simulatedEdgePaths.get(edgeKey(edge)), [edge.from, edge.to]);
     const endpoints = element('dl', undefined, 'map-evidence-endpoints map-inspector-actions');
     for (const [label, id] of [[t('From'), edge.from], [t('To'), edge.to]]) {
       const row = element('div');
@@ -868,16 +898,86 @@ export function createDependencyMap(root, {
 
   function appendFileEvidence(content, id) {
     const direct = verifiedPaths.get(id);
-    if (direct) content.append(fileVerificationSection(direct));
+    if (direct) content.append(fileVerificationSection(direct, undefined, Boolean(simulation?.timeline)));
     const listed = new Set();
     for (const edge of index.connected.get(id) ?? []) {
       if (edge.from !== id || listed.has(edge.to) || simulatedEdges.get(edgeKey(edge)) !== 'partial') continue;
       const verification = verifiedPaths.get(edge.to);
       if (verification) {
         listed.add(edge.to);
-        content.append(fileVerificationSection(verification, nodeName(index.nodes.get(edge.to))));
+        content.append(fileVerificationSection(verification, nodeName(index.nodes.get(edge.to)), Boolean(simulation?.timeline)));
       }
     }
+  }
+
+  function renderRecheckStatus(focus) {
+    renderEvidence();
+    restoreMapControl(focus);
+  }
+
+  function recheckControl(id) {
+    const control = button(t('Recheck file placement'), async () => {
+      if (recheck?.pending || !recheckEvidence || !simulation?.snapshot_id) return;
+      const focus = focusedMapControl();
+      const snapshot = simulation.snapshot_id;
+      const request = {id, snapshot, pending: true, message: t('Checking file placement…')};
+      recheck = request;
+      renderRecheckStatus(focus);
+      try {
+        request.message = await recheckEvidence(id, snapshot);
+      } catch {
+        request.message = t('Could not recheck this path. The plan still uses the previous evidence.');
+      }
+      request.pending = false;
+      renderRecheckStatus(focusedMapControl());
+    });
+    control.dataset.inspectorFocus = JSON.stringify(['recheck', id]);
+    if (recheck?.pending) control.setAttribute('aria-disabled', 'true');
+    return control;
+  }
+
+  function appendSimulationEvidence(content, explanation, ids) {
+    if (!simulation) return;
+    const hops = Array.isArray(explanation?.hops) ? explanation.hops : [];
+    if (explanation) {
+      const cause = index.nodes.get(explanation.target_id);
+      const section = evidenceSection('simulation-outcome', t('Simulation outcome'));
+      if (cause) section.append(evidenceFacts([[t('Source of impact'), nodeName(cause)]]));
+      const reason = simulationReasons.get(explanation.reason);
+      if (reason) section.append(element('p', reason));
+      const steps = element('ol', undefined, 'map-path-steps');
+      for (const hop of hops) {
+        const key = edgeKey(hop);
+        const edge = edges.get(key);
+        if (!edge) continue;
+        const item = element('li');
+        const control = button(edgeName(edge), () => inspect('edge', key, true), 'component-button');
+        control.dataset.inspectorFocus = JSON.stringify(['simulation-path', key]);
+        item.append(control);
+        steps.append(item);
+      }
+      if (steps.childElementCount) section.append(steps);
+      if (explanation.path_truncated) section.append(element('p', t('… The report abbreviated this path. Only recorded links are shown.'), 'map-evidence-note'));
+      if (index.nodes.get(explanation.id)?.kind === 'container' && ['affected', 'partial', 'uncertain'].includes(simulatedNodes.get(explanation.id))) {
+        section.append(element('p', t('Application health and behavior remain unverified.'), 'map-evidence-note'));
+      }
+      if (section.childElementCount > 1) content.append(section);
+    }
+    if (!recheckEvidence || !simulation.snapshot_id) return;
+    const candidates = new Set([...ids, ...(explanation?.path ?? [])]);
+    const paths = [...candidates].filter(id => {
+      const node = index.nodes.get(id);
+      return node?.kind === 'storage_path' && node.attributes?.storage_resolution === 'virtual_share' && node.name?.startsWith('/mnt/user/');
+    });
+    if (paths.length === 0) return;
+    const actions = element('div', undefined, 'map-inspector-actions');
+    for (const id of paths) {
+      const row = element('div', undefined, 'map-path-recheck');
+      if (paths.length > 1 || !ids.includes(id)) row.append(element('span', nodeName(index.nodes.get(id))));
+      row.append(recheckControl(id));
+      actions.append(row);
+    }
+    content.append(evidenceSection('placement-recheck', t('File placement'), actions));
   }
 
   function renderNodeEvidence(node) {
@@ -888,13 +988,15 @@ export function createDependencyMap(root, {
     const dependents = related.filter(([, edge]) => edge.to === node.id);
     const sources = [...new Map([...nodeSources(node), ...related.flatMap(([, edge]) => edgeSources(edge))]
       .map(source => [source.source, source])).values()];
-    const {badges, fields, notes} = componentEvidenceFacts(node, connected, coverage.get('storage-path-resolution')?.stale === true);
+    const storageStale = simulation?.storage_changing === true || coverage.get('storage-path-resolution')?.stale === true;
+    const {badges, fields, notes} = componentEvidenceFacts(node, connected, storageStale);
     const tags = badges.map(label => element('span', label, 'map-status'));
     if (stale(sources)) tags.push(element('span', t('Stale evidence'), 'map-status map-status-stale'));
     const state = simulatedNodes.get(node.id);
     if (state) tags.push(simulationBadge(state));
     content.append(evidenceIdentity(componentName(node), node.kind, tags));
     appendFileEvidence(content, node.id);
+    appendSimulationEvidence(content, simulatedPaths.get(node.id), [node.id]);
     const actions = element('div', undefined, 'map-inspector-actions');
     if (node.kind === 'container' || node.kind === 'docker_template') {
       const relatedKind = node.kind === 'container' ? 'docker_template' : 'container';
@@ -947,6 +1049,10 @@ export function createDependencyMap(root, {
     if (state) badges.push(simulationBadge(state));
     content.append(evidenceIdentity(name, affected?.kind, badges));
     appendFileEvidence(content, impact.id);
+    if (simulation && simulatedPaths.has(impact.id)) {
+      appendSimulationEvidence(content, simulatedPaths.get(impact.id), [impact.id]);
+      return content;
+    }
     if (impact.mechanism || impact.assumption) {
       const details = evidenceSection('assessment', t('Potential impact'));
       if (impact.mechanism) details.append(element('p', kindLabel(impact.mechanism)));
@@ -1001,12 +1107,18 @@ export function createDependencyMap(root, {
     const inspectionChanged = renderedInspection?.type !== inspection?.type || renderedInspection?.key !== inspection?.key;
     evidence.replaceChildren(node ? renderNodeEvidence(node) : edge ? renderEdgeEvidence(edge)
       : inspection?.type === 'impact' && trace ? renderImpactEvidence(trace) : element('p', t('Select a component or a relationship.'), 'map-evidence-note'));
+    if (recheck?.message && (node?.id === recheck.id || edge?.from === recheck.id
+      || edge?.to === recheck.id || activeTrace()?.path?.includes(recheck.id))) {
+      const notice = element('p', recheck.message, 'map-evidence-note');
+      notice.setAttribute('role', 'status');
+      evidence.prepend(notice);
+    }
     if (inspectionChanged) inspector.scrollTop = 0;
     renderedInspection = inspection;
   }
 
   function renderImpacts() {
-    const impacts = Array.isArray(report?.impacts) ? report.impacts : [];
+    const impacts = simulation ? simulationImpacts() : Array.isArray(report?.impacts) ? report.impacts : [];
     const shown = impacts.filter(impact => !isResultHidden?.(impact.kind, impact.classification));
     impactPanel.hidden = !report;
     impactPanel.replaceChildren();
@@ -1156,7 +1268,7 @@ export function createDependencyMap(root, {
     setVisibility();
     const filter = {confidence: confidence.value, relation: relation.value};
     const previousNodes = projection?.nodes;
-    projection = projectMap(index, edges, selection, filter, trace, highlights, isResultHidden);
+    projection = projectMap(index, edges, selection, filter, activeTrace(), highlights, isResultHidden);
     const layoutChanged = reflow && previousNodes && (previousNodes.size !== projection.nodes.size
       || [...projection.nodes].some(([id, {layer}]) => previousNodes.get(id)?.layer !== layer));
     if (layoutChanged) {
@@ -1204,6 +1316,12 @@ export function createDependencyMap(root, {
     if (Array.isArray(report?.coverage)) {
       for (const source of report.coverage) {
         if (typeof source?.source === 'string') coverage.set(source.source, source);
+      }
+    }
+    if (simulation?.storage_changing) {
+      for (const key of ['storage-path-resolution', 'unraid-storage']) {
+        const source = coverage.get(key);
+        if (source) coverage.set(key, {...source, stale: true});
       }
     }
   }
@@ -1283,34 +1401,58 @@ export function createDependencyMap(root, {
     simulation = null;
     simulatedNodes.clear();
     simulatedEdges.clear();
+    simulatedPaths.clear();
+    simulatedEdgePaths.clear();
     verifiedPaths.clear();
   }
 
   function setSimulation(value) {
     if (!simulation && !value) return;
     clearSimulation();
-    if (value?.report.selected.id === selection) {
+    if (value?.report?.selected?.id === selection) {
       simulation = value;
+      if (recheck && !recheck.pending && recheck.snapshot !== value.snapshot_id) recheck = undefined;
       if (Array.isArray(value.storage_verification)) {
         for (const result of value.storage_verification) {
           if (index.nodes.get(result?.path_id)?.kind === 'storage_path') verifiedPaths.set(result.path_id, result);
         }
       }
-      for (const node of value.components) {
-        if (index.nodes.has(node.id) && ['affected', 'uncertain', 'partial'].includes(node.state)) simulatedNodes.set(node.id, node.state);
+      for (const node of [...value.components, ...(value.keeps_access ?? [])]) {
+        if (index.nodes.has(node.id) && Object.hasOwn(simulationStates, node.state)) simulatedNodes.set(node.id, node.state);
       }
       for (const edge of value.relationships) {
         const key = edgeKey(edge);
         if (edges.has(key) && ['broken', 'affected', 'uncertain', 'partial'].includes(edge.state)) simulatedEdges.set(key, edge.state);
       }
-      const selectedState = {remove_container: 'removed', remove_disk: 'removed'};
-      simulatedNodes.set(selection, selectedState[value.action] ?? 'unavailable');
+      for (const explanation of value.explanations ?? []) {
+        if (!index.nodes.has(explanation.id) || !Array.isArray(explanation.path) || !Array.isArray(explanation.hops)) continue;
+        simulatedPaths.set(explanation.id, explanation);
+        for (const hop of explanation.hops) {
+          const key = edgeKey(hop);
+          const existing = simulatedEdgePaths.get(key);
+          if (edges.has(key) && (!existing || explanation.id === hop.from)) simulatedEdgePaths.set(key, explanation);
+        }
+      }
+      if (!value.timeline) {
+        const selectedState = {remove_container: 'removed', remove_disk: 'removed'};
+        simulatedNodes.set(selection, selectedState[value.action] ?? 'unavailable');
+      }
     }
     setReport(simulation?.report, simulation?.capture_freshness);
   }
 
+  function simulationImpacts() {
+    const reported = new Map((report?.impacts ?? []).map(impact => [impact.id, impact]));
+    return [...simulatedNodes.keys()].filter(id => id !== selection && simulatedNodes.get(id) !== 'keeps_access')
+      .map(id => {
+        const node = index.nodes.get(id);
+        const evidence = simulatedPaths.get(id);
+        return {...node, ...(reported.get(id) ?? {}), ...evidence};
+      }).sort(compareNodes);
+  }
+
   function focusImpact(id) {
-    const selectedImpact = report?.impacts?.find(impact => impact.id === id);
+    const selectedImpact = simulation ? simulationImpacts().find(impact => impact.id === id) : report?.impacts?.find(impact => impact.id === id);
     if (!selectedImpact || !index.nodes.has(id) || isResultHidden?.(selectedImpact.kind, selectedImpact.classification)) return false;
     trace = selectedImpact;
     inspection = {type: 'impact', key: id};

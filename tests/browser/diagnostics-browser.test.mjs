@@ -23,6 +23,8 @@ test('browser diagnostics retain useful workflow details without retaining suppl
       components: [{state: 'affected', id: omitted}, {state: omitted, id: omitted}, {state: 'partial'}],
       relationships: [{state: 'broken', from: omitted, to: omitted}],
       storage_assessment: 'pool_expected_unavailable',
+      timeline: [{status: 'applied', node: omitted}, {status: 'blocked', node: omitted}, {status: omitted}],
+      explanations: [{id: omitted, path: [omitted], target_id: omitted}],
       storage_verification: [{path_id: omitted, observed_at: omitted, complete: true,
         files_on_pool: 2, files_elsewhere: 1, multiple_locations: 3, unverified: 4}],
     },
@@ -41,6 +43,7 @@ test('browser diagnostics retain useful workflow details without retaining suppl
   tracker.request('refresh', 'ok', 50, 200);
   tracker.request('refresh', 'http_error', 1_500, 429);
   tracker.request('compare', 'ok', 50, 200);
+  tracker.request('planner-recheck', 'ok', 50, 200);
   tracker.validation('compare', 'invalid_response');
   tracker.request('graph', 'http_error', 5_150, 488);
   tracker.request('activity', 'timed_out', undefined, omitted);
@@ -65,6 +68,7 @@ test('browser diagnostics retain useful workflow details without retaining suppl
   assert.equal(bundle.planner.last_preview.storage_assessment, 'pool_expected_unavailable');
   assert.deepEqual(bundle.planner.last_preview.component_states, {affected: 1, unknown: 1, partial: 1});
   assert.deepEqual(bundle.planner.last_preview.relationship_states, {broken: 1});
+  assert.deepEqual(bundle.planner.last_preview.timeline_states, {applied: 1, blocked: 1, unknown: 1});
   assert.deepEqual(bundle.planner.last_preview.file_verification, {paths: 1, complete_paths: 1,
     files_on_pool: 2, files_elsewhere: 1, multiple_locations: 3, unverified: 4});
   assert.deepEqual(bundle.native_activity, {transport: 'retrying',
@@ -82,6 +86,7 @@ test('browser diagnostics retain useful workflow details without retaining suppl
   assert.deepEqual(bundle.recent_request_issues.map(row => row.operation), ['refresh', 'graph', 'activity']);
   assert.deepEqual(bundle.requests.compare.validation, {invalid_response: 1});
   assert.equal(bundle.requests.compare.outcomes.ok, 1, 'semantic validation is independent of the HTTP request result');
+  assert.equal(bundle.requests['planner-recheck'].outcomes.ok, 1);
   assert.ok(bundle.recent_events.some(row => row.name === 'map_pdf_failed'));
   assert.ok(bundle.recent_events.every(row => row.age === 'under_1m'));
   const json = JSON.stringify(bundle);

@@ -16,13 +16,18 @@ if ($method !== 'GET' && $method !== 'POST') {
     header('Allow: GET, POST');
     ig_api_error(405, 'Unsupported request method.');
 }
-$params = ig_query($_SERVER['QUERY_STRING'] ?? '', ['route', 'node', 'scenario', 'action', 'snapshot', 'offset', 'limit', 'kind', 'base', 'target', 'name']);
+$params = ig_query($_SERVER['QUERY_STRING'] ?? '', [
+    'route', 'node', 'scenario', 'action', 'snapshot', 'offset', 'limit', 'kind', 'base', 'target', 'name', 'steps', 'step',
+], ['steps' => 3900]);
 if ($params === null || !isset($params['route'])) {
     ig_api_error(400, 'Invalid ImpactGuard request.');
 }
 
 $route = $params['route'];
 unset($params['route']);
+if ((isset($params['steps']) || isset($params['step'])) && ($route !== 'planner' || $method !== 'GET')) {
+    ig_api_error(400, 'Invalid ImpactGuard request.');
+}
 if ($route === 'container-icon' && $method === 'GET') {
     if (array_keys($params) !== ['name'] || preg_match('/\A[A-Za-z0-9][A-Za-z0-9_.-]{0,245}\z/', $params['name']) !== 1) {
         ig_api_error(400, 'Invalid container icon request.');
@@ -52,6 +57,18 @@ if (in_array($route, ['refresh', 'refresh-task'], true) && $method === 'POST') {
         ig_api_error(400, 'Invalid inventory refresh request.');
     }
     $response = ig_run(['capture-unraid'], 32);
+    if (($response[0] ?? 0) === 200) {
+        ig_publish_capture_hint();
+    }
+} elseif ($route === 'planner-recheck' && $method === 'POST') {
+    if (!ig_host_checked_csrf()) {
+        ig_api_error(403, 'Unraid request verification is required.');
+    }
+    if ($_POST !== [] || count($params) !== 2 || preg_match('/\A[a-f0-9]{64}\z/', $params['snapshot'] ?? '') !== 1 ||
+        preg_match('/\Amount:[a-f0-9]{64}\z/', $params['node'] ?? '') !== 1) {
+        ig_api_error(400, 'Invalid ImpactGuard request.');
+    }
+    $response = ig_run(['capture-unraid', $params['snapshot'], $params['node']], 32);
     if (($response[0] ?? 0) === 200) {
         ig_publish_capture_hint();
     }

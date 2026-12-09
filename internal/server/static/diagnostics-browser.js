@@ -10,10 +10,11 @@ const kinds = ['backup', 'container', 'device', 'disk', 'docker_template', 'file
 const relations = ['attached_to', 'configured_for', 'disk_on', 'hosted_on', 'mounts', 'pool_member',
   'protected_by', 'reads_from', 'requires', 'routes_to', 'shares_network_namespace', 'within_share', 'other'];
 const scenarios = ['failure', 'remove', 'update', 'migration', 'path_change', 'network_change'];
-const actions = ['stop_container', 'remove_container', 'offline_pool', 'fail_disk', 'remove_disk'];
+const actions = ['stop_container', 'start_container', 'remove_container', 'offline_pool', 'restore_pool',
+  'fail_disk', 'remove_disk', 'replace_disk', 'finish_rebuild'];
 const captureOutcomes = ['started', 'ok', 'warning', 'busy', 'failed', 'timed_out', 'reload_failed'];
 const transportStates = ['disabled', 'polling', 'connecting', 'connected', 'retrying', 'paused'];
-const operations = ['graph', 'status', 'impact', 'planner', 'refresh', 'diagnostics', 'history', 'compare', 'activity'];
+const operations = ['graph', 'status', 'impact', 'planner', 'planner-recheck', 'refresh', 'diagnostics', 'history', 'compare', 'activity'];
 const operationOutcomes = ['ok', 'warning', 'http_error', 'network_error', 'invalid_response', 'aborted', 'timed_out', 'snapshot_changed'];
 const eventNames = [
   'open_dependency_map', 'open_planner', 'open_diagnostics', 'map_view_changed', 'planner_view_changed',
@@ -100,6 +101,12 @@ function previewStats(value, storageRecheck) {
       }
     }
   }
+  const timelineStates = {};
+  if (Array.isArray(value.timeline)) {
+    for (const step of value.timeline.slice(0, 8)) {
+      increment(timelineStates, member(step?.status, ['applied', 'blocked', 'conditional']));
+    }
+  }
   return {
     action: member(value.action, actions),
     resource_kind: member(value.report?.selected?.kind, kinds),
@@ -110,10 +117,11 @@ function previewStats(value, storageRecheck) {
     storage_outcome_unknown: value.storage_outcome_unknown === true,
     storage_assessment: storageRecheck ? 'suppressed' : member(value.storage_assessment,
       ['pool_expected_available', 'pool_expected_unavailable', 'pool_outcome_unknown', 'array_slot_emulated'], 'none'),
-    component_states: states(value.components, ['affected', 'uncertain', 'partial']),
+    component_states: states(value.components, ['affected', 'uncertain', 'partial', 'unavailable']),
     relationship_states: states(value.relationships, ['affected', 'uncertain', 'partial', 'broken']),
     aggregation_limited: [value.components, value.relationships, proofs].some(rows => Array.isArray(rows) && rows.length > maxPreviewRows),
     file_verification: verification,
+    ...(Array.isArray(value.timeline) ? {timeline_states: timelineStates} : {}),
   };
 }
 

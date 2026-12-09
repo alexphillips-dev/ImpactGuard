@@ -41,7 +41,7 @@ function ig_host_checked_csrf(): bool
     return is_string($nativePrepend) && in_array($nativePrepend, get_included_files(), true);
 }
 
-function ig_query(string $query, array $allowed): ?array
+function ig_query(string $query, array $allowed, array $valueLimits = []): ?array
 {
     if ($query === '' || strlen($query) > 4096) {
         return null;
@@ -53,7 +53,7 @@ function ig_query(string $query, array $allowed): ?array
             return null;
         }
         [$key, $value] = array_map('urldecode', $pieces);
-        if (!in_array($key, $allowed, true) || isset($params[$key]) || strlen($value) > 512) {
+        if (!in_array($key, $allowed, true) || isset($params[$key]) || strlen($value) > ($valueLimits[$key] ?? 512)) {
             return null;
         }
         $params[$key] = $value;

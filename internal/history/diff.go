@@ -119,7 +119,7 @@ func configurationNodes(nodes []model.Node, ownTopology, otherTopology topologyO
 		for _, transient := range []string{
 			"unraid_api_array_state", "unraid_api_disk_status", "unraid_api_docker_state", "unraid_api_vm_state",
 			"storage_health", "storage_array_access", "storage_smart", "storage_smart_observed_at", "storage_topology_observed_at", "storage_member_outcome",
-			model.PoolMembershipObservedAtAttribute,
+			model.PoolMembershipObservedAtAttribute, model.StoragePoolFaultModelAttribute,
 		} {
 			delete(node.Attributes, transient)
 		}

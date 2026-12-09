@@ -17,8 +17,10 @@ import (
 const (
 	maxStorageVerificationEntries = 1024
 	maxStorageEntriesPerPath      = 128
+	maxStorageRecheckEntries      = 2048
 	maxStorageVerificationDepth   = 12
 	storageVerificationTimeout    = 2 * time.Second
+	storageRecheckTimeout         = 4 * time.Second
 )
 
 // The native readers verify the mount ID of each opened descriptor before
@@ -38,7 +40,7 @@ type storageDirectory interface {
 // been assembled. Each listed entry consumes budget, including unsupported
 // types, so wide or overlapping directories cannot outrun the capture budget.
 func verifyStorageFiles(ctx context.Context, graph *model.Graph, paths []string, nodes map[string]model.Node,
-	volumes map[string]storageVolume, mounts []storageMount, mountReason string, read storageRead, readers storageFileReaders,
+	volumes map[string]storageVolume, mounts []storageMount, mountReason string, read storageRead, readers storageFileReaders, priority string,
 ) {
 	if len(paths) == 0 || readers.directory == nil || readers.locations == nil || readers.stat == nil {
 		return
@@ -46,9 +48,6 @@ func verifyStorageFiles(ctx context.Context, graph *model.Graph, paths []string,
 	if deadline, ok := ctx.Deadline(); ok && time.Until(deadline) <= 2*storageVerificationTimeout {
 		return
 	}
-	checkCtx, cancel := context.WithTimeout(ctx, storageVerificationTimeout)
-	defer cancel()
-
 	logicalMount := storageVerificationMount("/mnt/user", mounts)
 	if logicalMount == "" {
 		return
@@ -63,6 +62,16 @@ func verifyStorageFiles(ctx context.Context, graph *model.Graph, paths []string,
 	results := make(map[string]model.StorageFileVerification)
 	slices.Sort(paths)
 	paths = slices.Compact(paths)
+	if i, found := slices.BinarySearch(paths, priority); found {
+		checkCtx, cancel := context.WithTimeout(ctx, storageRecheckTimeout)
+		result, _ := scanStorageFiles(checkCtx, nodes[priority].Name, logicalMount, volumes, mounts, readers, maxStorageRecheckEntries)
+		cancel()
+		result.ObservedAt = graph.CollectedAt
+		results[priority] = result
+		paths = slices.Delete(paths, i, i+1)
+	}
+	checkCtx, cancel := context.WithTimeout(ctx, storageVerificationTimeout)
+	defer cancel()
 	for i, id := range paths {
 		if remaining == 0 || checkCtx.Err() != nil {
 			break

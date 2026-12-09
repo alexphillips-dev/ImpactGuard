@@ -36,6 +36,7 @@ const containerIconURL = root.dataset.apiGateway ? name => apiURL('container-ico
 const planner = createPlanner(root, {
   request: (parameters, signal) => fetchJSON(apiURL('planner', parameters), {signal}, 'planner'),
   reloadSnapshot: () => loadSnapshot({keepPreviousReport: true}),
+  recheckEvidence: root.dataset.apiGateway && root.dataset.csrfToken ? recheckPlannerPath : undefined,
   containerIconURL,
   detail,
 });
@@ -98,13 +99,18 @@ async function fetchJSON(url, options, operation) {
     if (!response.ok) {
       const error = new Error('ImpactGuard API request failed.');
       error.status = response.status;
+      if (operation === 'planner-recheck') {
+        const failure = await response.json().catch(() => null);
+        error.code = failure?.code;
+      }
       throw error;
     }
     outcome = 'invalid_response';
     const body = await response.json();
     const value = body?.data ?? body;
-    if (operation === 'refresh' && value?.status !== 'ok') throw new Error('Unexpected refresh response.');
-    outcome = operation === 'refresh' && typeof value?.warning === 'string' && value.warning.trim() ? 'warning' : 'ok';
+    const captureRequest = operation === 'refresh' || operation === 'planner-recheck';
+    if (captureRequest && value?.status !== 'ok') throw new Error('Unexpected refresh response.');
+    outcome = captureRequest && typeof value?.warning === 'string' && value.warning.trim() ? 'warning' : 'ok';
     return {value, snapshotID: response.headers.get('X-ImpactGuard-Snapshot-ID')};
   } catch (error) {
     if (error.name === 'TimeoutError') outcome = 'timed_out';
@@ -114,6 +120,30 @@ async function fetchJSON(url, options, operation) {
     const duration = performance.now() - started;
     detail.request(operation, outcome, duration, httpStatus);
     diagnostics.record(operation, outcome, duration, httpStatus);
+  }
+}
+
+async function recheckPlannerPath(node, snapshot) {
+  if (state.snapshotID !== snapshot) return t('A newer snapshot is available. Use it to continue this plan.');
+  try {
+    const options = {
+      method: 'POST', body: new URLSearchParams({csrf_token: root.dataset.csrfToken}), signal: AbortSignal.timeout(45_000),
+    };
+    await fetchJSON(apiURL('planner-recheck', {node, snapshot}), options, 'planner-recheck');
+    if (!await loadSnapshot({keepPreviousReport: true})) {
+      return t('The recheck finished. Reload the snapshot to review the result.');
+    }
+    return t('Path recheck finished. Use the latest snapshot to see what changed.');
+  } catch (error) {
+    if (error.code === 'snapshot_changed') {
+      await loadSnapshot({keepPreviousReport: true});
+      return t('A newer snapshot is available. Use it to continue this plan.');
+    }
+    if (error.code === 'storage_changing') return t('Storage or Mover activity prevented verification. Try again after it finishes.');
+    if (error.code === 'placement_unavailable') return t('The recheck could not verify file placement for this path.');
+    if (error.status === 429) return t('Inventory refresh is busy or rate-limited. Try again shortly.');
+    if (error.status === 401 || error.status === 403) return t('Sign in to Unraid and reload this page before retrying.');
+    return t('Could not recheck this path. The plan still uses the previous evidence.');
   }
 }
 
