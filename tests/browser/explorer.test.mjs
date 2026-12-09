@@ -1365,6 +1365,89 @@ test('the four stock Unraid themes drive the complete workspace palette', {timeo
   assert.deepEqual(runtimeErrors, []);
 });
 
+test('missing storage paths show observed dependents and keep identities out of diagnostics', {timeout: 30_000}, async t => {
+  const html = nativePage(await readFile(new URL('index.html', assets), 'utf8'));
+  const capturedAt = new Date().toISOString();
+  const running = {id: 'container:private-running', name: 'Private running <img>', kind: 'container', attributes: {state: 'running'}};
+  const stopped = {id: 'container:private-stopped', name: 'Private stopped fixture', kind: 'container', attributes: {state: 'exited'}};
+  const template = {id: 'template:private', name: 'Private restore fixture', kind: 'docker_template'};
+  const pathNode = (id, name, attributes) => ({id: `path:${id}`, name: `/mnt/user/${name}`, kind: 'storage_path', attributes});
+  const livePath = pathNode('live', 'private-live-fixture', {storage_resolution: 'missing'});
+  const savedPath = pathNode('saved', 'private-saved-fixture', {storage_resolution: 'virtual_share', storage_share_backing_reason: 'path_missing'});
+  const unlinked = pathNode('unlinked', 'private-unlinked-fixture', {storage_resolution: 'missing'});
+  const present = pathNode('present', 'private-present-fixture', {storage_resolution: 'virtual_share',
+    storage_backing_reported: '1', storage_backing_candidates: '1'});
+  const mount = (from, to, relation = 'mounts', confidence = 'observed') => ({...edge, from, to, relation, confidence});
+  const edges = [
+    mount(running.id, livePath.id), mount(stopped.id, livePath.id), mount(template.id, livePath.id, 'configured_for'),
+    mount(template.id, savedPath.id, 'configured_for'), mount(running.id, unlinked.id, 'mounts', 'inferred'),
+    mount(running.id, present.id),
+  ];
+  let dockerStatus = 'complete';
+  let snapshotID = 'c'.repeat(64);
+  const server = createServer(async (request, response) => {
+    const url = new URL(request.url, 'http://localhost');
+    if (await serveBrowserAsset(url.pathname, response)) return;
+    const rows = [{source: 'docker', status: dockerStatus}, {source: 'storage-path-resolution', status: 'partial'}];
+    switch (url.searchParams.get('route')) {
+      case 'refresh':
+        return json(response, {status: 'ok'});
+      case 'graph':
+        return json(response, {...initialGraph, collected_at: capturedAt, coverage: rows,
+          nodes: [livePath, savedPath, unlinked, present, running, stopped, template], edges},
+        200, {'X-ImpactGuard-Snapshot-ID': snapshotID});
+      case 'status':
+        return json(response, {snapshot_id: snapshotID, coverage: rows, captured_at: capturedAt, capture_freshness: 'fresh'});
+      case 'diagnostics': {
+        const templateBucket = dockerStatus === 'complete' ? 'saved_template_only' : 'saved_template_unverified';
+        return json(response, {...diagnosticSummary, inventory_detail: {...diagnosticSummary.inventory_detail,
+          storage_paths: {missing_path_consumers: {
+            running_container: 1, [templateBucket]: 1, no_workload_reference: 1, 'private-counter-fixture': 3,
+          }},
+        }});
+      }
+      default:
+        return response.writeHead(200, {'Content-Type': 'text/html'}).end(html);
+    }
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => { server.close(); server.closeAllConnections(); });
+  const {cdp, evaluate, runtimeErrors} = await launchBrowser(t);
+  const click = selector => evaluate(`document.querySelector(${JSON.stringify(selector)}).click()`);
+  const pathRow = name => `[...document.querySelectorAll('#diagnostic-storage-path-details .diagnostic-coverage-detail-list > li')].find(row => row.querySelector('code').textContent.endsWith(${JSON.stringify(name)}))`;
+  await cdp('Emulation.setDeviceMetricsOverride', {width: 1440, height: 900, deviceScaleFactor: 1, mobile: false});
+  await cdp('Page.navigate', {url: `http://127.0.0.1:${server.address().port}/`});
+  await until(() => evaluate("!document.querySelector('#diagnostic-storage-path-details').hidden"), 'Path findings did not load');
+  await click('#diagnostics-tab');
+  await click('#diagnostic-storage-path-details summary');
+  await until(() => evaluate(`Boolean(${pathRow('private-live-fixture')})`), 'Missing paths did not render');
+  assert.match(await evaluate(`${pathRow('private-live-fixture')}.textContent`), /Running container.*Stopped container.*Saved Docker template/);
+  assert.equal(await evaluate(`${pathRow('private-live-fixture')}.querySelectorAll('button').length`), 3);
+  assert.equal(await evaluate(`${pathRow('private-live-fixture')}.querySelector('img')`), null);
+  assert.match(await evaluate(`${pathRow('private-saved-fixture')}.textContent`), /Saved template only/);
+  assert.match(await evaluate(`${pathRow('private-unlinked-fixture')}.textContent`), /No observed workload references/);
+  await until(() => evaluate("Boolean(document.querySelector('#diagnostic-preview').textContent)"), 'Sanitized export did not load');
+  const bundle = await evaluate("document.querySelector('#diagnostic-preview').textContent");
+  assert.deepEqual(JSON.parse(bundle).server.inventory_detail.storage_paths.missing_path_consumers, {
+    running_container: 1, saved_template_only: 1, no_workload_reference: 1,
+  });
+  assert.doesNotMatch(bundle, /(?:private-|Private running|Private stopped|Private restore)/);
+
+  await evaluate(`${pathRow('private-live-fixture')}.querySelector('button').click()`);
+  assert.equal(await evaluate("document.querySelector('#explorer-tab').getAttribute('aria-selected')"), 'true');
+  assert.equal(await evaluate("document.querySelector('#component').value"), running.id);
+  assert.equal(await evaluate("document.activeElement.dataset.nodeId"), running.id);
+  dockerStatus = 'partial';
+  snapshotID = 'd'.repeat(64);
+  await click('#refresh');
+  await until(() => evaluate("!document.querySelector('#refresh').disabled"), 'Partial Docker capture did not reload');
+  await click('#diagnostics-tab');
+  assert.match(await evaluate(`${pathRow('private-saved-fixture')}.textContent`), /Saved Docker template/);
+  assert.doesNotMatch(await evaluate(`${pathRow('private-saved-fixture')}.textContent`), /Saved template only/);
+  assert.deepEqual(runtimeErrors, []);
+});
+
 test('impact explorer works with Chromium and the native gateway contract', {timeout: 35_000}, async t => {
   const html = await readFile(new URL('index.html', assets), 'utf8');
   const gated = nativePage(html);

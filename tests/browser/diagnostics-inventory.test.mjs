@@ -16,6 +16,11 @@ test('projects diagnostic inventory through closed fields, categories and ranges
     'fixture-private': {mounts: 5},
   };
   input.storage_paths.file_checks = {complete: 1, stale: 'fixture-private', malformed: 1};
+  input.storage_paths.missing_path_consumers = JSON.parse(`{
+    "running_container": 2, "container_other_state": 1, "vm": 1, "stopped_container": 1,
+    "saved_template_only": 3, "saved_template_unverified": 1, "no_workload_reference": "fixture-private",
+    "/mnt/user/fixture-private": 2, "container:fixture-private": 1, "__proto__": 2
+  }`);
   input.storage_paths.file_placements = {
     unique_on_pools: '2_to_4', unique_elsewhere: 'none', multiple: 'one', unverified: '5_to_16',
     pool_id: 'fixture-private',
@@ -29,9 +34,12 @@ test('projects diagnostic inventory through closed fields, categories and ranges
   assert.deepEqual(result, {
     ...inventory(),
     graph: {incoming_degree: {one: 2}, relations_by_confidence: {observed: {hosted_on: 2}, inferred: {hosted_on: 1}}},
-    storage_paths: {file_checks: {complete: 1, malformed: 1}, file_placements: {
-      unique_on_pools: '2_to_4', unique_elsewhere: 'none', multiple: 'one', unverified: '5_to_16',
-    }},
+    storage_paths: {
+      missing_path_consumers: {running_container: 2, container_other_state: 1, vm: 1, stopped_container: 1,
+        saved_template_only: 3, saved_template_unverified: 1},
+      file_checks: {complete: 1, malformed: 1},
+      file_placements: {unique_on_pools: '2_to_4', unique_elsewhere: 'none', multiple: 'one', unverified: '5_to_16'},
+    },
     native_api: {disks: {disk_ok: 2}},
     shares: {exclusive: {yes: 1}},
     workloads: {vm_autostart: {enable: 1}},

@@ -203,6 +203,8 @@
 
 ### IG-022 — Sanitized support diagnostics
 
+- [x] Show captured consumers beside missing paths and export anonymous, nonduplicated counts by workload category.
+
 - [x] Restore stock Unraid runtime storage state discovery and expose per-path and per-template coverage issues only in the authenticated workspace.
 - [x] Dedicated Diagnostics tab with preview, local JSON download, and a browser-only fallback.
 - [x] Group the support file preview, metadata, and download. Keep refresh and browser activity in the sanitized export.

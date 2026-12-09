@@ -36,7 +36,7 @@ let refreshNoticeTimer;
 const diagnostics = createDiagnostics(root, async (route, signal) => {
   return (await fetchJSON(apiURL(route), {signal}, route)).value;
 });
-const showStorageCoverageDetails = createStorageCoverageDetails(root);
+const showStorageCoverageDetails = createStorageCoverageDetails(root, openStorageDependent);
 const showDockerTemplateIssues = createDockerTemplateIssues(root);
 const {detail} = diagnostics;
 const containerIconURL = root.dataset.apiGateway ? name => apiURL('container-icon', {name}) : null;
@@ -217,6 +217,12 @@ function chooseFromGraph(id, restoreFocus) {
   elements.search.value = '';
   elements.kind.value = '';
   updateOptions(id, restoreFocus);
+}
+
+function openStorageDependent(id) {
+  if (!state.index?.nodes.has(id)) return;
+  root.querySelector('#explorer-tab').click();
+  dependencyMap.focusComponent(id);
 }
 
 function summarize(graph) {

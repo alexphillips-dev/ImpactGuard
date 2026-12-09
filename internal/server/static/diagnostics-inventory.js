@@ -23,6 +23,8 @@ const fields = {
     ],
     candidate_results: ['unreported', 'malformed', 'matched_none', 'matched_all', 'matched_some'],
     path_signals: ['existing_parent', 'missing_suffix', 'resolved_alias', 'covering_mount'],
+    missing_path_consumers: ['running_container', 'container_other_state', 'vm', 'stopped_container',
+      'saved_template_only', 'saved_template_unverified', 'no_workload_reference'],
     backing_evidence: ['direct_mount', 'exclusive_alias', 'share_reference', 'share_entry_location', 'other'],
     file_checks: [...observations.filter(value => value !== 'current'), 'complete', 'incomplete', 'no_pool_candidate'],
     entries_per_file_check: ranges,

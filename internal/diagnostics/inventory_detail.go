@@ -40,13 +40,14 @@ type GraphDetail struct {
 }
 
 type StoragePathDetail struct {
-	ShareBackingReasons diagnosticCounts `json:"share_backing_reasons,omitempty"`
-	CandidateResults    diagnosticCounts `json:"candidate_results,omitempty"`
-	PathSignals         diagnosticCounts `json:"path_signals,omitempty"`
-	BackingEvidence     diagnosticCounts `json:"backing_evidence,omitempty"`
-	FileChecks          diagnosticCounts `json:"file_checks,omitempty"`
-	EntriesPerFileCheck diagnosticCounts `json:"entries_per_file_check,omitempty"`
-	FilePlacements      *FilePlacements  `json:"file_placements,omitempty"`
+	ShareBackingReasons  diagnosticCounts `json:"share_backing_reasons,omitempty"`
+	CandidateResults     diagnosticCounts `json:"candidate_results,omitempty"`
+	PathSignals          diagnosticCounts `json:"path_signals,omitempty"`
+	MissingPathConsumers diagnosticCounts `json:"missing_path_consumers,omitempty"`
+	BackingEvidence      diagnosticCounts `json:"backing_evidence,omitempty"`
+	FileChecks           diagnosticCounts `json:"file_checks,omitempty"`
+	EntriesPerFileCheck  diagnosticCounts `json:"entries_per_file_check,omitempty"`
+	FilePlacements       *FilePlacements  `json:"file_placements,omitempty"`
 }
 
 type FilePlacements struct {
@@ -107,6 +108,7 @@ func describeInventoryDetail(g model.Graph, now time.Time) InventoryDetail {
 	inventory := make(map[string]model.Node, len(g.Nodes))
 	incoming, outgoing := make(map[string]int), make(map[string]int)
 	workloadStorage := make(map[string]int)
+	missingPathConsumers := make(map[string]missingPathConsumer)
 	poolCandidates := analysis.FilePlacementCandidates(g)
 	type linkKey struct{ from, to, relation string }
 	observedLinks := make(map[linkKey]bool)
@@ -127,7 +129,13 @@ func describeInventoryDetail(g model.Graph, now time.Time) InventoryDetail {
 		incoming[link.to]++
 		outgoing[link.from]++
 		target := inventory[link.to]
-		from, to := inventory[link.from].Kind, target.Kind
+		consumer := inventory[link.from]
+		from, to := consumer.Kind, target.Kind
+		if observed && to == "storage_path" && missingStoragePath(target.Attributes) {
+			if kind := classifyMissingPathConsumer(consumer, link.relation); kind > missingPathConsumers[link.to] {
+				missingPathConsumers[link.to] = kind
+			}
+		}
 		switch {
 		case (from == "container" && link.relation == "mounts" || from == "vm" && link.relation == "disk_on") && to == "storage_path":
 			workloadStorage[link.from]++
@@ -147,6 +155,7 @@ func describeInventoryDetail(g model.Graph, now time.Time) InventoryDetail {
 
 	captureAt, _ := time.Parse(time.RFC3339, g.CollectedAt)
 	captureState := analysis.ObservationState(captureAt, now, false)
+	dockerCurrent := currentDockerInventory(g.Coverage, captureState, now)
 	storage := analysis.StorageSourceObservation(g, "unraid-storage", now)
 	paths := analysis.StorageSourceObservation(g, "storage-path-resolution", now)
 	topology := storage.RequireSameTime(paths)
@@ -158,6 +167,9 @@ func describeInventoryDetail(g model.Graph, now time.Time) InventoryDetail {
 		switch node.Kind {
 		case "storage_path":
 			detail.StoragePaths.trackPath(node.Attributes)
+			if missingStoragePath(node.Attributes) {
+				detail.StoragePaths.MissingPathConsumers.add(missingPathConsumers[node.ID].bucket(dockerCurrent))
+			}
 			files.track(&detail.StoragePaths, node, poolCandidates[node.ID], paths)
 		case "pool", "disk":
 			detail.StorageDevices.trackDevice(node.Kind, node.Attributes, storage, topology, now, captureState)

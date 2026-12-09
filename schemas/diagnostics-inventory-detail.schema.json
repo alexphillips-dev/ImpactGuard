@@ -71,6 +71,12 @@
           "propertyNames": {"enum": ["existing_parent", "missing_suffix", "resolved_alias", "covering_mount"]},
           "additionalProperties": {"$ref": "#/$defs/count"}
         },
+        "missing_path_consumers": {
+          "description": "Each missing path is counted once. Running containers take priority, followed by other container states, virtual machines, stopped containers, saved templates, and paths with no observed workload reference. The saved-template category depends on Docker coverage. Counts describe the captured graph.",
+          "type": "object",
+          "propertyNames": {"enum": ["running_container", "container_other_state", "vm", "stopped_container", "saved_template_only", "saved_template_unverified", "no_workload_reference"]},
+          "additionalProperties": {"$ref": "#/$defs/count"}
+        },
         "backing_evidence": {
           "type": "object",
           "propertyNames": {"enum": ["direct_mount", "exclusive_alias", "share_reference", "share_entry_location", "other"]},

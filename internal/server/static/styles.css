@@ -936,6 +936,16 @@ html:not(:where(.Theme--white, .Theme--black, .Theme--azure, .Theme--gray)) #imp
 #impactguard-app .diagnostic-storage-path-filter select { max-inline-size: 100%; }
 #impactguard-app .diagnostic-storage-path-detail { display: grid; gap: 4px; }
 #impactguard-app .diagnostic-storage-path-detail > span { color: var(--ig-muted); }
+#impactguard-app .diagnostic-storage-dependents {
+  display: grid;
+  gap: 4px;
+  margin: 3px 0 0;
+  padding: 0;
+  list-style: none;
+}
+#impactguard-app .diagnostic-storage-dependents > li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+#impactguard-app .diagnostic-storage-dependent { max-inline-size: 100%; text-align: start; white-space: normal; }
+#impactguard-app .diagnostic-storage-dependent-status { color: var(--ig-muted); }
 #impactguard-app .diagnostic-coverage-pagination { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 @media (max-width: 600px) {
   #impactguard-app .diagnostic-coverage-detail-list > li { grid-template-columns: minmax(0, 1fr); }

@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026.12.09.11 — Show workloads that use missing paths
+
+Storage path findings now show which captured workloads reference missing paths and link to those components. The sanitized diagnostics file counts missing paths by consumer category. See the [release notes](docs/releases/2026.12.09.11.md).
+
 ## 2026.12.09.10 — Group storage path findings by outcome
 
 Diagnostics show each path’s status and separate entries that need review from matched share locations and paths outside physical verification. See the [release notes](docs/releases/2026.12.09.10.md).
