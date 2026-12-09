@@ -78,7 +78,7 @@ For signing-key rotation, enroll the independently approved new key as `release-
 
 ### Removal
 
-Remove ImpactGuard through the Plugins page. Removal uses the exact installed Slackware package record and clears owned cache and runtime files. Operator-enrolled release keys, notification configuration, and unrelated files survive. If the package record conflicts with the registered manifest, removal stops before cleanup. Restore the manifest for the installed version before retrying. A capture in progress may briefly delay removal.
+Remove ImpactGuard through the Plugins page. Removal uses the exact installed Slackware package record and clears owned cache and runtime files. Operator-enrolled release keys, notification configuration, and unrelated files survive. If the package record conflicts with the registered manifest, restore the manifest for the installed version before retrying. If the record is missing while installed files or an active watcher remain, removal stops before cleanup. Reinstall the matching verified package and retry removal. A capture in progress may briefly delay removal.
 
 ## Runtime behavior
 

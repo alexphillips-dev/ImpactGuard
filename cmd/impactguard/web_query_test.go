@@ -4,11 +4,13 @@ import (
 	"bytes"
 	"encoding/binary"
 	"encoding/json"
+	"net/url"
 	"os"
 	"strings"
 	"testing"
 
 	"github.com/alexphillips-dev/ImpactGuard/internal/diagnostics"
+	"github.com/alexphillips-dev/ImpactGuard/internal/model"
 )
 
 func TestWebQueryUsesOnlyFixedRoutesAndInputStream(t *testing.T) {
@@ -73,6 +75,56 @@ func TestWebQueryPlannerKeepsSnapshotIdentityOnTheWire(t *testing.T) {
 		if err := runWebQuery(request, bytes.NewReader(fixture), &bytes.Buffer{}); err == nil {
 			t.Fatalf("accepted an unrecognized route and flag combination: %v", request)
 		}
+	}
+}
+
+func TestWebQueryAddressesImportedComponent(t *testing.T) {
+	const component = "external:Bibliothèque 日 & +"
+	snapshot := model.Graph{
+		SchemaVersion: "1.0", CollectedAt: "2026-01-01T00:00:00Z", Origin: "synthetic",
+		Nodes: []model.Node{{ID: component, Kind: "container", Name: "Test workload"}},
+		Edges: []model.Edge{},
+	}
+	raw, err := json.Marshal(snapshot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var output bytes.Buffer
+	if err := runWebQuery([]string{"graph", ""}, bytes.NewReader(raw), &output); err != nil {
+		t.Fatal(err)
+	}
+	wire := strings.SplitN(output.String(), "\n", 3)
+	if len(wire) != 3 || wire[0] != "200" || len(wire[1]) != 64 {
+		t.Fatal("expected a readable graph with a snapshot ID")
+	}
+	encodedNode := url.Values{"node": {component}}
+	steps, err := json.Marshal([]map[string]string{{"node": component, "action": "stop_container"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, route := range []struct {
+		name  string
+		query url.Values
+	}{
+		{"impact", encodedNode},
+		{"planner", url.Values{"node": {component}, "snapshot": {wire[1]}, "action": {"stop_container"}}},
+		{"planner", url.Values{"snapshot": {wire[1]}, "steps": {string(steps)}, "step": {"0"}}},
+	} {
+		output.Reset()
+		if err := runWebQuery([]string{route.name, route.query.Encode()}, bytes.NewReader(raw), &output); err != nil ||
+			!strings.HasPrefix(output.String(), "200\n"+wire[1]+"\n") {
+			t.Fatalf("could not address imported component through %s: %v, %s", route.name, err, output.String())
+		}
+	}
+
+	snapshot.Nodes[0].ID = "external\tresource"
+	raw, err = json.Marshal(snapshot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	output.Reset()
+	if err := runWebQuery([]string{"graph", ""}, bytes.NewReader(raw), &output); err == nil || output.Len() != 0 {
+		t.Fatal("native query exposed a graph with an unaddressable component")
 	}
 }
 

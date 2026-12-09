@@ -631,6 +631,7 @@
     "Some saved network settings could not be verified.": "برخی از تنظیمات شبکه ذخیره شده تأیید نشدند.",
     "Some saved path settings could not be verified.": "برخی از تنظیمات مسیر ذخیره شده تأیید نشدند.",
     "Some saved port settings could not be verified.": "برخی از تنظیمات پورت ذخیره شده تأیید نشدند.",
+    "Some virtual machine disks and networks could not be compared because the captures show different VM definitions.": "برخی از دیسک‌ها و شبکه‌های ماشین مجازی را نمی‌توان با هم مقایسه کرد زیرا ضبط‌ها تعاریف متفاوتی از VM را نشان می‌دهند.",
     "Source": "منبع",
     "Source coverage": "پوشش منبع",
     "Source coverage is unavailable.": "پوشش منبع در دسترس نیست.",

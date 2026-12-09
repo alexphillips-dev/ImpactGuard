@@ -631,6 +631,7 @@
     "Some saved network settings could not be verified.": "Mõnda salvestatud võrguseadet ei saanud kinnitada.",
     "Some saved path settings could not be verified.": "Mõnda salvestatud tee seadet ei saanud kinnitada.",
     "Some saved port settings could not be verified.": "Mõnda salvestatud pordiseadet ei saanud kinnitada.",
+    "Some virtual machine disks and networks could not be compared because the captures show different VM definitions.": "Mõnda virtuaalmasina kettaid ja võrke ei saanud võrrelda, kuna jäädvustused näitavad erinevaid VM-i määratlusi.",
     "Source": "Allikas",
     "Source coverage": "Allika katvus",
     "Source coverage is unavailable.": "Allika katvus pole saadaval.",

@@ -631,6 +631,7 @@
     "Some saved network settings could not be verified.": "No s'han pogut verificar algunes configuracions de xarxa desades.",
     "Some saved path settings could not be verified.": "No s'han pogut verificar algunes configuracions de camí desades.",
     "Some saved port settings could not be verified.": "Alguns paràmetres de port desats no s'han pogut verificar.",
+    "Some virtual machine disks and networks could not be compared because the captures show different VM definitions.": "Alguns discos i xarxes de màquines virtuals no s'han pogut comparar perquè les captures mostren definicions de màquines virtuals diferents.",
     "Source": "Font",
     "Source coverage": "Cobertura de la font",
     "Source coverage is unavailable.": "La cobertura de la font no està disponible.",

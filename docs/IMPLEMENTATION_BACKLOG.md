@@ -81,6 +81,7 @@
 - [ ] Validate domain IDs, offline VMs, escaped XML, missing disk path, RBD/network volumes; do not fetch guest credentials.
 - [x] Distinguish explicit VM Manager disablement, local service failures, timeouts, and a successfully enumerated empty inventory.
 - [x] Re-inspect VM definitions identified by libvirt events, with full inspection on insufficient evidence.
+- [x] Reconcile live-only VM device changes and limit history comparisons to shared definition evidence.
 - [x] Record live and next-start dependencies for running persistent VMs and keep the roles distinct in maintenance and history.
 - **Accept:** fixture VM vdisk on cache_apps is found; VM under `/mnt/user/domains` remains ambiguous pending share resolution.
 
@@ -180,6 +181,7 @@
 - [ ] Passive catalog of manual backup manifests and supported backup tool metadata; status unknown until verified.
 - [x] CLI catalog matches exact artifact SHA-256, dependency scope, location, timestamps, and successful drill results.
 - [x] Require current scoped inventory and bind the versioned recovery scope to recorded mount configuration and start-network prerequisites.
+- [x] Bind VM restore validation to the saved next-start disk configuration when it differs from the active definition.
 - **Accept:** backup exists but not tested → `backup_present_unverified`, not `verified_restore`.
 
 ### IG-018 — Guided recovery plans and safe approval model
@@ -201,6 +203,7 @@
 - [x] Dev manifest uses SHA-256 and has isolated vendor lifecycle coverage. Live host qualification remains pending.
 - [x] Preserve runtime and rollback data when installed package records conflict with the manifest, and verify the packaged manifest and executable against source in CI.
 - [x] Recover the inventory watcher after a failed same-version reinstall or failed removal when a verified package can be restored or the installed files are intact.
+- [x] Preserve plugin files and watcher state when removal finds an orphaned installation without a package record.
 - **Accept:** fresh install/uninstall and upgrade tested across supported Unraid versions, no public unauthenticated listener.
 
 ### IG-020 — Hardening and distributable beta
@@ -209,6 +212,7 @@
 - [x] Require matching host mount provenance for live storage conclusions, reject malformed proof and JSON, and require meaningful restore validation.
 - [x] Separate storage refresh progress from evidence availability in the native activity banner and preserve Planner's proof checks.
 - [x] Distinguish a verified missing path from an unverified mount in opt-in native alerts.
+- [x] Preserve verified alert comparisons through incomplete captures and retry failed Shares inventory independently.
 - [x] Separate development write commands from the native build, enroll private history explicitly, and verify signed installer, package, and rollback bytes with an external trust anchor.
 - [ ] Vulnerability scan, permission audit, filesystem write audit, memory/CPU benchmarks, stress and fuzzing.
 - [ ] Support matrix, recovery guide, changelog, reproducible builds, rollback package.
@@ -228,6 +232,7 @@
 - [x] Group the support file preview, metadata, and download. Keep refresh and browser activity in the sanitized export.
 - [x] Invalidate the cached Diagnostics summary after a capture and reload it when Diagnostics is next opened.
 - [x] Bind Diagnostics to the accepted capture, include pool members in sanitized counts, and preserve keyboard focus through map and inspector redraws.
+- [x] Generate Diagnostics coverage, summary, and support data from one capture during concurrent refresh.
 - [x] Show detailed data coverage in Diagnostics with a grouped system summary and a local snapshot status fallback.
 - [x] Allowlisted runtime and inventory summaries, bounded refresh evidence, and recent browser operation outcomes.
 - [x] Validate hostile inputs, empty and partial inventories, authentication boundaries, and real download redaction.

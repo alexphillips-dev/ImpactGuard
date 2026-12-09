@@ -19,6 +19,7 @@ const operations = {
 };
 const supportedKinds = new Set(Object.values(operations).map(operation => operation.kind));
 const storageActions = new Set(['start_container', 'offline_pool', 'restore_pool', 'fail_disk', 'remove_disk', 'replace_disk', 'finish_rebuild']);
+const planOrderBlockers = new Set(['already_unavailable', 'nothing_to_restore', 'target_removed', 'rebuild_not_started']);
 const maxSteps = 8;
 const storageAssessments = new Map([
   ['pool_expected_available', msg('With the captured pool layout and health, the pool is expected to remain available after this member is lost.')],
@@ -87,8 +88,9 @@ function suppressStorageClaims(value, storageChanging, aged = false) {
     storageDependent ||= storageActions.has(entry.action);
     if (!storageDependent) return entry;
     const result = withoutProof(entry);
-    return browserOnly && storageActions.has(entry.action)
-      ? {...result, status: 'conditional', rebuild_phase: undefined, blockers: undefined} : result;
+    if (!browserOnly || !storageActions.has(entry.action)) return result;
+    const blockers = entry.blockers?.filter(blocker => planOrderBlockers.has(blocker.reason));
+    return {...result, status: blockers?.length ? entry.status : 'conditional', rebuild_phase: undefined, blockers};
   });
   if (value.step !== undefined && !(timeline?.slice(0, value.step + 1).some(entry => storageActions.has(entry.action)))) {
     return {...value, timeline, storage_changing: true};

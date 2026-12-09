@@ -631,6 +631,7 @@
     "Some saved network settings could not be verified.": "Kaydedilen bazı ağ ayarları doğrulanamadı.",
     "Some saved path settings could not be verified.": "Kaydedilen yol ayarlarından bazıları doğrulanamadı.",
     "Some saved port settings could not be verified.": "Kaydedilen bazı bağlantı noktası ayarları doğrulanamadı.",
+    "Some virtual machine disks and networks could not be compared because the captures show different VM definitions.": "Yakalamalar farklı VM tanımları gösterdiğinden bazı sanal makine diskleri ve ağları karşılaştırılamadı.",
     "Source": "Kaynak",
     "Source coverage": "Kaynak kapsamı",
     "Source coverage is unavailable.": "Kaynak kapsamı mevcut değil.",

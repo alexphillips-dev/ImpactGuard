@@ -72,7 +72,7 @@ func Diff(before, after model.Graph) (Report, error) {
 		BaseSnapshotID: ID(oldJSON), SnapshotID: ID(newJSON),
 		Resources: []ResourceChange{}, Dependencies: []DependencyChange{}, Warnings: []string{},
 	}
-	before, after = comparableVMDefinitions(before, after)
+	before, after, incomparableVMs := comparableVMDefinitions(before, after)
 	canRemove := before.Origin == after.Origin && !incomplete(before.Coverage) && !incomplete(after.Coverage) &&
 		maps.Equal(sourceNames(before), sourceNames(after))
 	currentDockerCoverage := dockerCoverageComplete(before) && dockerCoverageComplete(after)
@@ -126,6 +126,9 @@ func Diff(before, after model.Graph) (Report, error) {
 		priorAliases, pathAliases, addedMembers, removedMembers)
 	if report.SuppressedRemovedResources > 0 || report.SuppressedRemovedDependencies > 0 || suppressedAttributes {
 		report.Warnings = append(report.Warnings, "Some missing observations lack current, comparable source coverage. Their removal could not be verified.")
+	}
+	if incomparableVMs {
+		report.Warnings = append(report.Warnings, "Some virtual machine disks and networks could not be compared because the captures show different VM definitions.")
 	}
 	return report, nil
 }
@@ -378,7 +381,7 @@ func configurationEdges(g model.Graph, aliases map[string]string) map[dependency
 		networkRelation := model.IsWorkloadNetworkMembership(edge.Relation, from.Kind, to.Kind)
 		dockerNetwork := networkRelation && from.Kind == "container" && to.Attributes["namespace"] == "docker"
 		libvirtNetwork := networkRelation && from.Kind == "vm" && to.Attributes["manager"] == "libvirt" &&
-			!slices.ContainsFunc(edge.Evidence, func(e model.Evidence) bool { return e.Source != libvirtDefinitionSource })
+			!slices.ContainsFunc(edge.Evidence, func(e model.Evidence) bool { return e.Source != model.LibvirtDefinitionSource })
 		if from.Kind == "vm" && to.Kind == "storage_path" && edge.Relation == "configured_for" &&
 			!slices.ContainsFunc(edge.Evidence, func(e model.Evidence) bool { return !savedVMFact(e) }) {
 			key.relation = "disk_on"
@@ -407,10 +410,10 @@ func configurationEdges(g model.Graph, aliases map[string]string) map[dependency
 			case dockerNetwork && evidence.Source == "docker inspect":
 				// A container stop can retain the same network assignment without an active endpoint.
 				evidence.Detail = "Docker network membership"
-			case evidence.Source == libvirtDefinitionSource:
+			case evidence.Source == model.LibvirtDefinitionSource:
 				// Running and stopped domains may report the same fact from different views.
-				evidence.Detail = strings.TrimSuffix(evidence.Detail, liveDefinitionSuffix)
-				evidence.Detail = strings.TrimSuffix(evidence.Detail, savedDefinitionSuffix)
+				evidence.Detail = strings.TrimSuffix(evidence.Detail, model.VMCurrentDefinitionSuffix)
+				evidence.Detail = strings.TrimSuffix(evidence.Detail, model.VMSavedDefinitionSuffix)
 			}
 			record.facts[evidence] = true
 		}

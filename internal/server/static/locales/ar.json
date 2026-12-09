@@ -631,6 +631,7 @@
     "Some saved network settings could not be verified.": "تعذر التحقق من بعض إعدادات الشبكة المحفوظة.",
     "Some saved path settings could not be verified.": "لا يمكن التحقق من بعض إعدادات المسار المحفوظة.",
     "Some saved port settings could not be verified.": "تعذر التحقق من بعض إعدادات المنفذ المحفوظة.",
+    "Some virtual machine disks and networks could not be compared because the captures show different VM definitions.": "تعذرت مقارنة بعض أقراص وشبكات الأجهزة الافتراضية لأن اللقطات تعرض تعريفات مختلفة للجهاز الظاهري.",
     "Source": "مصدر",
     "Source coverage": "تغطية المصدر",
     "Source coverage is unavailable.": "تغطية المصدر غير متوفرة.",

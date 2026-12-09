@@ -631,6 +631,7 @@
     "Some saved network settings could not be verified.": "Beberapa setelan jaringan yang disimpan tidak dapat diverifikasi.",
     "Some saved path settings could not be verified.": "Beberapa setelan jalur tersimpan tidak dapat diverifikasi.",
     "Some saved port settings could not be verified.": "Beberapa setelan port tersimpan tidak dapat diverifikasi.",
+    "Some virtual machine disks and networks could not be compared because the captures show different VM definitions.": "Beberapa disk dan jaringan mesin virtual tidak dapat dibandingkan karena tangkapan menunjukkan definisi VM yang berbeda.",
     "Source": "Sumber",
     "Source coverage": "Cakupan sumber",
     "Source coverage is unavailable.": "Cakupan sumber tidak tersedia.",

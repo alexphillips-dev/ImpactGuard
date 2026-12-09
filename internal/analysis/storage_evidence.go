@@ -42,6 +42,14 @@ func StorageSourceObservation(g model.Graph, source string, now time.Time) Stora
 	return StorageObservation{at, state}
 }
 
+func currentStoragePaths(g model.Graph, coverage map[string]model.Coverage, now time.Time) bool {
+	if g.Origin == "unraid-host" {
+		return StorageSourceObservation(g, "storage-path-resolution", now).state == "current"
+	}
+	source, exists := coverage["storage-path-resolution"]
+	return exists && coverageQuality(source, g.Origin) <= coveragePartial
+}
+
 func (source StorageObservation) RequireSameTime(other StorageObservation) StorageObservation {
 	if source.state != "current" {
 		return source

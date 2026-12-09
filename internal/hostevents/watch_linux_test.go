@@ -213,7 +213,7 @@ func TestSilentReattachedStreamRequestsFreshSourceCensus(t *testing.T) {
 	go func() {
 		defer close(done)
 		watchCommandWithTiming(ctx, func(event Event) { events <- event },
-			"docker", DockerEvent, 20*time.Millisecond, 20*time.Millisecond,
+			"docker", "docker-events", DockerEvent, 20*time.Millisecond, 20*time.Millisecond,
 			func(ctx context.Context, _ string) *exec.Cmd {
 				cmd := exec.CommandContext(ctx, "/bin/sh", "-c", "sleep 0.10")
 				cmd.Env = []string{"PATH=/usr/bin:/bin"}
@@ -235,5 +235,40 @@ func TestSilentReattachedStreamRequestsFreshSourceCensus(t *testing.T) {
 	case <-done:
 	case <-time.After(time.Second):
 		t.Fatal("fixture command did not stop")
+	}
+}
+
+func TestLibvirtDeviceStreamReconnectsAndSelectsAffectedVM(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	events := make(chan Event, 8)
+	done := make(chan struct{})
+	const source = "libvirt-device-added-events"
+	go func() {
+		defer close(done)
+		attempts := 0
+		watchCommandWithTiming(ctx, func(event Event) { events <- event }, "libvirt", source, LibvirtEvent,
+			80*time.Millisecond, 20*time.Millisecond, func(ctx context.Context, got string) *exec.Cmd {
+				script := "exit 1"
+				if attempts > 0 && got == source {
+					script = `printf "%s\n" "event 'device-added' for domain 'test domain': virtio-disk0"`
+				}
+				attempts++
+				return exec.CommandContext(ctx, "/bin/sh", "-c", script)
+			})
+	}()
+	select {
+	case event := <-events:
+		if event != (Event{Kind: "libvirt", Target: "test domain"}) {
+			t.Fatalf("device stream requested an unscoped refresh: %+v", event)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("device stream did not resume after the daemon command failed")
+	}
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("device stream did not stop")
 	}
 }

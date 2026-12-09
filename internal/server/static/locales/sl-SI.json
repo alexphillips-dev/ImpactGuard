@@ -631,6 +631,7 @@
     "Some saved network settings could not be verified.": "Nekaterih shranjenih omrežnih nastavitev ni bilo mogoče preveriti.",
     "Some saved path settings could not be verified.": "Nekaterih shranjenih nastavitev poti ni bilo mogoče preveriti.",
     "Some saved port settings could not be verified.": "Nekaterih shranjenih nastavitev vrat ni bilo mogoče preveriti.",
+    "Some virtual machine disks and networks could not be compared because the captures show different VM definitions.": "Nekaterih diskov in omrežij navideznih strojev ni bilo mogoče primerjati, ker posnetki prikazujejo različne definicije VM.",
     "Source": "Vir",
     "Source coverage": "Pokritost vira",
     "Source coverage is unavailable.": "Pokritost vira ni na voljo.",

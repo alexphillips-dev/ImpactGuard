@@ -25,8 +25,19 @@ func TestNativeEventDecodersProduceOnlyRefreshHints(t *testing.T) {
 	if got, ok := LibvirtEvent("event 'lifecycle' for domain 'test domain': Started Booted"); !ok || got.Kind != "libvirt" || got.Target != "test domain" {
 		t.Fatalf("lifecycle target missing: %+v", got)
 	}
+	for _, name := range []string{"device-added", "device-removed"} {
+		if got, ok := LibvirtEvent("event '" + name + "' for domain 'test domain': virtio-disk0"); !ok || got != (Event{Kind: "libvirt", Target: "test domain"}) {
+			t.Fatalf("%s did not select its domain: %+v", name, got)
+		}
+	}
 	if got, ok := LibvirtEvent("event 'lifecycle' for domain 'name'with quote': Started Booted"); !ok || got != (Event{Kind: "libvirt"}) {
 		t.Fatalf("ambiguous lifecycle result should require full discovery: %+v", got)
+	}
+	if got, ok := LibvirtEvent("event 'device-removed' for domain '': virtio-disk0"); !ok || got != (Event{Kind: "libvirt"}) {
+		t.Fatalf("invalid device-event domain should require full discovery: %+v", got)
+	}
+	if _, ok := LibvirtEvent("event 'balloon-change' for domain 'test domain': 200KiB"); ok {
+		t.Fatal("unrelated libvirt event requested a refresh")
 	}
 	if got, ok := ConfigEvent("/boot/config/shares", "sample.cfg"); !ok || got != (Event{Kind: "storage"}) {
 		t.Fatalf("share configuration change not scoped: %+v", got)

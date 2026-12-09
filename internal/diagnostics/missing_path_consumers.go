@@ -19,17 +19,6 @@ const (
 	runningContainerReference
 )
 
-func missingStoragePath(attributes map[string]string) bool {
-	switch attributes["storage_resolution"] {
-	case "missing":
-		return true
-	case "virtual_share":
-		return attributes[model.StorageShareBackingReasonAttribute] == model.StoragePathMissing
-	default:
-		return false
-	}
-}
-
 func classifyMissingPathConsumer(node model.Node, relation string) missingPathConsumer {
 	switch {
 	case node.Kind == "container" && relation == "mounts":

@@ -6,12 +6,15 @@ import (
 	"errors"
 	"io"
 	"io/fs"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/alexphillips-dev/ImpactGuard/internal/history"
+	"github.com/alexphillips-dev/ImpactGuard/internal/inventory"
 	"github.com/alexphillips-dev/ImpactGuard/internal/model"
 )
 
@@ -31,6 +34,80 @@ func fixtureStoragePaths(stat func(string) (fs.FileInfo, error), link, locations
 
 func collectStorage(ctx context.Context, paths []model.Node, read storageRead, stat func(string) (fs.FileInfo, error), link, locations func(string) (string, error)) (model.Graph, error) {
 	return collectStorageWithReaders(ctx, paths, read, fixtureStoragePaths(stat, link, locations), storageFileReaders{}, storageHealthReaders{})
+}
+
+func TestMalformedStorageStateRetainsInventoryAndHistory(t *testing.T) {
+	const emptyDisks = `["flash"]
+name="flash"
+type="Boot"
+["disk1"]
+name="disk1"
+type="Data"
+status="DISK_NP"
+`
+	for _, tc := range []struct{ name, disks, shares, partialSource string }{
+		{"orphan disk assignments", "name=\"cache_apps\"\ntype=\"Cache\"\n", storageTestShares, "unraid-storage"},
+		{"disk missing type", "[\"cache_apps\"]\nname=\"cache_apps\"\n", storageTestShares, "unraid-storage"},
+		{"disk invalid type", "[\"cache_apps\"]\nname=\"cache_apps\"\ntype=\"invalid\"\n", storageTestShares, "unraid-storage"},
+		{"disk conflicting name", "[\"cache_apps\"]\nname=\"different\"\ntype=\"Cache\"\n", storageTestShares, "unraid-storage"},
+		{"orphan share assignments", storageTestDisks, "name=\"appdata\"\ncachePool=\"cache_apps\"\n", "unraid-shares"},
+		{"share conflicting name", storageTestDisks, "[\"appdata\"]\nname=\"different\"\n", "unraid-shares"},
+		{"valid empty inventory", emptyDisks, "# No configured shares\n", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, dir := context.Background(), t.TempDir()
+			now := time.Now().UTC()
+			read := fixtureStorageReader(storageTestDisks, storageTestShares, storageTestMounts)
+			open := func(name string, _ int64) (*os.File, error) { return os.Open(filepath.Join(dir, name)) }
+			workloads := func(source string) func(context.Context) (model.Graph, error) {
+				return func(context.Context) (model.Graph, error) {
+					return model.Graph{SchemaVersion: "1.0", CollectedAt: now.Format(time.RFC3339Nano), Origin: source,
+						Coverage: []model.Coverage{{Source: source, Status: "complete"}}}, nil
+				}
+			}
+			providers := inventory.Providers{
+				Docker: workloads("docker"), Libvirt: workloads("libvirt"),
+				Storage: func(ctx context.Context, paths []model.Node) (model.Graph, error) {
+					return collectStorage(ctx, paths, read, nil, nil, nil)
+				},
+			}
+			before, err := inventory.Capture(ctx, dir, providers, now, open)
+			if err != nil || len(before.Nodes) == 0 {
+				t.Fatalf("initial inventory: %d nodes, %v", len(before.Nodes), err)
+			}
+			mounts := storageTestMounts
+			if tc.partialSource == "" {
+				mounts = "20 1 0:1 / / rw - rootfs rootfs rw\n"
+			}
+			read = fixtureStorageReader(tc.disks, tc.shares, mounts)
+			now = now.Add(time.Minute)
+			after, err := inventory.Capture(ctx, dir, providers, now, open)
+			if err != nil {
+				t.Fatal(err)
+			}
+			diff, err := history.Diff(before, after)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.partialSource == "" {
+				if len(after.Nodes) != 0 || len(diff.Resources) != len(before.Nodes) {
+					t.Fatalf("valid disappearance: %d nodes, %d changes", len(after.Nodes), len(diff.Resources))
+				}
+				return
+			}
+			if !slices.ContainsFunc(after.Coverage, func(row model.Coverage) bool {
+				return row.Source == tc.partialSource && row.Status == "partial" && row.Stale
+			}) || len(after.Nodes) != len(before.Nodes) || len(diff.Resources) != 0 {
+				t.Fatalf("malformed state displaced known inventory: %+v, %d nodes, %d changes", after.Coverage, len(after.Nodes), len(diff.Resources))
+			}
+			read = fixtureStorageReader("", "", "")
+			now = now.Add(time.Minute)
+			fallback, err := inventory.Capture(ctx, dir, providers, now, open)
+			if err != nil || len(fallback.Nodes) != len(before.Nodes) {
+				t.Fatalf("last complete inventory was lost after the next failed capture: %d nodes, %v", len(fallback.Nodes), err)
+			}
+		})
+	}
 }
 
 func TestStorageInventoryAndShareLocationsSupportUnraidPoolPunctuation(t *testing.T) {

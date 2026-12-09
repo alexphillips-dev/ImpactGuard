@@ -151,19 +151,21 @@ func parseQuery(raw string, limits map[string]int, maxBytes int) (url.Values, bo
 	return values, true
 }
 
-func (s *snapshot) status(w http.ResponseWriter, _ url.Values, _ string) {
+func (s *snapshot) status(w http.ResponseWriter, storageChanging bool) {
 	now := time.Now()
 	writeJSON(w, http.StatusOK, struct {
 		snapshotMetadata
-		Origin        string           `json:"origin"`
-		SchemaVersion string           `json:"schema_version"`
-		Coverage      []model.Coverage `json:"coverage"`
-		NodeCount     int              `json:"node_count"`
-		EdgeCount     int              `json:"edge_count"`
-		Warnings      []string         `json:"warnings,omitempty"`
+		Origin          string           `json:"origin"`
+		SchemaVersion   string           `json:"schema_version"`
+		Coverage        []model.Coverage `json:"coverage"`
+		NodeCount       int              `json:"node_count"`
+		EdgeCount       int              `json:"edge_count"`
+		Warnings        []string         `json:"warnings,omitempty"`
+		StorageChanging bool             `json:"storage_changing,omitempty"`
 	}{
 		snapshotMetadata: s.metadata(now), Origin: s.graph.Origin, SchemaVersion: s.graph.SchemaVersion,
 		Coverage: analysis.EffectiveCoverage(s.graph, now), NodeCount: len(s.graph.Nodes), EdgeCount: len(s.graph.Edges), Warnings: s.graph.Warnings,
+		StorageChanging: storageChanging,
 	})
 }
 
@@ -296,7 +298,7 @@ func parsePlannerSteps(query url.Values) ([]analysis.PlannerStep, int, bool) {
 		return nil, 0, false
 	}
 	for _, step := range steps {
-		if step.Node == "" || len(step.Node) > 256 || strings.IndexFunc(step.Node, unicode.IsControl) >= 0 ||
+		if !model.ValidComponentID(step.Node) ||
 			step.Action == "" || len(step.Action) > 64 || strings.IndexFunc(step.Action, unicode.IsControl) >= 0 {
 			return nil, 0, false
 		}
@@ -320,21 +322,45 @@ func (s Server) Handler() http.Handler {
 		"/api/v1/graph": {serve: func(w http.ResponseWriter, _ url.Values, _ string) {
 			_, _ = w.Write(snap.encoded)
 		}},
-		"/api/v1/status":     {serve: assessment.status},
+		"/api/v1/status": {serve: func(w http.ResponseWriter, _ url.Values, _ string) {
+			assessment.status(w, s.StorageChanging)
+		}},
 		"/api/v1/components": {params: map[string]int{"kind": 64, "offset": 10, "limit": 3}, serve: snap.components},
-		"/api/v1/impact":     {params: map[string]int{"node": 256, "scenario": 64}, serve: assessment.impact},
-		"/api/v1/planner": {params: map[string]int{"node": 256, "action": 64, "snapshot": 64, "steps": maxPlannerStepsBytes, "step": 1},
+		"/api/v1/impact":     {params: map[string]int{"node": model.MaxComponentIDBytes, "scenario": 64}, serve: assessment.impact},
+		"/api/v1/planner": {params: map[string]int{"node": model.MaxComponentIDBytes, "action": 64, "snapshot": 64, "steps": maxPlannerStepsBytes, "step": 1},
 			serve: func(w http.ResponseWriter, query url.Values, id string) {
 				assessment.planner(w, query, id, s.StorageChanging)
 			}},
-		"/api/v1/diagnostics": {serve: func(w http.ResponseWriter, _ url.Values, _ string) {
+		"/api/v1/diagnostics": {params: map[string]int{"workspace": 1}, serve: func(w http.ResponseWriter, query url.Values, id string) {
+			workspace := query.Has("workspace")
+			if workspace && query.Get("workspace") != "1" {
+				writeAPIError(w, http.StatusBadRequest, id, "invalid_query", "The diagnostics workspace selector is invalid.")
+				return
+			}
 			var g model.Graph
 			size := -1
 			if assessment != nil {
 				g = assessment.graph
 				size = len(snap.encoded) - 1
 			}
-			writeJSON(w, http.StatusOK, diagnostics.Build(g, s.NativeDiagnostics, size, time.Now()))
+			now := time.Now()
+			support := diagnostics.Build(g, s.NativeDiagnostics, size, now)
+			if !workspace {
+				writeJSON(w, http.StatusOK, support)
+				return
+			}
+			response := struct {
+				Support     diagnostics.Bundle `json:"support"`
+				Coverage    []model.Coverage   `json:"coverage,omitempty"`
+				CollectedAt string             `json:"collected_at,omitempty"`
+				AgeSeconds  *int64             `json:"age_seconds,omitempty"`
+			}{Support: support}
+			if assessment != nil && support.Snapshot.State == "available" {
+				response.Coverage = model.ReportCoverage(analysis.EffectiveCoverage(g, now))
+				response.CollectedAt = g.CollectedAt
+				response.AgeSeconds = assessment.metadata(now).AgeSeconds
+			}
+			writeJSON(w, http.StatusOK, response)
 		}},
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

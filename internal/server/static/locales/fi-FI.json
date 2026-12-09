@@ -631,6 +631,7 @@
     "Some saved network settings could not be verified.": "Joitakin tallennettuja verkkoasetuksia ei voitu vahvistaa.",
     "Some saved path settings could not be verified.": "Joitakin tallennettuja polkuasetuksia ei voitu vahvistaa.",
     "Some saved port settings could not be verified.": "Joitakin tallennettuja porttiasetuksia ei voitu vahvistaa.",
+    "Some virtual machine disks and networks could not be compared because the captures show different VM definitions.": "Joitakin virtuaalikoneen levyjä ja verkkoja ei voitu verrata, koska sieppauksissa näkyy erilaisia ​​VM-määritelmiä.",
     "Source": "Lähde",
     "Source coverage": "Lähteen kattavuus",
     "Source coverage is unavailable.": "Lähdekattavuus ei ole saatavilla.",

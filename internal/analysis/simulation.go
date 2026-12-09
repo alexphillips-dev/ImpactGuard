@@ -127,7 +127,7 @@ func simulateAt(g model.Graph, selectedID, action string, now time.Time, include
 		}
 	}
 	coverage := coverageBySource(g, now)
-	report, trace, err := analyze(g, selectedID, definition.scenario, coverage)
+	report, trace, err := analyze(g, selectedID, definition.scenario, coverage, now)
 	if err != nil {
 		return Simulation{}, err
 	}

@@ -631,6 +631,7 @@
     "Some saved network settings could not be verified.": "無法驗證某些已儲存的網路設定。",
     "Some saved path settings could not be verified.": "無法驗證某些已儲存的路徑設定。",
     "Some saved port settings could not be verified.": "無法驗證某些已儲存的連接埠設定。",
+    "Some virtual machine disks and networks could not be compared because the captures show different VM definitions.": "無法比較某些虛擬機器磁碟和網絡，因為擷取顯示不同的 VM 定義。",
     "Source": "來源",
     "Source coverage": "來源覆蓋範圍",
     "Source coverage is unavailable.": "源覆蓋範圍不可用。",

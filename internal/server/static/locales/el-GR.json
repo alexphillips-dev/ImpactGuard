@@ -631,6 +631,7 @@
     "Some saved network settings could not be verified.": "Δεν ήταν δυνατή η επαλήθευση ορισμένων αποθηκευμένων ρυθμίσεων δικτύου.",
     "Some saved path settings could not be verified.": "Δεν ήταν δυνατή η επαλήθευση ορισμένων αποθηκευμένων ρυθμίσεων διαδρομής.",
     "Some saved port settings could not be verified.": "Δεν ήταν δυνατή η επαλήθευση ορισμένων αποθηκευμένων ρυθμίσεων θύρας.",
+    "Some virtual machine disks and networks could not be compared because the captures show different VM definitions.": "Ορισμένοι δίσκοι και δίκτυα εικονικών μηχανών δεν ήταν δυνατό να συγκριθούν επειδή οι καταγραφές εμφανίζουν διαφορετικούς ορισμούς VM.",
     "Source": "Πηγή",
     "Source coverage": "Πηγή κάλυψης",
     "Source coverage is unavailable.": "Η κάλυψη πηγής δεν είναι διαθέσιμη.",

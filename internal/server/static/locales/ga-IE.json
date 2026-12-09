@@ -631,6 +631,7 @@
     "Some saved network settings could not be verified.": "Níorbh fhéidir roinnt socruithe líonra sábháilte a fhíorú.",
     "Some saved path settings could not be verified.": "Níorbh fhéidir roinnt socruithe cosán sábháilte a fhíorú.",
     "Some saved port settings could not be verified.": "Níorbh fhéidir roinnt socruithe poirt sábháilte a fhíorú.",
+    "Some virtual machine disks and networks could not be compared because the captures show different VM definitions.": "Níorbh fhéidir roinnt dioscaí agus líonraí meaisíní fíorúla a chur i gcomparáid mar go léiríonn na gabhálacha sainmhínithe VM éagsúla.",
     "Source": "Foinse",
     "Source coverage": "Clúdach foinse",
     "Source coverage is unavailable.": "Níl clúdach foinse ar fáil.",

@@ -34,17 +34,26 @@ func Observe(ctx context.Context, emit func(Event), command func(context.Context
 		func() { watchUdev(ctx, emit) },
 		func() { watchNetwork(ctx, emit) },
 		func() { watchSyslog(ctx, emit) },
-		func() {
-			watchCommand(ctx, emit, "docker", DockerEvent, command)
-		},
-		func() {
-			watchCommand(ctx, emit, "libvirt", LibvirtEvent, command)
-		},
 	} {
 		watches.Add(1)
 		go func() {
 			defer watches.Done()
 			watch()
+		}()
+	}
+	for _, stream := range []struct {
+		kind, source string
+		decode       func(string) (Event, bool)
+	}{
+		{"docker", "docker-events", DockerEvent},
+		{"libvirt", "libvirt-events", LibvirtEvent},
+		{"libvirt", "libvirt-device-added-events", LibvirtEvent},
+		{"libvirt", "libvirt-device-removed-events", LibvirtEvent},
+	} {
+		watches.Add(1)
+		go func() {
+			defer watches.Done()
+			watchCommand(ctx, emit, stream.kind, stream.source, stream.decode, command)
 		}()
 	}
 	return watches.Wait
@@ -61,17 +70,17 @@ func wait(ctx context.Context, duration time.Duration) bool {
 	}
 }
 
-func watchCommand(ctx context.Context, emit func(Event), kind string, decode func(string) (Event, bool),
+func watchCommand(ctx context.Context, emit func(Event), kind, source string, decode func(string) (Event, bool),
 	command func(context.Context, string) *exec.Cmd,
 ) {
-	watchCommandWithTiming(ctx, emit, kind, decode, 750*time.Millisecond, 5*time.Second, command)
+	watchCommandWithTiming(ctx, emit, kind, source, decode, 750*time.Millisecond, 5*time.Second, command)
 }
 
-func watchCommandWithTiming(ctx context.Context, emit func(Event), kind string, decode func(string) (Event, bool),
+func watchCommandWithTiming(ctx context.Context, emit func(Event), kind, source string, decode func(string) (Event, bool),
 	healthyAfter, retryAfter time.Duration, command func(context.Context, string) *exec.Cmd,
 ) {
 	for ctx.Err() == nil {
-		cmd := command(ctx, kind+"-events")
+		cmd := command(ctx, source)
 		if cmd == nil {
 			return
 		}

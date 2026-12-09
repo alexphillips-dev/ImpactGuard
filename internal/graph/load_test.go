@@ -83,3 +83,33 @@ func TestDecodeLargeCyclicInventory(t *testing.T) {
 		t.Fatalf("expected inventory and cycles to survive validation: %v", err)
 	}
 }
+
+func TestDecodeRequiresAddressableComponentIDs(t *testing.T) {
+	for _, tc := range []struct {
+		name, id string
+		valid    bool
+	}{
+		{name: "internal spaces and Unicode", id: "service:Bibliothèque 日 & +", valid: true},
+		{name: "exact byte limit", id: strings.Repeat("é", model.MaxComponentIDBytes/2), valid: true},
+		{name: "exceeds byte limit", id: strings.Repeat("é", model.MaxComponentIDBytes/2) + "a"},
+		{name: "only whitespace", id: " \u2003"},
+		{name: "tab", id: "external\tresource"},
+		{name: "C1 control", id: "external\u009fresource"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			node, err := json.Marshal(model.Node{ID: tc.id, Name: "Fixture", Kind: "service"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			document := strings.Replace(validEmpty, `"nodes":[]`, `"nodes":[`+string(node)+`]`, 1)
+			decoded, err := Decode(strings.NewReader(document))
+			if !tc.valid {
+				if err == nil || !strings.Contains(err.Error(), "nodes[0] id") {
+					t.Fatalf("expected invalid ID, got %v", err)
+				}
+			} else if err != nil || len(decoded.Nodes) != 1 || decoded.Nodes[0].ID != tc.id {
+				t.Fatalf("ID did not survive decoding: %v", err)
+			}
+		})
+	}
+}

@@ -155,7 +155,7 @@ func TestLibvirtCapturesNextStartDefinitionOfRunningPersistentGuest(t *testing.T
 		{name: "invalid saved domain UUID", persistence: "yes", xml: strings.ReplaceAll(savedXML, testVM1, testVM2), saved: "partial", reads: 1},
 		{name: "live XML returned as saved", persistence: "yes", xml: liveXML, saved: "partial", reads: 1},
 		{name: "unresolved saved disk", persistence: "yes", xml: strings.Replace(savedXML, `type="file"`, `type="network"`, 1), saved: "partial", reads: 1},
-		{name: "transient", persistence: "no"},
+		{name: "transient", persistence: "no", saved: "transient"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			reads := 0

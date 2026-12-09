@@ -63,14 +63,22 @@ paths:
         Aggregates safe environment, snapshot, coverage, inventory, discovery, and history facts.
         Returns usable diagnostic state for absent or invalid inventory.
         The native WebGUI gateway requires an authenticated session for this route.
+      parameters:
+        - name: workspace
+          in: query
+          description: Return the sanitized summary with local presentation metadata from the same snapshot.
+          schema: {const: '1'}
       responses:
         '200':
-          description: Sanitized diagnostic summary with no snapshot identity header
+          description: Diagnostic summary or workspace envelope with no snapshot identity header
           headers:
             X-Request-ID: {$ref: '#/components/headers/RequestID'}
           content:
             application/json:
-              schema: {$ref: './diagnostics.schema.json'}
+              schema:
+                oneOf:
+                  - $ref: './diagnostics.schema.json'
+                  - $ref: '#/components/schemas/DiagnosticsWorkspace'
         '400': {$ref: '#/components/responses/APIError'}
   /api/v1/components:
     get:
@@ -108,7 +116,7 @@ paths:
           in: query
           required: true
           description: An existing component ID, up to 256 UTF-8 bytes.
-          schema: {type: string, minLength: 1, maxLength: 256}
+          schema: {$ref: './graph.schema.json#/$defs/componentId'}
         - name: scenario
           in: query
           description: An omitted or empty scenario uses failure.
@@ -136,7 +144,7 @@ paths:
         - name: node
           in: query
           description: An existing component ID, up to 256 UTF-8 bytes.
-          schema: {type: string, minLength: 1, maxLength: 256}
+          schema: {$ref: './graph.schema.json#/$defs/componentId'}
         - name: action
           in: query
           schema: {$ref: '#/components/schemas/SinglePlannerAction'}
@@ -226,6 +234,15 @@ components:
     Coverage:
       type: array
       items: {$ref: './graph.schema.json#/$defs/coverage'}
+    DiagnosticsWorkspace:
+      type: object
+      additionalProperties: false
+      required: [support]
+      properties:
+        support: {$ref: './diagnostics.schema.json'}
+        coverage: {$ref: '#/components/schemas/Coverage'}
+        collected_at: {type: string, format: date-time}
+        age_seconds: {type: integer, minimum: 0}
     Status:
       allOf:
         - $ref: '#/components/schemas/SnapshotMetadata'
@@ -238,6 +255,9 @@ components:
             node_count: {type: integer, minimum: 0}
             edge_count: {type: integer, minimum: 0}
             warnings: {$ref: '#/components/schemas/Warnings'}
+            storage_changing:
+              type: boolean
+              description: The native worker cannot yet confirm current storage evidence for this capture.
     ComponentPage:
       type: object
       required: [snapshot_id, items, offset, limit, total]
@@ -352,7 +372,7 @@ components:
       additionalProperties: false
       required: [node, action]
       properties:
-        node: {type: string, minLength: 1, maxLength: 256}
+        node: {$ref: './graph.schema.json#/$defs/componentId'}
         action: {$ref: '#/components/schemas/PlannerAction'}
     PlannerComponent:
       type: object

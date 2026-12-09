@@ -49,12 +49,18 @@ func DockerEvent(line string) (Event, bool) {
 }
 
 func LibvirtEvent(line string) (Event, bool) {
-	_, value, found := strings.Cut(line, "event 'lifecycle' for domain '")
-	if !found {
+	line, prefixed := strings.CutPrefix(line, "event '")
+	kind, value, found := strings.Cut(line, "' for domain '")
+	if !prefixed || !found {
+		return Event{}, false
+	}
+	switch kind {
+	case "lifecycle", "device-added", "device-removed":
+	default:
 		return Event{}, false
 	}
 	name, _, found := strings.Cut(value, "': ")
-	if !found || len(name) > 256 || strings.ContainsAny(name, "'\r\n\x00") {
+	if !found || name == "" || len(name) > 256 || strings.ContainsAny(name, "'\r\n\x00") {
 		return Event{Kind: "libvirt"}, true
 	}
 	return Event{Kind: "libvirt", Target: name}, true

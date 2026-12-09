@@ -631,6 +631,7 @@
     "Some saved network settings could not be verified.": "לא ניתן לאמת חלק מהגדרות הרשת השמורות.",
     "Some saved path settings could not be verified.": "לא ניתן היה לאמת חלק מהגדרות הנתיב השמורות.",
     "Some saved port settings could not be verified.": "לא ניתן היה לאמת חלק מהגדרות היציאה השמורות.",
+    "Some virtual machine disks and networks could not be compared because the captures show different VM definitions.": "לא ניתן היה להשוות כמה דיסקים ורשתות של מכונות וירטואליות מכיוון שהלכידות מציגות הגדרות VM שונות.",
     "Source": "מָקוֹר",
     "Source coverage": "סיקור מקור",
     "Source coverage is unavailable.": "כיסוי המקור אינו זמין.",

@@ -631,6 +631,7 @@
     "Some saved network settings could not be verified.": "Sommige opgeslagen netwerkinstellingen konden niet worden geverifieerd.",
     "Some saved path settings could not be verified.": "Sommige opgeslagen padinstellingen konden niet worden geverifieerd.",
     "Some saved port settings could not be verified.": "Sommige opgeslagen poortinstellingen konden niet worden geverifieerd.",
+    "Some virtual machine disks and networks could not be compared because the captures show different VM definitions.": "Sommige schijven en netwerken van virtuele machines konden niet worden vergeleken omdat de opnames verschillende VM-definities tonen.",
     "Source": "Bron",
     "Source coverage": "Brondekking",
     "Source coverage is unavailable.": "Brondekking is niet beschikbaar.",

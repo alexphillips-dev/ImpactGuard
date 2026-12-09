@@ -8,7 +8,17 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 )
+
+const MaxComponentIDBytes = 256
+
+// ValidComponentID keeps captured and imported identifiers addressable by the API.
+func ValidComponentID(id string) bool {
+	return len(id) <= MaxComponentIDBytes && utf8.ValidString(id) &&
+		strings.TrimSpace(id) != "" && strings.IndexFunc(id, unicode.IsControl) < 0
+}
 
 // StableID encodes a source-defined tuple without exposing its members in the ID.
 func StableID(kind string, parts ...string) string {
@@ -156,11 +166,11 @@ func (g Graph) Validate() error {
 	}
 	seen := make(map[string]bool, len(g.Nodes))
 	for i, n := range g.Nodes {
-		if strings.TrimSpace(n.ID) == "" || strings.TrimSpace(n.Name) == "" || strings.TrimSpace(n.Kind) == "" {
-			return fmt.Errorf("nodes[%d] requires id, kind, and name", i)
+		if !ValidComponentID(n.ID) {
+			return fmt.Errorf("nodes[%d] id must be nonblank valid UTF-8 without control characters and at most %d bytes", i, MaxComponentIDBytes)
 		}
-		if len(n.ID) > 256 {
-			return fmt.Errorf("nodes[%d] id exceeds 256 bytes", i)
+		if strings.TrimSpace(n.Name) == "" || strings.TrimSpace(n.Kind) == "" {
+			return fmt.Errorf("nodes[%d] requires kind and name", i)
 		}
 		switch n.Criticality {
 		case "", "high", "normal", "low":

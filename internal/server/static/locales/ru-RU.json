@@ -631,6 +631,7 @@
     "Some saved network settings could not be verified.": "Не удалось проверить некоторые сохраненные сетевые настройки.",
     "Some saved path settings could not be verified.": "Не удалось проверить некоторые сохраненные настройки пути.",
     "Some saved port settings could not be verified.": "Не удалось проверить некоторые сохраненные настройки порта.",
+    "Some virtual machine disks and networks could not be compared because the captures show different VM definitions.": "Некоторые диски и сети виртуальных машин сравнить не удалось, поскольку записи показывают разные определения виртуальных машин.",
     "Source": "Источник",
     "Source coverage": "Источник освещения",
     "Source coverage is unavailable.": "Источник информации недоступен.",

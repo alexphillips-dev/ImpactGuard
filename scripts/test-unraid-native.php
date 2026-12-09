@@ -85,6 +85,16 @@ PHP);
     check_native($request('GET', 'route=activity&node=arbitrary')[0] === 400, 'Activity rejects selectors');
     check_native($request('GET', 'route=activity')[1]['worker'] === ['host-activity'], 'Activity uses fixed worker arguments');
     check_native($request('GET', 'route=status')[1]['worker'] === ['web-api', 'status', ''], 'Status uses the read worker');
+    check_native($request('GET', 'route=diagnostics')[1]['worker'] === ['web-api', 'diagnostics', ''],
+        'Anonymous diagnostics keeps its original worker route');
+    check_native($request('GET', 'route=diagnostics&workspace=1')[1]['worker'] === ['web-api', 'diagnostics', 'workspace=1'],
+        'Paired diagnostics forwards only the fixed workspace selector');
+    check_native($request('GET', 'route=diagnostics&workspace=1', false)[0] === 401,
+        'Paired diagnostics requires a WebGUI login');
+    foreach (['route=diagnostics&workspace=0', 'route=diagnostics&workspace=1&workspace=1', 'route=status&workspace=1'] as $query) {
+        check_native($request('GET', $query)[0] === 400, 'The workspace selector is fixed and is exclusive to diagnostics');
+    }
+    check_native($request('POST', 'route=diagnostics&workspace=1')[0] === 400, 'The workspace selector is read-only');
     check_native($request('GET', 'route=refresh')[0] === 404, 'GET cannot trigger refresh');
     check_native($request('GET', 'route=refresh-task')[0] === 404, 'Legacy task polling is retired');
     check_native($request('GET', 'route=refresh-task&task=123456789abcd')[0] === 400, 'Legacy task IDs are never looked up');

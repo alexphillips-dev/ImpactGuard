@@ -2,6 +2,7 @@ package history
 
 import (
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/alexphillips-dev/ImpactGuard/internal/model"
@@ -178,5 +179,66 @@ func TestDiffUsesComparableSavedVMDefinitions(t *testing.T) {
 				t.Fatalf("missing disk in comparable stored definitions was not removed: %+v", result)
 			}
 		})
+	}
+}
+
+func TestDiffOmitsIncomparableVMDefinitions(t *testing.T) {
+	build := func(when, state, quality, scope string) model.Graph {
+		g := capture(when)
+		g.Coverage = append(g.Coverage, model.Coverage{Source: "libvirt", Status: "complete", ObservedAt: when})
+		if quality == "partial" {
+			g.Coverage = append(g.Coverage, model.Coverage{Source: "libvirt-dependencies", Status: "partial", ObservedAt: when})
+		}
+		g.Nodes = append(g.Nodes,
+			model.Node{ID: "vm", Kind: "vm", Name: "Fixture guest",
+				Attributes: map[string]string{"state": state, model.VMSavedDefinitionAttribute: quality}},
+			model.Node{ID: scope + "-disk", Kind: "storage_path", Name: "/mnt/fixture/" + scope + ".img"},
+			model.Node{ID: scope + "-net", Kind: "network", Name: scope + "-bridge", Attributes: map[string]string{"manager": "libvirt"}},
+		)
+		networkRelation := "configured_for"
+		if scope == "current" {
+			networkRelation = "attached_to"
+		}
+		g.Edges = append(g.Edges,
+			model.Edge{From: "vm", To: scope + "-disk", Relation: "disk_on", Confidence: "observed",
+				Evidence: []model.Evidence{{Source: model.LibvirtDefinitionSource, Detail: "Local file disk source for vda in the " + scope + " definition."}}},
+			model.Edge{From: "vm", To: scope + "-net", Relation: networkRelation, Confidence: "observed",
+				Evidence: []model.Evidence{{Source: model.LibvirtDefinitionSource, Detail: "Configured host bridge in the " + scope + " definition."}}},
+		)
+		return g
+	}
+	stopped := build("2026-12-07T10:00:00Z", "shut off", "", "saved")
+	running := build("2026-12-07T11:00:00Z", "running", "partial", "current")
+	legacyRunning := build("2026-12-07T11:00:00Z", "running", "", "current")
+	for _, pair := range [][2]model.Graph{{stopped, running}, {running, stopped}, {stopped, legacyRunning}} {
+		result := requireDiff(t, pair[0], pair[1])
+		if len(result.Resources) != 0 || len(result.Dependencies) != 0 ||
+			!slices.ContainsFunc(result.Warnings, func(warning string) bool { return strings.Contains(warning, "different VM definitions") }) {
+			t.Fatalf("incomparable VM definitions emitted configuration changes: %+v", result)
+		}
+	}
+	started := build("2026-12-07T11:00:00Z", "running", "complete", "current")
+	started.Nodes = append(started.Nodes, stopped.Nodes[len(stopped.Nodes)-2:]...)
+	for _, edge := range stopped.Edges[len(stopped.Edges)-2:] {
+		edge.Relation = "configured_for"
+		started.Edges = append(started.Edges, edge)
+	}
+	if got := requireDiff(t, stopped, started); len(got.Resources) != 0 || len(got.Dependencies) != 0 || len(got.Warnings) != 0 {
+		t.Fatalf("fully readable saved definitions yielded a warning or changes: %+v", got)
+	}
+	anotherLive := build("2026-12-07T12:00:00Z", "running", "partial", "current")
+	anotherLive.Nodes[len(anotherLive.Nodes)-2].ID = "replacement-disk"
+	anotherLive.Edges[len(anotherLive.Edges)-2].To = "replacement-disk"
+	if got := requireDiff(t, running, anotherLive); len(got.Resources) != 1 || len(got.Dependencies) != 1 ||
+		got.Dependencies[0].To != "replacement-disk" || got.Dependencies[0].Change != "added" {
+		t.Fatalf("projecting comparable live definitions hid a newly observed disk: %+v", got)
+	}
+	independent := build("2026-12-07T11:00:00Z", "running", "partial", "current")
+	independent.Nodes = append(independent.Nodes, stopped.Nodes[len(stopped.Nodes)-2])
+	independent.Edges = append(independent.Edges, model.Edge{From: "workload", To: "saved-disk", Relation: "mounts", Confidence: "observed",
+		Evidence: []model.Evidence{{Source: "docker inspect", Detail: "bind mount /data from /mnt/fixture/saved.img (writable: false)"}}})
+	if got := requireDiff(t, stopped, independent); len(got.Resources) != 0 || len(got.Dependencies) != 1 ||
+		got.Dependencies[0].From != "workload" || got.Dependencies[0].Change != "added" {
+		t.Fatalf("omitting incomparable VM definitions hid independently observed configuration: %+v", got)
 	}
 }

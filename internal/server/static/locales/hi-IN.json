@@ -631,6 +631,7 @@
     "Some saved network settings could not be verified.": "कुछ सहेजी गई नेटवर्क सेटिंग्स सत्यापित नहीं की जा सकीं।",
     "Some saved path settings could not be verified.": "कुछ सहेजी गई पथ सेटिंग सत्यापित नहीं की जा सकीं.",
     "Some saved port settings could not be verified.": "कुछ सहेजी गई पोर्ट सेटिंग्स सत्यापित नहीं की जा सकीं।",
+    "Some virtual machine disks and networks could not be compared because the captures show different VM definitions.": "कुछ वर्चुअल मशीन डिस्क और नेटवर्क की तुलना नहीं की जा सकी क्योंकि कैप्चर अलग-अलग वीएम परिभाषाएँ दिखाते हैं।",
     "Source": "स्रोत",
     "Source coverage": "स्रोत कवरेज",
     "Source coverage is unavailable.": "स्रोत कवरेज उपलब्ध नहीं है.",

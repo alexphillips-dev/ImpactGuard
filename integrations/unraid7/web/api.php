@@ -17,7 +17,7 @@ if ($method !== 'GET' && $method !== 'POST') {
     ig_api_error(405, 'Unsupported request method.');
 }
 $params = ig_query($_SERVER['QUERY_STRING'] ?? '', [
-    'route', 'node', 'scenario', 'action', 'snapshot', 'offset', 'limit', 'kind', 'base', 'target', 'name', 'steps', 'step',
+    'route', 'node', 'scenario', 'action', 'snapshot', 'offset', 'limit', 'kind', 'base', 'target', 'name', 'steps', 'step', 'workspace',
 ], ['steps' => 3900]);
 if ($params === null || !isset($params['route'])) {
     ig_api_error(400, 'Invalid ImpactGuard request.');
@@ -26,6 +26,9 @@ if ($params === null || !isset($params['route'])) {
 $route = $params['route'];
 unset($params['route']);
 if ((isset($params['steps']) || isset($params['step'])) && ($route !== 'planner' || $method !== 'GET')) {
+    ig_api_error(400, 'Invalid ImpactGuard request.');
+}
+if (isset($params['workspace']) && ($route !== 'diagnostics' || $method !== 'GET' || $params['workspace'] !== '1')) {
     ig_api_error(400, 'Invalid ImpactGuard request.');
 }
 if ($route === 'container-icon' && $method === 'GET') {

@@ -631,6 +631,7 @@
     "Some saved network settings could not be verified.": "Nogle gemte netværksindstillinger kunne ikke bekræftes.",
     "Some saved path settings could not be verified.": "Nogle gemte stiindstillinger kunne ikke bekræftes.",
     "Some saved port settings could not be verified.": "Nogle gemte portindstillinger kunne ikke bekræftes.",
+    "Some virtual machine disks and networks could not be compared because the captures show different VM definitions.": "Nogle virtuelle maskindiske og netværk kunne ikke sammenlignes, fordi optagelserne viser forskellige VM-definitioner.",
     "Source": "Kilde",
     "Source coverage": "Kildedækning",
     "Source coverage is unavailable.": "Kildedækning er ikke tilgængelig.",

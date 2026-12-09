@@ -2,66 +2,148 @@ package history
 
 import (
 	"slices"
-	"strings"
 
 	"github.com/alexphillips-dev/ImpactGuard/internal/model"
 )
 
+type vmProjection uint8
+
 const (
-	libvirtDefinitionSource = "libvirt domain XML"
-	savedDefinitionSuffix   = " in the saved definition."
-	liveDefinitionSuffix    = " in the current definition."
+	legacyVMProjection vmProjection = iota
+	savedVMProjection
+	currentVMProjection
+	incomparableVMProjection
 )
 
-func comparableVMDefinitions(before, after model.Graph) (model.Graph, model.Graph) {
-	if !slices.ContainsFunc(before.Nodes, hasSavedVMRead) && !slices.ContainsFunc(after.Nodes, hasSavedVMRead) {
-		return before, after
+func comparableVMDefinitions(before, after model.Graph) (model.Graph, model.Graph, bool) {
+	hasVM := func(node model.Node) bool { return node.Kind == "vm" }
+	if !slices.ContainsFunc(before.Nodes, hasVM) && !slices.ContainsFunc(after.Nodes, hasVM) {
+		return before, after, false
 	}
 	oldVMs, newVMs := nodesByID(before.Nodes), nodesByID(after.Nodes)
-	oldSaved, newSaved := savedVMDefinitions(before, oldVMs), savedVMDefinitions(after, newVMs)
-	return projectVMDefinitions(before, oldVMs, newVMs, oldSaved, newSaved),
-		projectVMDefinitions(after, newVMs, oldVMs, newSaved, oldSaved)
+	oldViews, newViews := vmDefinitionViews(before, oldVMs), vmDefinitionViews(after, newVMs)
+	oldProjection, newProjection := make(map[string]vmProjection), make(map[string]vmProjection)
+	incomparable := false
+	for id, old := range oldVMs {
+		if old.Kind != "vm" {
+			continue
+		}
+		next, exists := newVMs[id]
+		if !exists || next.Kind != "vm" {
+			oldProjection[id] = singleVMProjection(oldViews[id])
+			continue
+		}
+		oldView, newView := oldViews[id], newViews[id]
+		if !hasSavedVMRead(old) && !hasSavedVMRead(next) && (oldView == (vmViews{}) || newView == (vmViews{})) {
+			continue
+		}
+		switch {
+		case oldView.saved && newView.saved:
+			oldProjection[id], newProjection[id] = savedVMProjection, savedVMProjection
+		case oldView.current && newView.current:
+			oldProjection[id], newProjection[id] = currentVMProjection, currentVMProjection
+		default:
+			oldProjection[id], newProjection[id] = incomparableVMProjection, incomparableVMProjection
+			incomparable = true
+		}
+	}
+	for id, node := range newVMs {
+		if node.Kind == "vm" && oldVMs[id].Kind != "vm" {
+			newProjection[id] = singleVMProjection(newViews[id])
+		}
+	}
+	before, oldExcluded := projectVMDefinitions(before, oldVMs, oldProjection)
+	after, newExcluded := projectVMDefinitions(after, newVMs, newProjection)
+	// A path or network referenced independently in either capture still
+	// represents the same resource when present in the other capture.
+	oldOmitted := func(id string) bool {
+		return oldExcluded[id] && (newVMs[id].ID == "" || newExcluded[id])
+	}
+	newOmitted := func(id string) bool {
+		return newExcluded[id] && (oldVMs[id].ID == "" || oldExcluded[id])
+	}
+	if len(oldExcluded) > 0 {
+		before = omitVMDefinitionTargets(before, oldOmitted)
+	}
+	if len(newExcluded) > 0 {
+		after = omitVMDefinitionTargets(after, newOmitted)
+	}
+	return before, after, incomparable
 }
 
 func hasSavedVMRead(node model.Node) bool {
 	return node.Kind == "vm" && node.Attributes[model.VMSavedDefinitionAttribute] != ""
 }
 
-func savedVMDefinitions(g model.Graph, nodes map[string]model.Node) map[string]bool {
-	live := make(map[string]bool)
+type vmViews struct {
+	saved, current bool
+}
+
+func vmDefinitionViews(g model.Graph, nodes map[string]model.Node) map[string]vmViews {
+	current := make(map[string]bool)
+	saved := make(map[string]bool)
 	for _, edge := range g.Edges {
-		if nodes[edge.From].Kind == "vm" && slices.ContainsFunc(edge.Evidence, liveVMFact) {
-			live[edge.From] = true
+		if nodes[edge.From].Kind == "vm" {
+			current[edge.From] = current[edge.From] || slices.ContainsFunc(edge.Evidence, liveVMFact)
+			saved[edge.From] = saved[edge.From] || slices.ContainsFunc(edge.Evidence, savedVMFact)
 		}
 	}
-	saved := make(map[string]bool)
+	views := make(map[string]vmViews)
 	for _, node := range g.Nodes {
 		if node.Kind != "vm" {
 			continue
 		}
-		state := node.Attributes["state"]
-		if node.Attributes[model.VMSavedDefinitionAttribute] == "complete" || !live[node.ID] && (state == "shut off" || state == "crashed") {
-			saved[node.ID] = true
+		quality, state := node.Attributes[model.VMSavedDefinitionAttribute], node.Attributes["state"]
+		switch {
+		case quality == "complete":
+			views[node.ID] = vmViews{saved: true, current: true}
+		case quality == "partial" || quality == "transient":
+			views[node.ID] = vmViews{current: true}
+		case !current[node.ID] && (state == "shut off" || state == "crashed"):
+			views[node.ID] = vmViews{saved: true}
+		case current[node.ID]:
+			views[node.ID] = vmViews{current: true}
+		case !saved[node.ID]:
+			switch state {
+			case "running", "idle", "paused", "in shutdown", "pmsuspended", "blocked":
+				views[node.ID] = vmViews{current: true}
+			}
 		}
 	}
-	return saved
+	return views
 }
 
-// Prefer saved configuration when we observed it in both captures. To compare
-// with a legacy running guest, compare its recorded live definition with the
-// new live definition. Reading saved XML for the first time is not a change.
-func projectVMDefinitions(g model.Graph, own, other map[string]model.Node, ownSaved, otherSaved map[string]bool) model.Graph {
+func singleVMProjection(view vmViews) vmProjection {
+	switch {
+	case view.saved:
+		return savedVMProjection
+	case view.current:
+		return currentVMProjection
+	default:
+		return legacyVMProjection
+	}
+}
+
+// Only definitions of the same kind can establish configuration changes.
+func projectVMDefinitions(g model.Graph, own map[string]model.Node, projections map[string]vmProjection) (model.Graph, map[string]bool) {
+	if len(projections) == 0 {
+		return g, nil
+	}
 	edges := make([]model.Edge, 0, len(g.Edges))
 	excluded, referenced := make(map[string]bool), make(map[string]bool)
 	for _, edge := range g.Edges {
 		vm, target := own[edge.From], own[edge.To]
-		if vm.Kind == "vm" && (target.Kind == "storage_path" || target.Kind == "network") {
-			_, exists := other[vm.ID]
-			switch {
-			case ownSaved[vm.ID] && (!exists || otherSaved[vm.ID]):
+		projection := projections[vm.ID]
+		if projection != legacyVMProjection && vm.Kind == "vm" && (target.Kind == "storage_path" || target.Kind == "network") {
+			switch projection {
+			case savedVMProjection:
 				edge.Evidence = slices.DeleteFunc(slices.Clone(edge.Evidence), liveVMFact)
-			case hasSavedVMRead(vm):
+			case currentVMProjection:
 				edge.Evidence = slices.DeleteFunc(slices.Clone(edge.Evidence), savedVMFact)
+			case incomparableVMProjection:
+				edge.Evidence = slices.DeleteFunc(slices.Clone(edge.Evidence), func(e model.Evidence) bool {
+					return e.Source == model.LibvirtDefinitionSource
+				})
 			}
 			if len(edge.Evidence) == 0 {
 				excluded[edge.To] = true
@@ -74,20 +156,27 @@ func projectVMDefinitions(g model.Graph, own, other map[string]model.Node, ownSa
 			referenced[edge.From] = true
 		}
 	}
-	// The inventory also captures backing metadata for paths used only by
-	// the omitted definition. Exclude those paths and their backing links.
-	omitted := func(id string) bool { return excluded[id] && !referenced[id] }
-	if len(excluded) > 0 {
-		g.Nodes = slices.DeleteFunc(slices.Clone(g.Nodes), func(node model.Node) bool { return omitted(node.ID) })
+	for id := range excluded {
+		if referenced[id] {
+			delete(excluded, id)
+		}
 	}
-	g.Edges = slices.DeleteFunc(edges, func(edge model.Edge) bool { return omitted(edge.From) || omitted(edge.To) })
+	g.Edges = edges
+	return g, excluded
+}
+
+func omitVMDefinitionTargets(g model.Graph, omitted func(string) bool) model.Graph {
+	// The inventory also records backing for paths used only by an omitted
+	// VM definition. Those paths and links are outside the comparison.
+	g.Nodes = slices.DeleteFunc(slices.Clone(g.Nodes), func(node model.Node) bool { return omitted(node.ID) })
+	g.Edges = slices.DeleteFunc(g.Edges, func(edge model.Edge) bool { return omitted(edge.From) || omitted(edge.To) })
 	return g
 }
 
 func savedVMFact(evidence model.Evidence) bool {
-	return evidence.Source == libvirtDefinitionSource && strings.HasSuffix(evidence.Detail, savedDefinitionSuffix)
+	return model.VMDefinitionView(evidence) == "saved"
 }
 
 func liveVMFact(evidence model.Evidence) bool {
-	return evidence.Source == libvirtDefinitionSource && strings.HasSuffix(evidence.Detail, liveDefinitionSuffix)
+	return model.VMDefinitionView(evidence) == "current"
 }

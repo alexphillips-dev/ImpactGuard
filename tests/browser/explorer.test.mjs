@@ -518,6 +518,7 @@ test('same-capture activity and elapsed time invalidate evidence throughout the 
   let releaseStatus;
   let graphReads = 0;
   let statusFailures = 0;
+  let transientStaleStatusReads = 0;
   let diagnosticsReads = 0;
   const signal = () => { for (const stream of streams) stream.write('data: ready\n\n'); };
   const html = nativePage(await readFile(new URL('index.html', assets), 'utf8'))
@@ -547,9 +548,12 @@ test('same-capture activity and elapsed time invalidate evidence throughout the 
           statusFailures++;
           return json(response, {}, 503);
         }
+        const storageChanging = moving || statusMode === 'transient-stale';
+        if (statusMode === 'transient-stale') transientStaleStatusReads++;
         return json(response, {snapshot_id: id, collected_at: capturedAt, capture_freshness: captureFreshness,
-          freshness: expired || moving ? 'stale' : 'fresh', age_seconds: reportedAge,
-          coverage: sources.map(source => ({...source, stale: expired || moving})),
+          freshness: expired || storageChanging ? 'stale' : 'fresh', age_seconds: reportedAge,
+          coverage: sources.map(source => ({...source, stale: expired || storageChanging})),
+          storage_changing: storageChanging,
         }, 200, headers);
       }
       case 'activity':
@@ -571,11 +575,11 @@ test('same-capture activity and elapsed time invalidate evidence throughout the 
         }, 200, headers);
       case 'diagnostics':
         diagnosticsReads++;
-        return json(response, {...diagnosticSummary, snapshot: {...diagnosticSummary.snapshot,
+        return json(response, {support: {...diagnosticSummary, snapshot: {...diagnosticSummary.snapshot,
           capture_freshness: captureFreshness, freshness: captureFreshness,
           age: expired ? '15m_to_1h' : reportedAge >= 60 ? '1m_to_15m' : 'under_1m'},
           coverage: [{source: 'storage-path-resolution', status: 'complete', age: 'under_1m', count: 1, stale: expired}],
-        });
+        }, coverage: sources, collected_at: capturedAt, age_seconds: reportedAge});
       default: return response.writeHead(404).end();
     }
   });
@@ -627,8 +631,13 @@ test('same-capture activity and elapsed time invalidate evidence throughout the 
   releaseStatus();
   await until(() => statusFailures === 1, 'The fixture did not return the temporary status failure');
   assert.equal(await mapProof(), false, 'A failed status read cannot restore physical proof');
-  statusMode = 'current';
+  statusMode = 'transient-stale';
   await evaluate(`Date.now = () => ${clock + 10_000}`);
+  signal();
+  await until(() => transientStaleStatusReads === 1, 'The idle status did not recheck the temporary storage fence');
+  assert.equal(await mapProof(), false, 'A matching response that still fences storage cannot restore physical proof');
+  statusMode = 'current';
+  await evaluate(`Date.now = () => ${clock + 20_000}`);
   signal();
   await until(mapProof, 'The matching status did not restore current storage proof');
   await until(planProof, 'The pinned preview did not recover its proof');
@@ -695,6 +704,7 @@ test('Planner edits and compares ordered synthetic plans on a pinned snapshot', 
         requests.push({snapshot: pinned, steps, active});
         if (pinned !== snapshot) return json(response, {code: 'snapshot_changed'}, 409, headers);
         let containerStopped = false;
+        let containerRemoved = false;
         let detachedStopped = false;
         let poolOffline = false;
         const timeline = steps.map(item => {
@@ -706,8 +716,10 @@ test('Planner edits and compares ordered synthetic plans on a pinned snapshot', 
               break;
             case 'offline_pool': poolOffline = true; break;
             case 'restore_pool': poolOffline = false; break;
+            case 'remove_container': containerRemoved = true; break;
             case 'start_container':
-              if (poolOffline) blockers = [{id: pool.id, reason: 'prerequisite_unavailable'}];
+              if (containerRemoved) blockers = [{id: item.node, reason: 'target_removed'}];
+              else if (poolOffline) blockers = [{id: pool.id, reason: 'prerequisite_unavailable'}];
               else if (snapshot === future) blockers = [{id: pool.id, reason: 'prerequisite_uncertain'}];
               else containerStopped = false;
               break;
@@ -715,7 +727,7 @@ test('Planner edits and compares ordered synthetic plans on a pinned snapshot', 
           }
           const components = [];
           if (poolOffline && staleStorageProof) components.push({id: container.id, state: 'partial'});
-          else if (containerStopped) components.push({id: container.id, state: 'unavailable'});
+          else if (containerStopped || containerRemoved) components.push({id: container.id, state: 'unavailable'});
           else if (poolOffline) components.push({id: container.id, state: 'affected'});
           if (poolOffline) components.push({id: pool.id, state: 'unavailable'});
           if (detachedStopped) components.push({id: detached.id, state: 'unavailable'});
@@ -851,6 +863,22 @@ test('Planner edits and compares ordered synthetic plans on a pinned snapshot', 
   await click('[data-impact-id="container:detached"]');
   assert.match(await read('#planner-map-evidence'), /Standalone fixture service.*Simulated unavailability/s);
   assert.equal(await evaluate(`${query(detachedCard)}?.dataset.simulationState`), 'unavailable');
+  await click('#planner-reset');
+  await choose('#planner-target', container.id);
+  await add('stop_container');
+  await add('remove_container');
+  await add('start_container');
+  const definiteBlocker = /Step 3.*Blocked.*The plan already removed this component/s;
+  assert.match(await read('#planner-summary'), definiteBlocker);
+  await evaluate(`{
+    const futureTime = Date.now() + 960_000;
+    Date.now = () => futureTime;
+    window.dispatchEvent(new Event('pageshow'));
+  }`);
+  await until(async () => (await read('#planner-status')).includes('Storage evidence needs rechecking'),
+    'The age fence did not recheck the plan');
+  assert.match(await read('#planner-summary'), definiteBlocker, 'Age must preserve a blocker established by plan order');
+  assert.match(await read('[data-planner-step="2"]'), /Blocked/);
   assert.deepEqual(runtimeErrors, []);
 });
 
@@ -1671,6 +1699,85 @@ test('missing storage paths show observed dependents and keep identities out of 
   assert.deepEqual(runtimeErrors, []);
 });
 
+test('Diagnostics keeps coverage, counts and age on one capture across a publication', async t => {
+  const firstID = 'a'.repeat(64);
+  const nextID = 'b'.repeat(64);
+  const openedAt = Date.now();
+  const views = [
+    {id: firstID, collectedAt: new Date(openedAt - 51_000).toISOString(), age: 51, status: 'partial', nodes: 2},
+    {id: nextID, collectedAt: new Date(openedAt).toISOString(), age: 0, status: 'complete', nodes: 3},
+  ];
+  let active = views[0];
+  let statusReads = 0;
+  let diagnosticsReads = 0;
+  const html = nativePage(await readFile(new URL('index.html', assets), 'utf8'));
+  const server = createServer(async (request, response) => {
+    const {pathname, searchParams} = new URL(request.url, 'http://localhost');
+    if (await serveBrowserAsset(pathname, response)) return;
+    if (pathname === '/') return response.end(html);
+    const headers = {'X-ImpactGuard-Snapshot-ID': active.id};
+    const coverage = [{source: 'docker', status: active.status, observed_at: active.collectedAt}];
+    switch (searchParams.get('route')) {
+      case 'refresh': return json(response, {status: 'ok'});
+      case 'graph': return json(response, {...initialGraph, origin: 'unraid-host', snapshot_id: active.id,
+        collected_at: active.collectedAt, coverage}, 200, headers);
+      case 'status':
+        statusReads++;
+        return json(response, {snapshot_id: active.id, collected_at: active.collectedAt, age_seconds: active.age,
+          capture_freshness: 'fresh', coverage}, 200, headers);
+      case 'impact': return json(response, {selected: first, snapshot_id: active.id, scenario: 'failure',
+        capture_freshness: 'fresh', risk: 'low', impacts: []}, 200, headers);
+      case 'diagnostics': {
+        if (searchParams.get('workspace') !== '1') return json(response, {}, 400);
+        const opened = active;
+        active = views[1];
+        diagnosticsReads++;
+        return json(response, {support: {...diagnosticSummary,
+          snapshot: {...diagnosticSummary.snapshot, freshness: 'fresh',
+            coverage_state: opened.status, age: 'under_1m'},
+          coverage: coverage.map(row => ({...row, age: 'under_1m', count: opened.nodes})),
+          inventory: {...diagnosticSummary.inventory, node_count: opened.nodes},
+        }, collected_at: opened.collectedAt, age_seconds: opened.age, coverage, snapshot_id: opened.id});
+      }
+      default: return response.writeHead(404).end();
+    }
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => { server.close(); server.closeAllConnections(); });
+  const {cdp, evaluate, runtimeErrors} = await launchBrowser(t);
+  const read = selector => evaluate(`document.querySelector(${JSON.stringify(selector)}).textContent`);
+  const click = selector => evaluate(`document.querySelector(${JSON.stringify(selector)}).click()`);
+  const preview = async () => JSON.parse(await read('#diagnostic-preview'));
+  await cdp('Page.navigate', {url: `http://127.0.0.1:${server.address().port}/`});
+  await until(async () => (await read('#node-count')) === '2' && (await read('#refresh')) === 'Refresh',
+    'Initial capture did not load');
+  const initialStatusReads = statusReads;
+  await click('#diagnostics-tab');
+  await until(async () => (await read('#diagnostic-status')).includes('ready'), 'The paired diagnostics did not load');
+  assert.equal(active.id, nextID);
+  assert.equal(statusReads, initialStatusReads, 'Diagnostics must use its paired coverage');
+  assert.match(await read('#coverage-list'), /Dockerpartial/);
+  assert.match(await read('#diagnostic-inventory'), /Components2/);
+  assert.equal((await preview()).server.coverage[0].status, 'partial');
+  assert.equal((await preview()).server.inventory.node_count, 2);
+  await click('#explorer-tab');
+  await evaluate(`{ const future = Date.now() + 9_000; Date.now = () => future; }`);
+  await click('#diagnostics-tab');
+  await until(async () => diagnosticsReads === 2 && (await read('#diagnostic-status')).includes('ready'),
+    'The first capture’s age did not expire its support preview');
+  assert.equal(statusReads, initialStatusReads);
+  assert.match(await read('#coverage-list'), /Dockercomplete/);
+  assert.match(await read('#diagnostic-inventory'), /Components3/);
+  assert.equal((await preview()).server.inventory.node_count, 3);
+  const text = await read('#diagnostic-preview');
+  for (const view of views) {
+    assert.ok(!text.includes(view.id));
+    assert.ok(!text.includes(view.collectedAt));
+  }
+  assert.deepEqual(runtimeErrors, []);
+});
+
 test('impact explorer works with Chromium and the native gateway contract', {timeout: 35_000}, async t => {
   const html = await readFile(new URL('index.html', assets), 'utf8');
   const gated = nativePage(html);
@@ -1701,6 +1808,11 @@ test('impact explorer works with Chromium and the native gateway contract', {tim
   let captureExpired = false;
   let additionalComponent;
   let scopedCoverageMode = 'legacy';
+  const localCoverage = () => coverage.map(row => {
+    if (row.source === 'Docker') return {source: 'docker', status: 'partial', stale: true, detail, last_success_at: capture};
+    if (row.source === 'libvirt' && refreshCount >= 2) return {...row, reason: 'vm_service_unreachable'};
+    return row;
+  });
   const server = createServer(async (request, response) => {
     const url = new URL(request.url, 'http://localhost');
     const route = url.searchParams.get('route');
@@ -1719,13 +1831,8 @@ test('impact explorer works with Chromium and the native gateway contract', {tim
           if (coverageMode === 'no-capture') {
             return json(response, {origin: 'unavailable', collected_at: '1970-01-01T00:00:00Z', capture_freshness: 'unknown', coverage: []});
           }
-          const detailed = coverage.map(row => {
-            if (row.source === 'Docker') return {source: 'docker', status: 'partial', stale: true, detail, last_success_at: capture};
-            if (row.source === 'libvirt' && refreshCount >= 2) return {...row, reason: 'vm_service_unreachable'};
-            return row;
-          });
           return json(response, {snapshot_id: snapshotID, freshness: 'stale', capture_freshness: refreshCount ? 'fresh' : 'stale',
-            collected_at: capture, coverage: detailed});
+            collected_at: capture, coverage: localCoverage()});
         }
         if (route === 'impact') {
           const selected = url.searchParams.get('node') === first.id ? first : second;
@@ -1796,11 +1903,15 @@ test('impact explorer works with Chromium and the native gateway contract', {tim
           return publish();
         }
         if (route === 'diagnostics') {
-          if (request.method !== 'GET' || [...url.searchParams.keys()].join() !== 'route') return json(response, {error: 'Unexpected diagnostics request'}, 400);
+          if (request.method === 'GET' && diagnosticMode === 'legacy') {
+            if (url.searchParams.has('workspace')) return json(response, {error: 'Unknown selector'}, 400);
+            return json(response, {...diagnosticSummary, schema_version: '1.0'});
+          }
+          if (request.method !== 'GET' || [...url.searchParams.keys()].join() !== 'route,workspace' ||
+              url.searchParams.get('workspace') !== '1') return json(response, {error: 'Unexpected diagnostics request'}, 400);
           diagnosticReads += 1;
           if (diagnosticMode === 'failure') return json(response, {error: diagnosticsSecret}, 503);
           if (diagnosticMode === 'invalid') return json(response, {...diagnosticSummary, sanitized: false});
-          if (diagnosticMode === 'legacy') return json(response, {...diagnosticSummary, schema_version: '1.0'});
           if (diagnosticMode === 'invalid-backing') return json(response, {
             ...diagnosticSummary,
             inventory: {...diagnosticSummary.inventory, storage_possible_backing: diagnosticsSecret},
@@ -1815,8 +1926,11 @@ test('impact explorer works with Chromium and the native gateway contract', {tim
             coverage: diagnosticSummary.coverage.map(row => row.source === 'libvirt'
               ? {...row, reason: 'vm_service_unreachable'} : row),
           };
-          return json(response, {...summary, coverage: [...summary.coverage, {source: 'docker-templates', status: 'partial',
-            source_findings: {docker_template_xml_invalid: 1}, template_issues: templateCoverage.template_issues}]});
+          const support = {...summary, coverage: [...summary.coverage, {source: 'docker-templates', status: 'partial',
+            source_findings: {docker_template_xml_invalid: 1}, template_issues: templateCoverage.template_issues}]};
+          return json(response, {support, ...(coverageMode === 'available' ? {
+            coverage: localCoverage(), collected_at: capture, age_seconds: 2,
+          } : {})});
         }
       }
       if (url.pathname === '/api/v1/graph') {
@@ -2081,7 +2195,7 @@ test('impact explorer works with Chromium and the native gateway contract', {tim
   assert.equal(await state("document.querySelector('#diagnostic-file').open"), true);
   assert.deepEqual(fallback, JSON.parse(await state("document.querySelector('#diagnostic-preview').textContent")));
   assert.equal(await state("document.querySelector('#diagnostic-summary').hidden"), true);
-  assert.match(await state("document.querySelector('#coverage-list').textContent"), /Fixture local collector detail/);
+  assert.match(await state("document.querySelector('#coverage-list').textContent"), /Source coverage is unavailable/);
   assert.ok(fallback.browser.operations.some(event => event.operation === 'diagnostics' && event.outcome === 'http_error' && event.http_status === 503));
   assert.doesNotMatch(JSON.stringify(fallback), new RegExp(diagnosticsSecret));
   assert.deepEqual(fallback.checks, ['server_diagnostics_unavailable']);
@@ -2129,7 +2243,7 @@ test('impact explorer works with Chromium and the native gateway contract', {tim
   `);
   const boundedSupport = JSON.parse(await state("document.querySelector('#diagnostic-preview').textContent"));
   assert.equal(boundedSupport.browser.operations.length, 32);
-  assert.deepEqual([...new Set(boundedSupport.browser.operations.map(event => event.operation))].sort(), ['diagnostics', 'status']);
+  assert.deepEqual([...new Set(boundedSupport.browser.operations.map(event => event.operation))], ['diagnostics']);
   await evaluate(`
     const diagnostics = document.querySelector('#diagnostics-tab');
     diagnostics.dispatchEvent(new KeyboardEvent('keydown', {key: 'Home', bubbles: true, cancelable: true}));
@@ -3531,6 +3645,7 @@ test('dependency map explores exact scenario paths and compares saved snapshots'
   const html = nativePage(await readFile(new URL('index.html', assets), 'utf8'));
   let impactMode = 'exact';
   let historyMode = 'unavailable';
+  let historyReads = 0;
   let refreshes = 0;
   let releaseComparison;
   const comparisons = [];
@@ -3583,6 +3698,7 @@ test('dependency map explores exact scenario paths and compares saved snapshots'
           inferred_count: impacts.length, details_limited: impactMode === 'truncated'});
       }
       case 'history':
+        historyReads++;
         if (request.method !== 'GET') return json(response, {error: 'Expected GET'}, 405);
         if (historyMode === 'unavailable') return json(response, {error: diagnosticsSecret}, 503);
         return json(response, {snapshots: historyMode === 'empty' ? [] : [
@@ -4045,8 +4161,26 @@ test('dependency map explores exact scenario paths and compares saved snapshots'
   historyMode = 'held';
   await click('#comparison-toggle');
   await waitFor("!document.querySelector('#comparison-run').disabled", 'Comparison did not reopen with saved choices');
+  for (const historyOutcome of ['complete', 'unavailable']) {
+    historyMode = 'held';
+    await click('#comparison-run');
+    await until(() => releaseComparison, 'Delayed comparison was not requested');
+    const heldHistoryReads = historyReads;
+    await click('#refresh');
+    await waitFor("!document.querySelector('#refresh').disabled", 'Same-capture refresh did not finish');
+    assert.equal(historyReads, heldHistoryReads, 'History reload must wait for the selected comparison');
+    assert.match(await textAt('#comparison-status'), /Comparing snapshots/);
+    historyMode = historyOutcome;
+    releaseComparison();
+    releaseComparison = undefined;
+    await until(() => historyReads > heldHistoryReads, 'History was not refreshed after the comparison finished');
+    await waitFor("!document.querySelector('#comparison-run').disabled", 'Deferred history refresh did not finish');
+    assert.match(await textAt('#comparison-status'), /Snapshot comparison ready/);
+    assert.match(await textAt('#comparison-results'), /Previous path/);
+  }
+  historyMode = 'held';
   await click('#comparison-run');
-  await until(() => releaseComparison, 'Delayed comparison was not requested');
+  await until(() => releaseComparison, 'Delayed comparison for the close test was not requested');
   await click('#comparison-toggle');
   assert.equal(await state("document.querySelector('#snapshot-comparison').hidden"), true);
   historyMode = 'partial';
@@ -4063,12 +4197,14 @@ test('dependency map explores exact scenario paths and compares saved snapshots'
   await click('#comparison-run');
   await waitFor("/no longer|missing|unavailable|could not/i.test(document.querySelector('#comparison-status').textContent)", 'Pruned snapshot failure did not render');
   assert.doesNotMatch(await textAt('#snapshot-comparison'), new RegExp(diagnosticsSecret));
-  assert.equal(refreshes, 1, 'Map exploration or snapshot comparison requested a new inventory capture');
+  assert.equal(refreshes, 3, 'Only startup and the explicit refreshes requested an inventory capture');
   await click('#diagnostics-tab');
   await waitFor("document.querySelector('#diagnostic-status').textContent.includes('ready')", 'Diagnostics did not load after comparing snapshots');
   const comparisonSupportText = await textAt('#diagnostic-preview');
   const comparisonSupport = JSON.parse(comparisonSupportText);
   assert.ok(comparisonSupport.browser.operations.some(event => event.operation === 'history' && event.outcome === 'ok'));
+  assert.ok(comparisonSupport.browser.operations.some(event => event.operation === 'history' && event.http_status === 503));
+  assert.ok(comparisonSupport.browser.detail.recent_events.some(event => event.name === 'history_failed'));
   assert.ok(comparisonSupport.browser.operations.some(event => event.operation === 'compare' && event.http_status === 404));
   assert.doesNotMatch(comparisonSupportText, /Example-Web_App\.2|fixture-untrusted-image|Previous path|\/[a-z]+\/example|[cd]{64}|PRIVATE_DIAGNOSTIC_SENTINEL/);
 

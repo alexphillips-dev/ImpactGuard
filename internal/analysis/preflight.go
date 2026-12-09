@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/alexphillips-dev/ImpactGuard/internal/model"
 )
@@ -33,7 +34,7 @@ type preflightResult struct {
 	virtualShare     bool
 }
 
-func preflight(graph model.Graph, coverage map[string]model.Coverage, nodes map[string]model.Node, selected model.Node, scenario string, affected map[string]*pathState, unclassified bool) preflightResult {
+func preflight(graph model.Graph, coverage map[string]model.Coverage, nodes map[string]model.Node, selected model.Node, scenario string, affected map[string]*pathState, unclassified bool, now time.Time) preflightResult {
 	var findings []Finding
 	scope := coverageScope{sources: make(map[string]bool)}
 	scope.includeNode(selected)
@@ -62,7 +63,9 @@ func preflight(graph model.Graph, coverage map[string]model.Coverage, nodes map[
 			case "configured_for":
 				// A stored VM disk matters to maintenance on the guest. This
 				// relationship is planning context, so it does not propagate outages.
-				if selected.Kind == "vm" && currentVMDefinition {
+				if selected.Kind == "vm" && currentVMDefinition && slices.ContainsFunc(edge.Evidence, func(e model.Evidence) bool {
+					return model.VMDefinitionView(e) == "saved"
+				}) {
 					paths[edge.To] = true
 				}
 			}
@@ -81,25 +84,31 @@ func preflight(graph model.Graph, coverage map[string]model.Coverage, nodes map[
 	if len(paths) > 0 {
 		scope.sources["storage-path-resolution"] = true
 	}
-	storageCoverage, storageKnown := coverage["storage-path-resolution"]
-	storageFresh := storageKnown && coverageQuality(storageCoverage, graph.Origin) <= coveragePartial
+	storageCoverage := coverage["storage-path-resolution"]
+	storageFresh := currentStoragePaths(graph, coverage, now)
 	var virtualPaths, unresolvedPaths []string
 	for id := range paths {
 		node := nodes[id]
 		resolution := node.Attributes["storage_resolution"]
+		if model.IsObservedMissingStoragePath(node) {
+			if storageFresh {
+				detail := "The collector could not find the configured local path beneath its verified mounted storage."
+				if resolution == "virtual_share" {
+					detail = "The configured share entry is missing."
+				}
+				findings = append(findings, finding("IG-STORAGE-001", "missing_configured_path", "blocker", "observed",
+					"Confirm the storage is mounted and restore or correct the configured path before this change.", []string{id},
+					model.Evidence{Source: "storage-path-resolution", ObservedAt: storageCoverage.ObservedAt, Detail: detail}))
+			} else {
+				unresolvedPaths = append(unresolvedPaths, id)
+			}
+			continue
+		}
 		if resolution == "" && node.Attributes["mount_type"] != "volume" &&
 			(strings.HasPrefix(node.Name, "/mnt/user/") || strings.HasPrefix(node.Name, "/mnt/user0/")) {
 			resolution = "virtual_share"
 		}
 		switch resolution {
-		case "missing":
-			if storageFresh {
-				findings = append(findings, finding("IG-STORAGE-001", "missing_configured_path", "blocker", "observed",
-					"Confirm the storage is mounted and restore or correct the configured path before this change.", []string{id},
-					model.Evidence{Source: "storage-path-resolution", ObservedAt: storageCoverage.ObservedAt,
-						Detail: "The collector could not find the configured local path beneath its verified mounted storage."}))
-				continue
-			}
 		case "verified":
 			if storageFresh {
 				continue
@@ -174,16 +183,16 @@ func configuredNetworkAssignment(edge model.Edge, from, to model.Node) bool {
 	inactive := from.Attributes["state"] == "shut off" || from.Attributes["state"] == "crashed"
 	saved := false
 	for _, observation := range edge.Evidence {
-		if observation.Source != "libvirt domain XML" {
+		if observation.Source != model.LibvirtDefinitionSource {
 			continue
 		}
 		if inactive {
 			return true
 		}
-		if strings.HasSuffix(observation.Detail, " in the current definition.") {
+		if model.VMDefinitionView(observation) == "current" {
 			return false
 		}
-		saved = saved || strings.HasSuffix(observation.Detail, " in the saved definition.")
+		saved = saved || model.VMDefinitionView(observation) == "saved"
 	}
 	return saved
 }

@@ -41,8 +41,13 @@ const state = {
 };
 let refreshNoticeTimer;
 let evidenceTimer;
-const diagnostics = createDiagnostics(root, async (route, signal) => {
-  return (await fetchJSON(apiURL(route), {signal}, route)).value;
+const diagnostics = createDiagnostics(root, async signal => {
+  try {
+    return (await fetchJSON(apiURL('diagnostics', {workspace: 1}), {signal}, 'diagnostics')).value;
+  } catch (error) {
+    if (error.status !== 400) throw error;
+    return (await fetchJSON(apiURL('diagnostics'), {signal}, 'diagnostics')).value;
+  }
 }, refreshEvidence, storageEvidencePending);
 const showStorageCoverageDetails = createStorageCoverageDetails(root, openStorageDependent);
 const showDockerTemplateIssues = createDockerTemplateIssues(root);
@@ -294,7 +299,7 @@ async function refreshSnapshotStatus(snapshotID) {
     if (state.statusRequest !== controller || state.snapshotID !== snapshotID || state.storageChanging
         || (header && header !== snapshotID) || !matchesStorageStatus(value, state.graph, snapshotID)) return;
     state.captureFacts = snapshotFacts(state.graph, value);
-    state.awaitingStorageStatus = false;
+    state.awaitingStorageStatus = value.storage_changing === true;
     refreshEvidence();
   } catch {
     // Keep the last assessment until the gateway can verify the same capture.
@@ -319,7 +324,8 @@ function installGraph(graph, status, snapshotID) {
   state.statusRequest = null;
   state.captureFacts = snapshotFacts(graph, graph.snapshot_id ? status : null);
   if (root.dataset.activityEnabled === 'true') {
-    state.awaitingStorageStatus = state.storageChanging || !matchesStorageStatus(status, graph, graph.snapshot_id);
+    state.awaitingStorageStatus = state.storageChanging || status?.storage_changing === true
+      || !matchesStorageStatus(status, graph, graph.snapshot_id);
   }
   const facts = currentSnapshotFacts(state.captureFacts, storageEvidencePending());
   const captureChanged = state.snapshotID !== (graph.snapshot_id ?? '');

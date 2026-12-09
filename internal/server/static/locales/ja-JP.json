@@ -631,6 +631,7 @@
     "Some saved network settings could not be verified.": "保存されたネットワーク設定の一部を確認できませんでした。",
     "Some saved path settings could not be verified.": "保存されたパス設定の一部を確認できませんでした。",
     "Some saved port settings could not be verified.": "保存されたポート設定の一部を確認できませんでした。",
+    "Some virtual machine disks and networks could not be compared because the captures show different VM definitions.": "キャプチャに異なる VM 定義が表示されているため、一部の仮想マシンのディスクとネットワークを比較できませんでした。",
     "Source": "ソース",
     "Source coverage": "情報源の範囲",
     "Source coverage is unavailable.": "情報源の報道は利用できません。",

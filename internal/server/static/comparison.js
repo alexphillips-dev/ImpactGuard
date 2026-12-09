@@ -17,6 +17,8 @@ export function createSnapshotComparison(root, {request, selectComponent, detail
   const results = root.querySelector('#comparison-results');
   const native = Boolean(root.dataset.apiGateway);
   let activeRequest;
+  let activeKind;
+  let refreshPending = false;
   let diagnosticState = native ? 'idle' : 'standalone';
   let unreadableCaptures = 0;
   let comparisonCounts;
@@ -34,38 +36,48 @@ export function createSnapshotComparison(root, {request, selectComponent, detail
     reload.disabled = Boolean(activeRequest) || !native;
   }
 
-  async function perform(kind, message, operation) {
+  async function perform(kind, message, operation, preserveReport = false) {
     activeRequest?.abort();
     const current = new AbortController();
     activeRequest = current;
+    activeKind = kind;
     const timer = setTimeout(() => current.abort(new DOMException('Snapshot comparison timed out', 'TimeoutError')), 12_000);
-    status.textContent = message;
-    publishDiagnostics(kind === 'history' ? 'loading_history' : 'comparing');
+    if (!preserveReport) {
+      status.textContent = message;
+      publishDiagnostics(kind === 'history' ? 'loading_history' : 'comparing');
+    }
     panel.setAttribute('aria-busy', 'true');
     updateControls();
     try {
       return await operation(current.signal, () => activeRequest === current);
     } catch (error) {
       if (activeRequest === current) {
-        results.replaceChildren();
-        comparisonCounts = undefined;
         detail?.event(kind === 'history' ? 'history_failed' : 'comparison_failed');
-        publishDiagnostics(kind === 'history' ? 'history_failed' : 'failed');
-        status.textContent = error.status === 401 || error.status === 403 ? t('Sign in to Unraid again to access snapshot history.')
-          : error.status === 404 ? t('Snapshot history or one of the selected captures is unavailable. Reload the history.')
-          : t('Could not load saved snapshot data. Reload the history to try again.');
+        if (!preserveReport) {
+          results.replaceChildren();
+          comparisonCounts = undefined;
+          publishDiagnostics(kind === 'history' ? 'history_failed' : 'failed');
+          status.textContent = error.status === 401 || error.status === 403 ? t('Sign in to Unraid again to access snapshot history.')
+            : error.status === 404 ? t('Snapshot history or one of the selected captures is unavailable. Reload the history.')
+            : t('Could not load saved snapshot data. Reload the history to try again.');
+        }
       }
     } finally {
       clearTimeout(timer);
       if (activeRequest === current) {
         activeRequest = undefined;
+        activeKind = undefined;
         panel.removeAttribute('aria-busy');
         updateControls();
+        if (refreshPending) {
+          refreshPending = false;
+          void loadHistory(Boolean(comparisonCounts));
+        }
       }
     }
   }
 
-  async function loadHistory() {
+  async function loadHistory(preserveReport = false) {
     if (panel.hidden || !native) return;
     await perform('history', t('Loading saved snapshots…'), async (signal, isCurrent) => {
       const listing = await request('history', {}, signal);
@@ -99,11 +111,13 @@ export function createSnapshotComparison(root, {request, selectComponent, detail
         : t('Compare two captures after this server has saved enough snapshot history.');
       const unavailable = Number.isInteger(listing.unavailable) && listing.unavailable > 0
         ? p('{count} stored capture could not be read.', '{count} stored captures could not be read.', listing.unavailable) : '';
-      status.textContent = unavailable ? t('{message} {warning}', {message, warning: unavailable}) : message;
+      if (!preserveReport || !comparisonCounts) {
+        status.textContent = unavailable ? t('{message} {warning}', {message, warning: unavailable}) : message;
+      }
       unreadableCaptures = listing.unavailable;
       detail?.event('history_loaded');
       publishDiagnostics(comparisonCounts ? 'ready' : 'history_ready');
-    });
+    }, preserveReport);
   }
 
   function setOpen(open) {
@@ -116,6 +130,8 @@ export function createSnapshotComparison(root, {request, selectComponent, detail
     if (!open) {
       activeRequest?.abort();
       activeRequest = undefined;
+      activeKind = undefined;
+      refreshPending = false;
       panel.removeAttribute('aria-busy');
       updateControls();
     }
@@ -181,7 +197,7 @@ export function createSnapshotComparison(root, {request, selectComponent, detail
   }
 
   toggle.addEventListener('click', () => setOpen(panel.hidden));
-  reload.addEventListener('click', loadHistory);
+  reload.addEventListener('click', () => loadHistory());
   for (const select of [base, target]) {
     select.addEventListener('change', () => {
       results.replaceChildren();
@@ -220,5 +236,10 @@ export function createSnapshotComparison(root, {request, selectComponent, detail
   updateControls();
   publishDiagnostics();
 
-  return {inventoryChanged: loadHistory};
+  return {
+    inventoryChanged() {
+      if (activeKind === 'compare') refreshPending = true;
+      else void loadHistory(Boolean(comparisonCounts));
+    },
+  };
 }

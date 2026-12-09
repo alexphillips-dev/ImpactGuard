@@ -631,6 +631,7 @@
     "Some saved network settings could not be verified.": "Néhány mentett hálózati beállítást nem sikerült ellenőrizni.",
     "Some saved path settings could not be verified.": "Néhány mentett útvonalbeállítást nem sikerült ellenőrizni.",
     "Some saved port settings could not be verified.": "Néhány mentett portbeállítást nem sikerült ellenőrizni.",
+    "Some virtual machine disks and networks could not be compared because the captures show different VM definitions.": "Egyes virtuálisgép-lemezeket és hálózatokat nem lehetett összehasonlítani, mert a rögzítések eltérő virtuálisgép-definíciókat mutatnak.",
     "Source": "Forrás",
     "Source coverage": "Forrás lefedettség",
     "Source coverage is unavailable.": "A forráslefedettség nem érhető el.",

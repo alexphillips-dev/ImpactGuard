@@ -238,6 +238,7 @@ func collectDockerTemplates(ctx context.Context, docker model.Graph, templates [
 		}
 	}
 	allInstalled := map[string]model.Node{}
+	networkIndex := dockerTemplateNetworkIndex{ids: map[string]string{}, names: map[string]int{}}
 	if dockerFresh {
 		for _, node := range docker.Nodes {
 			allInstalled[node.ID] = node
@@ -245,15 +246,25 @@ func collectDockerTemplates(ctx context.Context, docker model.Graph, templates [
 				name := strings.ToLower(node.Name)
 				installedByName[name] = append(installedByName[name], node)
 			}
+			if node.Kind == "network" && node.Attributes["namespace"] == "docker" &&
+				node.Attributes[model.DockerNetworkInventoryAttribute] == "present" {
+				if id, ok := strings.CutPrefix(node.ID, "docker-network:"); ok && dockerNetworkID.MatchString(id) {
+					networkIndex.ids[id] = node.Name
+					networkIndex.names[node.Name]++
+				}
+			}
 		}
 	}
-	connections := map[string][]string{}
+	connections := map[string]map[string]model.Node{}
 	namespaceNames := map[string]string{}
 	for _, edge := range docker.Edges {
 		target := allInstalled[edge.To]
 		switch {
 		case target.Kind == "network" && target.Name != "none" && (edge.Relation == "configured_for" || edge.Relation == "attached_to"):
-			connections[edge.From] = append(connections[edge.From], target.Name)
+			if connections[edge.From] == nil {
+				connections[edge.From] = map[string]model.Node{}
+			}
+			connections[edge.From][target.ID] = target
 		case target.Kind == "container" && edge.Relation == "shares_network_namespace":
 			namespaceNames[edge.From] = target.Name
 		}
@@ -295,7 +306,7 @@ func collectDockerTemplates(ctx context.Context, docker model.Graph, templates [
 			attrs["template_status"] = "ambiguous"
 		case len(candidates) == 1:
 			installed := candidates[0]
-			status, differences := compareDockerTemplate(t, installed, connections[installed.ID], namespaceNames[installed.ID])
+			status, differences := compareDockerTemplate(t, installed, connections[installed.ID], namespaceNames[installed.ID], networkIndex)
 			attrs["template_status"] = status
 			if len(differences) != 0 {
 				attrs["template_differences"] = strings.Join(differences, ",")
@@ -347,35 +358,113 @@ func collectDockerTemplates(ctx context.Context, docker model.Graph, templates [
 	return g, g.Validate()
 }
 
-func compareDockerTemplate(t dockerTemplate, installed model.Node, networks []string, namespaceName string) (string, []string) {
+type dockerTemplateNetworkIndex struct {
+	ids   map[string]string
+	names map[string]int
+}
+
+// Docker tries an exact ID, an exact name, then a unique ID prefix. Only
+// a valid Engine-wide network listing can establish absence or uniqueness.
+func (index dockerTemplateNetworkIndex) canonical(ref string, connections map[string]model.Node) (string, bool) {
+	switch ref {
+	case "bridge", "host", "none":
+		return ref, true
+	}
+	if ref == "" || strings.HasPrefix(ref, "container:") {
+		return ref, true
+	}
+	if name, exact := index.ids[ref]; exact {
+		return name, index.names[name] == 1
+	}
+	if count := index.names[ref]; count > 0 {
+		return ref, count == 1
+	}
+	for id, node := range connections {
+		if node.Attributes[model.DockerNetworkInventoryAttribute] == "missing" && strings.HasPrefix(id, "docker-network:"+ref) {
+			return ref, false
+		}
+	}
+	var name string
+	for id, candidate := range index.ids {
+		if strings.HasPrefix(id, ref) {
+			if name != "" {
+				return ref, false
+			}
+			name = candidate
+		}
+	}
+	if name != "" {
+		return name, index.names[name] == 1
+	}
+	// Container inspection can identify an exact network ID but cannot
+	// establish whether an ID prefix or an unobserved exact name wins.
+	var exactName string
+	linkedNameCount := 0
+	linkedPrefix := false
+	for _, node := range connections {
+		if node.Name == ref {
+			linkedNameCount++
+		}
+		if id, ok := strings.CutPrefix(node.ID, "docker-network:"); ok && dockerNetworkID.MatchString(id) {
+			if id == ref && node.Attributes[model.DockerNetworkInventoryAttribute] != "missing" {
+				exactName = node.Name
+			}
+			linkedPrefix = linkedPrefix || strings.HasPrefix(id, ref)
+		}
+	}
+	if exactName != "" {
+		return exactName, true
+	}
+	if linkedNameCount != 0 {
+		return ref, linkedNameCount == 1
+	}
+	return ref, !linkedPrefix && (len(index.ids) > 0 || !dockerNetworkID.MatchString(ref))
+}
+
+func compareDockerTemplate(t dockerTemplate, installed model.Node, connections map[string]model.Node, namespaceName string,
+	index dockerTemplateNetworkIndex,
+) (string, []string) {
 	var differences []string
 	var binds []dockerBindConfig
 	pathsKnown := !t.invalidPaths && json.Unmarshal([]byte(installed.Attributes["docker_bind_mounts"]), &binds) == nil
 	if pathsKnown && !equalDockerBinds(t.binds, binds) {
 		differences = append(differences, "paths")
 	}
-	installedMode := installed.Attributes["network_mode"]
-	if installedMode == "default" {
-		installedMode = "bridge"
+	installedRef := installed.Attributes["network_mode"]
+	if installedRef == "default" {
+		installedRef = "bridge"
 	}
-	networkKnown := !t.invalidNetwork && installedMode != ""
-	if ref, isNamespace := strings.CutPrefix(t.network, "container:"); networkKnown && isNamespace && namespaceName == ref {
-		installedMode = t.network
+	installedMode, installedKnown := index.canonical(installedRef, connections)
+	savedMode, savedKnown := index.canonical(t.network, connections)
+	networkKnown := !t.invalidNetwork && installedMode != "" && installedKnown && savedKnown
+	if ref, isNamespace := strings.CutPrefix(savedMode, "container:"); networkKnown && isNamespace && namespaceName == ref {
+		installedMode = savedMode
 	}
-	if _, installedNamespace := strings.CutPrefix(installedMode, "container:"); installedNamespace && namespaceName == "" && installedMode != t.network {
+	if _, installedNamespace := strings.CutPrefix(installedMode, "container:"); installedNamespace && namespaceName == "" && installedMode != savedMode {
 		networkKnown = false
+	}
+	networks := make([]string, 0, len(connections)+1)
+	for _, node := range connections {
+		networks = append(networks, node.Name)
 	}
 	if dockerConfigName.MatchString(installedMode) && installedMode != "none" {
 		// The configured primary network remains known without an endpoint.
-		networks = append(slices.Clone(networks), installedMode)
+		networks = append(networks, installedMode)
 	}
-	if networkKnown && (installedMode != t.network || !equalNetworkNames(t.networks, networks)) {
+	savedNetworks := make([]string, 0, len(t.networks))
+	for _, network := range t.networks {
+		name, known := index.canonical(network, connections)
+		networkKnown = networkKnown && known
+		savedNetworks = append(savedNetworks, name)
+	}
+	slices.Sort(savedNetworks)
+	if networkKnown && (installedMode != savedMode || !equalNetworkNames(slices.Compact(savedNetworks), networks)) {
 		differences = append(differences, "network")
 	}
 	portsRaw := installed.Attributes["ports_configured"]
-	baseNetwork := t.network == "host" || t.network == "none" || strings.HasPrefix(t.network, "container:")
-	portMappingKnown := networkKnown && installedMode == t.network && !t.invalidPorts &&
-		(t.network == "bridge" || portsRaw != "" || len(t.ports) == 0)
+	baseNetwork := savedMode == "host" || savedMode == "none" || strings.HasPrefix(savedMode, "container:")
+	portMappingKnown := networkKnown && installedMode == savedMode && !t.invalidPorts &&
+		(savedMode == "bridge" || portsRaw != "" || len(t.ports) == 0)
 	portsKnown := baseNetwork || portMappingKnown
 	if portMappingKnown && !baseNetwork {
 		var actual map[string][]dockerBinding

@@ -631,6 +631,7 @@
     "Some saved network settings could not be verified.": "Certains paramètres réseau enregistrés n'ont pas pu être vérifiés.",
     "Some saved path settings could not be verified.": "Certains paramètres de chemin enregistrés n'ont pas pu être vérifiés.",
     "Some saved port settings could not be verified.": "Certains paramètres de port enregistrés n'ont pas pu être vérifiés.",
+    "Some virtual machine disks and networks could not be compared because the captures show different VM definitions.": "Certains disques et réseaux de machines virtuelles n'ont pas pu être comparés car les captures affichent différentes définitions de machines virtuelles.",
     "Source": "Source",
     "Source coverage": "Couverture des sources",
     "Source coverage is unavailable.": "La couverture des sources n’est pas disponible.",

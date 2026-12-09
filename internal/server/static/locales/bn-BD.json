@@ -631,6 +631,7 @@
     "Some saved network settings could not be verified.": "কিছু সংরক্ষিত নেটওয়ার্ক সেটিংস যাচাই করা যায়নি৷",
     "Some saved path settings could not be verified.": "কিছু সংরক্ষিত পথ সেটিংস যাচাই করা যায়নি৷",
     "Some saved port settings could not be verified.": "কিছু সংরক্ষিত পোর্ট সেটিংস যাচাই করা যায়নি।",
+    "Some virtual machine disks and networks could not be compared because the captures show different VM definitions.": "কিছু ভার্চুয়াল মেশিন ডিস্ক এবং নেটওয়ার্ক তুলনা করা যায় না কারণ ক্যাপচারগুলি বিভিন্ন VM সংজ্ঞা দেখায়।",
     "Source": "উৎস",
     "Source coverage": "উৎস কভারেজ",
     "Source coverage is unavailable.": "উৎস কভারেজ অনুপলব্ধ.",

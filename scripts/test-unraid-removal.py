@@ -119,8 +119,38 @@ class RemovalTest(unittest.TestCase):
         (self.records / package_name(version)).touch()
         self.assert_cleaned(self.run_removal(), version)
 
+    def remove_fixture_payload(self):
+        self.binary.unlink()
+        self.page.unlink()
+        self.asset.unlink()
+
     def test_absent_record(self):
+        self.remove_fixture_payload()
         self.assert_cleaned(self.run_removal())
+
+    def test_absent_record_with_installed_files_preserves_state(self):
+        self.watch.write_text('#!/bin/bash\nprintf "called\\n" > "$IMPACTGUARD_WATCH_LOG"\n')
+        self.watch.chmod(0o700)
+        result = self.run_removal()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('package record is missing while installed files remain', result.stderr)
+        self.assertFalse(self.called.exists())
+        self.assertFalse(self.watcher_log.exists())
+        self.assertFalse((self.runtime / 'capture.lock').exists())
+        self.assertTrue(all(path.is_file() for path in [self.binary, self.page, self.asset, self.watch]))
+        for path in self.owned + self.unrelated:
+            self.assertEqual(path.read_bytes(), self.fixtures[path], path)
+
+    def test_absent_record_with_active_watcher_preserves_state(self):
+        self.remove_fixture_payload()
+        with (self.runtime / 'host-watch.lock').open('r') as lock:
+            fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+            result = self.run_removal()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('package record is missing while the inventory watcher is running', result.stderr)
+        self.assertFalse(self.called.exists())
+        for path in self.owned + self.unrelated:
+            self.assertEqual(path.read_bytes(), self.fixtures[path], path)
 
     def test_mismatch_preserves_state_until_manifest_is_restored(self):
         (self.records / package_name(prior_version)).touch()

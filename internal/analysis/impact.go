@@ -129,11 +129,11 @@ func Analyze(g model.Graph, selectedID, scenario string) (Report, error) {
 // AnalyzeAt assesses freshness at the requested time while preserving the captured relationships.
 // A zero time evaluates the graph as of capture.
 func AnalyzeAt(g model.Graph, selectedID, scenario string, now time.Time) (Report, error) {
-	report, _, err := analyze(g, selectedID, scenario, coverageBySource(g, now))
+	report, _, err := analyze(g, selectedID, scenario, coverageBySource(g, now), now)
 	return report, err
 }
 
-func analyze(g model.Graph, selectedID, scenario string, coverage map[string]model.Coverage) (Report, dependencyTrace, error) {
+func analyze(g model.Graph, selectedID, scenario string, coverage map[string]model.Coverage, now time.Time) (Report, dependencyTrace, error) {
 	definition, supported := scenarios[scenario]
 	if !supported {
 		return Report{}, dependencyTrace{}, fmt.Errorf("unsupported scenario %q", scenario)
@@ -202,7 +202,7 @@ func analyze(g model.Graph, selectedID, scenario string, coverage map[string]mod
 		}
 	}
 
-	checks := preflight(g, coverage, nodes, selected, scenario, found, unclassified)
+	checks := preflight(g, coverage, nodes, selected, scenario, found, unclassified, now)
 	report.Findings, report.CoverageState, report.CoverageLimits = checks.findings, checks.coverageState, model.ReportCoverage(checks.coverageLimits)
 	report.RelevantCoverage = checks.relevantCoverage
 	for _, warning := range g.Warnings {

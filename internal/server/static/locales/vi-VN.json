@@ -631,6 +631,7 @@
     "Some saved network settings could not be verified.": "Không thể xác minh một số cài đặt mạng đã lưu.",
     "Some saved path settings could not be verified.": "Không thể xác minh một số cài đặt đường dẫn đã lưu.",
     "Some saved port settings could not be verified.": "Không thể xác minh một số cài đặt cổng đã lưu.",
+    "Some virtual machine disks and networks could not be compared because the captures show different VM definitions.": "Không thể so sánh một số ổ đĩa và mạng máy ảo vì các bản chụp hiển thị các định nghĩa VM khác nhau.",
     "Source": "Nguồn",
     "Source coverage": "Bảo hiểm nguồn",
     "Source coverage is unavailable.": "Bảo hiểm nguồn không có sẵn.",

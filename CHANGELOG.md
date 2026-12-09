@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026.12.09.17 — Preserve trustworthy evidence through refresh and recovery
+
+Storage failures preserve the last complete inventory, Planner checks real restart prerequisites, and restore verification follows a VM's next-start disks. Diagnostics and snapshot comparison stay consistent during refresh. See the [release notes](docs/releases/2026.12.09.17.md).
+
 ## 2026.12.09.16 — Reliability fixes across collection, Planner, and reports
 
 Automatic capture retries incomplete work, and the workspace reassesses evidence when storage changes or a capture ages. This update also improves pool, Docker, and VM discovery, Planner and history accuracy, installer recovery, and diagram export. See the [release notes](docs/releases/2026.12.09.16.md).

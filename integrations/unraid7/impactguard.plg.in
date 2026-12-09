@@ -299,6 +299,9 @@ runtime=/run/impactguard
 record=/var/lib/pkgtools/packages/$package
 package_pattern='^impactguard-[0-9]{4}\.[0-9]{2}\.[0-9]{2}\.[0-9]{2}-x86_64-1\.txz(\.sha256(\.sig)?)?$'
 clean_runtime=false
+watch=/usr/local/emhttp/plugins/impactguard/scripts/impactguard-watch
+binary=/usr/local/libexec/impactguard/impactguard
+page=/usr/local/emhttp/plugins/impactguard/ImpactGuard.page
 if [[ -d $cache && ! -L $cache ]]; then
     exec 8<"$cache"
     if ! flock -x -w 30 8; then
@@ -309,13 +312,29 @@ fi
 
 shopt -s nullglob
 verify_package_records() {
-    local installed_record
+    local installed_record root remaining
     for installed_record in /var/lib/pkgtools/packages/impactguard-*-x86_64-1; do
         if [[ $installed_record != "$record" || ! -f $installed_record || -L $installed_record ]]; then
             printf '%s\n' 'ImpactGuard found conflicting package records. Restore the manifest for the installed version before removing.' >&2
             return 1
         fi
     done
+    if [[ ! -f $record ]]; then
+        # An empty package database can mean a clean removal or an interrupted
+        # one. Preserve runtime and cache when pkgtools no longer owns files.
+        for root in "${page%/*}" "${binary%/*}"; do
+            remaining=
+            if [[ -L $root || ( -e $root && ! -d $root ) ]]; then
+                remaining=found
+            elif [[ -d $root ]]; then
+                remaining=$(find -P "$root" -xdev -mindepth 1 ! -type d -printf 'found' -quit) || remaining=found
+            fi
+            if [[ -n $remaining ]]; then
+                printf '%s\n' 'ImpactGuard package record is missing while installed files remain. Reinstall the verified package before removing.' >&2
+                return 1
+            fi
+        done
+    fi
 }
 verify_package_records
 
@@ -330,12 +349,17 @@ if [[ -d $runtime && ! -L $runtime && $(stat -c '%u:%g:%a' -- "$runtime") == '0:
         clean_runtime=true
         # Recheck after waiting for an active capture, before removing anything.
         verify_package_records
+        watcher_lock=$runtime/host-watch.lock
+        if [[ ! -f $record && -f $watcher_lock && ! -L $watcher_lock ]]; then
+            exec 7<"$watcher_lock"
+            if ! flock -x -n 7; then
+                printf '%s\n' 'ImpactGuard package record is missing while the inventory watcher is running. Reinstall the verified package before removing.' >&2
+                exit 1
+            fi
+        fi
     fi
 fi
 
-watch=/usr/local/emhttp/plugins/impactguard/scripts/impactguard-watch
-binary=/usr/local/libexec/impactguard/impactguard
-page=/usr/local/emhttp/plugins/impactguard/ImpactGuard.page
 installed_state() {
     local web=${page%/*} library=${binary%/*}
     [[ -f $record && ! -L $record && -f $page && -x $binary && -x $watch &&

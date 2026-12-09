@@ -392,14 +392,16 @@ func TestSyntheticActivityPublishesScopedMoverAndManualTransitions(t *testing.T)
 	waitFor(func(status activityFile) bool {
 		return status.SnapshotID != "" && status.SnapshotID != ready.SnapshotID
 	})
-	count := 0
-	for len(surfaces) > 0 {
-		if <-surfaces == "pool-degraded" {
-			count++
+	// Snapshot status can advance just before the separately published
+	// receipt becomes visible. Wait for the watcher to evaluate that proof.
+	deadline := time.After(2 * time.Second)
+	for notified := false; !notified; {
+		select {
+		case finding := <-surfaces:
+			notified = finding == "pool-degraded"
+		case <-deadline:
+			t.Fatal("manual verified degradation did not send an opt-in hint")
 		}
-	}
-	if count != 1 {
-		t.Fatalf("manual verified degradation should send one opt-in hint, got %d", count)
 	}
 	cancel()
 	select {
@@ -407,9 +409,27 @@ func TestSyntheticActivityPublishesScopedMoverAndManualTransitions(t *testing.T)
 	case <-time.After(time.Second):
 		t.Fatal("activity watcher did not stop")
 	}
+	for len(surfaces) > 0 {
+		if <-surfaces == "pool-degraded" {
+			t.Fatal("manual verified degradation sent a duplicate opt-in hint")
+		}
+	}
 }
 
 func TestActivityRetriesStorageAfterPartialPublication(t *testing.T) {
+	t.Run("disk and path proof unavailable", func(t *testing.T) {
+		testActivityRetriesStorageAfterPartialPublication(t, false, false)
+	})
+	t.Run("only shares failed", func(t *testing.T) {
+		testActivityRetriesStorageAfterPartialPublication(t, true, false)
+	})
+	t.Run("shares retries end after persistent failure", func(t *testing.T) {
+		testActivityRetriesStorageAfterPartialPublication(t, true, true)
+	})
+}
+
+func testActivityRetriesStorageAfterPartialPublication(t *testing.T, sharesOnly, persistent bool) {
+	t.Helper()
 	dir := t.TempDir()
 	if err := os.Chmod(dir, 0700); err != nil {
 		t.Fatal(err)
@@ -421,16 +441,37 @@ func TestActivityRetriesStorageAfterPartialPublication(t *testing.T) {
 	providers := fixtureHostProviders()
 	var storageReads atomic.Int32
 	providers.Storage = func(context.Context, []model.Node) (model.Graph, error) {
-		if storageReads.Add(1) == 1 {
-			return model.Graph{}, errors.New("synthetic transient problem")
+		shareStatus := "complete"
+		read := storageReads.Add(1)
+		if read == 1 || persistent && read > 0 {
+			if !sharesOnly {
+				return model.Graph{}, errors.New("synthetic transient problem")
+			}
+			shareStatus = "unavailable"
 		}
 		return model.Graph{SchemaVersion: "1.0", Origin: "fixture-storage", CollectedAt: activityTime(),
 			Coverage: []model.Coverage{{Source: "unraid-storage", Status: "complete"},
-				{Source: "storage-path-resolution", Status: "complete"}}}, nil
+				{Source: "storage-path-resolution", Status: "complete"}, {Source: "unraid-shares", Status: shareStatus}}}, nil
 	}
 	providers.Libvirt = func(context.Context) (model.Graph, error) {
 		return model.Graph{SchemaVersion: "1.0", Origin: "fixture-vms", CollectedAt: activityTime(),
 			Coverage: []model.Coverage{{Source: "libvirt", Status: "unavailable", Reason: "vm_manager_disabled"}}}, nil
+	}
+	ageCaptureMarker := func() error {
+		// The fixture ages only its own rate marker. Capture still runs
+		// through the normal admission path and keeps the real cooldown.
+		last := strconv.FormatInt(time.Now().Add(-2*minCaptureInterval).Unix(), 10)
+		return inventory.WriteAtomic(dir, "last-attempt", []byte(last))
+	}
+	if sharesOnly {
+		storageReads.Store(-1)
+		request := nativeCaptureRequest{Scope: inventory.Scope{Storage: true}}
+		if status, _ := refreshInventoryScoped(context.Background(), dir, providers, request, gate); status != 200 {
+			t.Fatalf("could not seed complete Shares coverage: %d", status)
+		}
+		if err := ageCaptureMarker(); err != nil {
+			t.Fatal(err)
+		}
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	listener := make(chan func(hostevents.Event), 1)
@@ -439,8 +480,13 @@ func TestActivityRetriesStorageAfterPartialPublication(t *testing.T) {
 		scope  nativeCaptureRequest
 		status int
 		proof  storageObservation
+		shares model.Coverage
 	}
 	attempts := make(chan attempt, 8)
+	retryDelay := 150 * time.Millisecond
+	if persistent {
+		retryDelay = 30 * time.Millisecond
+	}
 	go func() {
 		done <- observeHostActivity(ctx, dir, activityRuntime{
 			observe: func(_ context.Context, emit func(hostevents.Event)) func() {
@@ -450,17 +496,15 @@ func TestActivityRetriesStorageAfterPartialPublication(t *testing.T) {
 			mover: mover, mount: mountBytes,
 			refresh: func(ctx context.Context, scope nativeCaptureRequest) int {
 				status, _ := refreshInventoryScoped(ctx, dir, providers, scope, gate)
-				// Age only this test's rate marker. The real capture code
-				// remains subject to its own 15-second admission window.
-				last := strconv.FormatInt(time.Now().Add(-2*minCaptureInterval).Unix(), 10)
-				if err := inventory.WriteAtomic(dir, "last-attempt", []byte(last)); err != nil {
+				if err := ageCaptureMarker(); err != nil {
 					status = 503
 				}
-				attempts <- attempt{scope, status, readStorageObservation(dir)}
+				current := readActivitySnapshot(dir, activitySnapshot{})
+				attempts <- attempt{scope, status, readStorageObservation(dir), activityCoverage(current.graph, "unraid-shares")}
 				return status
 			},
 			surface:  func(context.Context, string, ...string) {},
-			interval: 5 * time.Millisecond, settle: 5 * time.Millisecond, retryDelay: 150 * time.Millisecond,
+			interval: 5 * time.Millisecond, settle: 5 * time.Millisecond, retryDelay: retryDelay,
 		})
 	}()
 	defer func() {
@@ -481,21 +525,29 @@ func TestActivityRetriesStorageAfterPartialPublication(t *testing.T) {
 		}
 	}
 	first := awaitAttempt()
-	if first.status != 200 || !first.scope.Storage || !first.scope.Docker || !first.scope.Libvirt || first.proof.ObservedAt != "" {
+	if first.status != 200 || !first.scope.Storage || !first.scope.Docker || !first.scope.Libvirt ||
+		(first.proof.ObservedAt != "") != sharesOnly || sharesOnly && !first.shares.Stale {
 		t.Fatalf("initial incomplete publication: %+v", first)
 	}
 	waitForCaptureProcess(t, func() bool {
 		latest := readActivity(dir)
-		return latest.SnapshotID != "" && latest.PendingStorage && !latest.Refreshing
+		return latest.SnapshotID != "" && latest.PendingStorage == !sharesOnly && !latest.Refreshing
 	})
-	second := awaitAttempt()
-	if second.status != 200 || !second.scope.Storage || second.scope.Docker || second.scope.Libvirt ||
-		second.proof.Snapshot.Inode == 0 {
-		t.Fatalf("retry failed to recover just storage: %+v", second)
+	retries := 1
+	if persistent {
+		retries = maxActivityRetries
+	}
+	var last attempt
+	for range retries {
+		last = awaitAttempt()
+		if last.status != 200 || !last.scope.Storage || last.scope.Docker || last.scope.Libvirt ||
+			last.proof.Snapshot.Inode == 0 || activitySharesComplete(last.shares) != !persistent {
+			t.Fatalf("retry did not preserve the expected Shares coverage and storage proof: %+v", last)
+		}
 	}
 	waitForCaptureProcess(t, func() bool {
 		latest := readActivity(dir)
-		return !latest.PendingStorage && !latest.Refreshing && latest.StorageSnapshot == second.proof.Snapshot
+		return !latest.PendingStorage && !latest.Refreshing && latest.StorageSnapshot == last.proof.Snapshot
 	})
 	select {
 	case extra := <-attempts:
@@ -699,14 +751,129 @@ func TestActivityNotificationsDistinguishMissingMountAndMissingEntry(t *testing.
 		{"verified share entry absence", current, "virtual_share", model.StorageShareBackingReasonAttribute, model.StoragePathMissing, []string{"path-missing"}},
 		{"unknown physical backing", current, "unresolved", model.StorageUnresolvedReasonAttribute, model.StorageMountScopeUncertain, nil},
 		{"unchanged observation", previous, "missing", model.StorageUnresolvedReasonAttribute, "", nil},
+		{"older observation", "2026-12-08T10:00:00Z", "missing", model.StorageUnresolvedReasonAttribute, "", nil},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			got := verifiedActivityFindings(verified, fixture(tt.at, tt.resolution, tt.reasonKey, tt.reason))
+			var baseline activityAlertBaseline
+			before, _ := time.Parse(time.RFC3339Nano, previous)
+			baseline.observe(verified, previous, before)
+			when, _ := time.Parse(time.RFC3339Nano, tt.at)
+			got := baseline.observe(fixture(tt.at, tt.resolution, tt.reasonKey, tt.reason), tt.at, when)
 			if !slices.Equal(got, tt.want) {
 				t.Fatalf("notifications: got %v, want %v", got, tt.want)
 			}
 		})
 	}
+}
+
+func TestActivityNotificationsKeepVerifiedBaselinesAcrossStaleCaptures(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	mover := func() hostevents.Mover { return hostevents.Mover{State: "idle", Phase: "idle"} }
+	mountBytes := func() ([32]byte, bool) { return [32]byte{1}, true }
+	mount := func() storageMountGeneration { return readStorageMountGeneration(dir, mountBytes) }
+	publish := func(captured, observed, resolution, health string, stale bool) model.Graph {
+		t.Helper()
+		g := model.Graph{SchemaVersion: "1.0", Origin: "fixture", CollectedAt: captured,
+			Nodes: []model.Node{
+				{ID: "synthetic-path", Kind: "storage_path", Name: "/mnt/example/app", Attributes: map[string]string{"storage_resolution": resolution}},
+				{ID: "synthetic-path2", Kind: "storage_path", Name: "/mnt/example/app2", Attributes: map[string]string{"storage_resolution": resolution}},
+				{ID: "synthetic-pool", Kind: "pool", Name: "example", Attributes: map[string]string{"storage_health": health, "storage_topology_observed_at": observed}},
+			},
+			Coverage: []model.Coverage{
+				{Source: "unraid-storage", Status: "complete", ObservedAt: observed, Stale: stale},
+				{Source: "storage-path-resolution", Status: "partial", ObservedAt: observed, Stale: stale},
+			}}
+		g.Normalize()
+		raw, err := json.Marshal(g)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := inventory.WriteAtomic(dir, "snapshot.json", raw); err != nil {
+			t.Fatal(err)
+		}
+		return g
+	}
+	certify := func(snapshot model.Graph) {
+		at, ok := activityStorageCoverage(snapshot)
+		if !ok {
+			t.Fatal("cannot certify fixture storage coverage")
+		}
+		publishStorageObservation(dir, snapshot, storageObservation{ObservedAt: at, Mount: mount()}, mount, mover)
+	}
+	const original = "2026-12-08T11:00:00Z"
+	certify(publish(original, original, "verified", "healthy", false))
+	ctx, cancel := context.WithCancel(context.Background())
+	exits := make(chan error, 1)
+	alerts := make(chan string, 12)
+	ready := make(chan struct{})
+	go func() {
+		exits <- observeHostActivity(ctx, dir, activityRuntime{
+			observe: func(context.Context, func(hostevents.Event)) func() { return func() {} },
+			mover:   mover, mount: mountBytes,
+			refresh: func(context.Context, nativeCaptureRequest) int { return 503 },
+			surface: func(_ context.Context, name string, args ...string) {
+				if name == "impactguard-notify" {
+					alerts <- args[0]
+				}
+			},
+			ready:    func() error { close(ready); return nil },
+			interval: 5 * time.Millisecond, settle: time.Minute, retryDelay: time.Minute,
+		})
+	}()
+	defer func() {
+		cancel()
+		if err := <-exits; err != nil {
+			t.Error(err)
+		}
+	}()
+	select {
+	case <-ready:
+	case <-time.After(time.Second):
+		t.Fatal("watcher did not become ready")
+	}
+	waitForObservation := func() {
+		t.Helper()
+		expected := readActivitySnapshot(dir, activitySnapshot{}).id
+		if expected == "" {
+			t.Fatal("fixture snapshot was not decoded")
+		}
+		waitForCaptureProcess(t, func() bool { return readActivity(dir).SnapshotID == expected })
+	}
+	assertNoAlert := func() {
+		t.Helper()
+		select {
+		case finding := <-alerts:
+			t.Fatalf("unexpected alert: %s", finding)
+		case <-time.After(30 * time.Millisecond):
+		}
+	}
+	publish("2026-12-08T11:01:00Z", original, "verified", "healthy", true)
+	waitForObservation()
+	assertNoAlert()
+	const recovered = "2026-12-08T11:02:00Z"
+	failure := publish(recovered, recovered, "missing", "degraded", false)
+	waitForObservation()
+	assertNoAlert()
+	certify(failure)
+	for _, want := range []string{"path-missing", "pool-degraded"} {
+		select {
+		case got := <-alerts:
+			if got != want {
+				t.Fatalf("alert: got %q, want %q", got, want)
+			}
+		case <-time.After(time.Second):
+			t.Fatalf("missing alert: %s", want)
+		}
+	}
+	publish("2026-12-08T11:03:00Z", recovered, "missing", "degraded", false)
+	waitForObservation()
+	const repeated = "2026-12-08T11:04:00Z"
+	certify(publish(repeated, repeated, "missing", "degraded", false))
+	waitForObservation()
+	assertNoAlert()
 }
 
 func TestWatcherLaunchRequiresReadiness(t *testing.T) {

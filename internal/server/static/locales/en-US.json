@@ -631,6 +631,7 @@
     "Some saved network settings could not be verified.": "Some saved network settings could not be verified.",
     "Some saved path settings could not be verified.": "Some saved path settings could not be verified.",
     "Some saved port settings could not be verified.": "Some saved port settings could not be verified.",
+    "Some virtual machine disks and networks could not be compared because the captures show different VM definitions.": "Some virtual machine disks and networks could not be compared because the captures show different VM definitions.",
     "Source": "Source",
     "Source coverage": "Source coverage",
     "Source coverage is unavailable.": "Source coverage is unavailable.",

@@ -44,6 +44,7 @@ const backendMessages = new Set([
   msg('The Caddy route configuration could not be read.'),
   msg('Some Caddy upstreams could not be matched to uniquely named containers on a shared Docker network.'),
   msg('Some missing observations lack current, comparable source coverage. Their removal could not be verified.'),
+  msg('Some virtual machine disks and networks could not be compared because the captures show different VM definitions.'),
   msg('Docker network membership'),
   msg('docker inspect'),
   msg('libvirt domain XML'),

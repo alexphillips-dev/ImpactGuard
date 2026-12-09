@@ -238,3 +238,112 @@ func TestScopeKeepsConfiguredWorkloadNetworksAcrossRuntimeChanges(t *testing.T) 
 		})
 	}
 }
+
+func TestVMDiskScopeIncludesNextStartMappingsAndGatesMissingDefinitions(t *testing.T) {
+	now := time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC)
+	observedAt := now.Add(-time.Minute).Format(time.RFC3339)
+	type disk struct{ id, target string }
+	build := func(state, quality string, current, saved []disk) model.Graph {
+		g := model.Graph{
+			Origin: "unraid-host", CollectedAt: observedAt,
+			Nodes: []model.Node{
+				{ID: "vm", Kind: "vm", Name: "Fixture guest", Attributes: map[string]string{"state": state, model.VMSavedDefinitionAttribute: quality}},
+			},
+			Coverage: []model.Coverage{{Source: "libvirt", Status: "complete", ObservedAt: observedAt}},
+		}
+		added := make(map[string]bool)
+		for _, data := range []struct {
+			view  string
+			disks []disk
+		}{{"current", current}, {"saved", saved}} {
+			for _, definition := range data.disks {
+				if !added[definition.id] {
+					g.Nodes = append(g.Nodes, model.Node{ID: definition.id, Kind: "storage_path", Name: "/mnt/pool/" + definition.id})
+					added[definition.id] = true
+				}
+				relation := "disk_on"
+				if data.view == "saved" && state == "running" {
+					relation = "configured_for"
+				}
+				g.Edges = append(g.Edges, model.Edge{From: "vm", To: definition.id, Relation: relation, Confidence: "observed",
+					Evidence: []model.Evidence{{Source: model.LibvirtDefinitionSource,
+						Detail: "Local file disk source for " + definition.target + " in the " + data.view + " definition.", ObservedAt: observedAt}}})
+			}
+		}
+		return g
+	}
+	create := func(g model.Graph, catalog Catalog) Plan {
+		report, err := analysis.AnalyzeAt(g, "vm", "failure", now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return Build(g, report, catalog, now)
+	}
+	diskA := []disk{{"fixture-a", "vda"}}
+	diskB := []disk{{"fixture-b", "vda"}}
+	matching := build("running", "complete", diskA, diskA)
+	base := create(matching, Catalog{})
+	catalog := catalogForScope(base.ScopeID, now)
+	for _, tc := range []struct {
+		name    string
+		graph   model.Graph
+		binding string
+	}{
+		{"same active and next-start disks", matching, "verified_restore"},
+		{"unchanged disk while stopped", build("shut off", "", nil, diskA), "verified_restore"},
+		{"transient VM positively established", build("running", "transient", diskA, nil), "verified_restore"},
+		{"legacy running VM without saved evidence", build("running", "", diskA, nil), "unknown"},
+		{"incompletely read saved VM", build("running", "partial", diskA, nil), "unknown"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			plan := create(tc.graph, catalog)
+			if plan.ScopeID != base.ScopeID || plan.Readiness != tc.binding {
+				t.Fatalf("same dependency mapping has unexpected scope or readiness: %+v", plan)
+			}
+		})
+	}
+	for _, tc := range []struct {
+		name string
+		next []disk
+		want []string
+	}{
+		{"new saved path", diskB, []string{"fixture-a", "fixture-b"}},
+		{"same path, moved saved target", []disk{{"fixture-a", "vdb"}}, []string{"fixture-a"}},
+		{"explicitly empty saved definition", nil, []string{"fixture-a"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			g := build("running", "complete", diskA, tc.next)
+			plan := create(g, catalog)
+			if plan.ScopeID == base.ScopeID || plan.Readiness != "unknown" ||
+				!slices.Equal(plan.Prerequisites, tc.want) || !slices.Equal(plan.Order, []string{"vm"}) {
+				t.Fatalf("previous scope accepted a divergent saved configuration: %+v", plan)
+			}
+			current := catalogForScope(plan.ScopeID, now)
+			if next := create(g, current); next.Readiness != "verified_restore" {
+				t.Fatalf("exact new artifact and drill did not verify: %+v", next)
+			}
+			slices.Reverse(g.Edges)
+			if next := create(g, current); next.ScopeID != plan.ScopeID {
+				t.Fatalf("mapping fingerprint changed due to iteration order: %+v", next)
+			}
+		})
+	}
+	for _, tc := range []struct {
+		name   string
+		mutate func(*model.Graph)
+	}{
+		{"partial dependencies", func(g *model.Graph) {
+			g.Coverage = append(g.Coverage, model.Coverage{Source: "libvirt-dependencies", Status: "partial", ObservedAt: observedAt})
+		}},
+		{"missing observation time", func(g *model.Graph) { g.Coverage[0].ObservedAt = "" }},
+		{"duplicate source observations", func(g *model.Graph) { g.Coverage = append(g.Coverage, g.Coverage[0]) }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			g := build("running", "complete", diskA, diskA)
+			tc.mutate(&g)
+			if plan := create(g, catalog); plan.Readiness != "unknown" {
+				t.Fatalf("incomplete current VM evidence verified a restore: %+v", plan)
+			}
+		})
+	}
+}

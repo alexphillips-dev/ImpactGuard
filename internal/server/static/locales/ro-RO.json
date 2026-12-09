@@ -631,6 +631,7 @@
     "Some saved network settings could not be verified.": "Unele setări de rețea salvate nu au putut fi verificate.",
     "Some saved path settings could not be verified.": "Unele setări ale căilor salvate nu au putut fi verificate.",
     "Some saved port settings could not be verified.": "Unele setări de porturi salvate nu au putut fi verificate.",
+    "Some virtual machine disks and networks could not be compared because the captures show different VM definitions.": "Unele discuri și rețele de mașini virtuale nu au putut fi comparate, deoarece capturile arată definiții diferite de VM.",
     "Source": "Sursă",
     "Source coverage": "Acoperire sursă",
     "Source coverage is unavailable.": "Acoperirea sursei nu este disponibilă.",

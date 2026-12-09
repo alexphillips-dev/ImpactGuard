@@ -631,6 +631,7 @@
     "Some saved network settings could not be verified.": "Vissa sparade nätverksinställningar kunde inte verifieras.",
     "Some saved path settings could not be verified.": "Vissa sparade sökvägsinställningar kunde inte verifieras.",
     "Some saved port settings could not be verified.": "Vissa sparade portinställningar kunde inte verifieras.",
+    "Some virtual machine disks and networks could not be compared because the captures show different VM definitions.": "Vissa virtuella maskindiskar och nätverk kunde inte jämföras eftersom infångningarna visar olika VM-definitioner.",
     "Source": "Källa",
     "Source coverage": "Källa täckning",
     "Source coverage is unavailable.": "Källtäckning är inte tillgänglig.",

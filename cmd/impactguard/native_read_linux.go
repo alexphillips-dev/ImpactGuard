@@ -77,22 +77,30 @@ func hostReadProvider(args []string) error {
 		return errNativeRead
 	}
 	source := args[0]
+	stream := nativeEventStream(source)
 	var socket, storage bool
 	switch source {
-	case "docker", "libvirt", "docker-engine", "unraid-api", "docker-refresh", "libvirt-refresh", "docker-events", "libvirt-events":
+	case "docker", "libvirt", "docker-engine", "unraid-api", "docker-refresh", "libvirt-refresh":
 		socket = true
 	case "storage":
 		storage = true
 	case "docker-templates", "operator-dependencies":
 	default:
-		return errNativeRead
+		if stream == nil {
+			return errNativeRead
+		}
+		socket = true
 	}
 	if err := confineNativeReader(socket, storage); err != nil {
 		return err
 	}
 	ctx := context.Background() // The supervising command owns the deadline.
-	if source == "docker-events" || source == "libvirt-events" {
-		return runReadEventStream(source)
+	if stream != nil {
+		stream.Stdout = os.Stdout
+		if err := stream.Run(); err != nil {
+			return errNativeRead
+		}
+		return nil
 	}
 	input, err := readProviderInput(source, os.Stdin)
 	if err != nil {
@@ -158,23 +166,26 @@ func readProviderInput(source string, input io.Reader) (providerInput, error) {
 	return request, nil
 }
 
-func runReadEventStream(source string) error {
-	var cmd *exec.Cmd
-	switch source {
-	case "docker-events":
-		cmd = exec.Command("/usr/bin/docker", "--host", "unix:///var/run/docker.sock", "events",
+func nativeEventStream(source string) *exec.Cmd {
+	if source == "docker-events" {
+		cmd := exec.Command("/usr/bin/docker", "--host", "unix:///var/run/docker.sock", "events",
 			"--filter", "type=container", "--filter", "type=network", "--format",
 			`[{{json .Type}},{{json .Action}},{{json .ID}},{{json .Actor.Attributes.container}}]`)
 		cmd.Env = []string{"LANG=C", "PATH=/usr/bin:/bin", "DOCKER_CONFIG=/run/impactguard/docker-cli", "HOME=/"}
+		return cmd
+	}
+	var event string
+	switch source {
 	case "libvirt-events":
-		cmd = exec.Command("/usr/bin/stdbuf", "-oL", "/usr/bin/virsh", "--readonly", "--connect", "qemu:///system", "event", "--event", "lifecycle", "--loop")
-		cmd.Env = []string{"LC_ALL=C", "PATH=/usr/sbin:/usr/bin:/sbin:/bin"}
+		event = "lifecycle"
+	case "libvirt-device-added-events":
+		event = "device-added"
+	case "libvirt-device-removed-events":
+		event = "device-removed"
 	default:
-		return errNativeRead
+		return nil
 	}
-	cmd.Stdout = os.Stdout
-	if err := cmd.Run(); err != nil {
-		return errNativeRead
-	}
-	return nil
+	cmd := exec.Command("/usr/bin/stdbuf", "-oL", "/usr/bin/virsh", "--readonly", "--connect", "qemu:///system", "event", "--event", event, "--loop")
+	cmd.Env = []string{"LC_ALL=C", "PATH=/usr/sbin:/usr/bin:/sbin:/bin"}
+	return cmd
 }

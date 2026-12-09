@@ -375,7 +375,7 @@ export function createDiagnostics(root, request, refreshEvidence, storageEvidenc
   const recentOperations = [];
   const detail = createBrowserDiagnostics(root);
   let server = null;
-  let snapshotStatus = null;
+  let localCoverage = null;
   let activeScenario = null;
   let lastScenario = null;
   let loaded = false;
@@ -488,11 +488,8 @@ export function createDiagnostics(root, request, refreshEvidence, storageEvidenc
   }
 
   function renderDataCoverage() {
-    // Treat local status and sanitized diagnostics as independent captures.
-    if (Array.isArray(snapshotStatus?.coverage) && (snapshotStatus.coverage.length || !server?.coverage.length)) {
-      const facts = currentSnapshotFacts(snapshotFacts({origin: snapshotStatus.origin}, snapshotStatus), storageEvidencePending());
-      if (snapshotStatus.origin === 'unavailable') facts.capturedAt = undefined;
-      renderCoverage(coverage, facts);
+    if (localCoverage) {
+      renderCoverage(coverage, currentSnapshotFacts(localCoverage, storageEvidencePending()));
       return;
     }
     const support = serverForExport();
@@ -532,23 +529,30 @@ export function createDiagnostics(root, request, refreshEvidence, storageEvidenc
     delete status.dataset.state;
     status.textContent = t('Loading diagnostics…');
     const started = performance.now();
+    const requestedAt = Date.now();
     const signal = AbortSignal.timeout(10_000);
     try {
-      const [support, details] = await Promise.allSettled([request('diagnostics', signal), request('status', signal)]);
+      const value = await request(signal).catch(() => undefined);
       if (needsReload) return;
-      server = support.status === 'fulfilled' ? projectDiagnosticSummary(support.value) : null;
-      if (support.status === 'fulfilled' && !server) {
+      const workspace = asRecord(value?.support) ? value : null;
+      server = projectDiagnosticSummary(workspace?.support ?? value);
+      if (value !== undefined && !server) {
         const elapsed = performance.now() - started;
         record('diagnostics', 'invalid_response', elapsed);
         detail.validation('diagnostics', 'invalid_response');
       }
-      snapshotStatus = details.status === 'fulfilled' && asRecord(details.value) ? details.value : null;
-      const age = snapshotStatus?.age_seconds;
+      const age = workspace?.age_seconds;
       const end = ageBandEnds.get(server?.snapshot.age);
-      // Reuse the current bundle while its displayed age band can still be
-      // trusted. Bound reuse when one endpoint did not supply a relative age.
-      refreshAt = Date.now() + (Number.isFinite(age) && age >= 0 && age < end
-        ? Math.max(1, end - age) * 1000 : 60_000);
+      localCoverage = server?.snapshot.state === 'available' && Array.isArray(workspace?.coverage)
+        ? snapshotFacts({coverage: workspace.coverage, collected_at: workspace.collected_at}, {
+          mode: server.environment.mode, age_seconds: age,
+          capture_freshness: server.snapshot.capture_freshness, freshness: server.snapshot.freshness,
+        }, requestedAt)
+        : null;
+      // Age seconds are rounded down by the server. Reserve that second and
+      // include the request time when deciding how long to reuse this band.
+      refreshAt = end === undefined ? requestedAt + 60_000
+        : requestedAt + (Number.isFinite(age) && age >= 0 ? Math.max(0, end - age - 1) * 1000 : 0);
     } finally {
       loading = false;
       if (needsReload) {

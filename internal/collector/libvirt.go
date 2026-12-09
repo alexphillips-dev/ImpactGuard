@@ -261,6 +261,9 @@ func collectLibvirt(ctx context.Context, run virshRunner, managerDisabled bool) 
 		if addVMDependencies(&g, vm.ID, domain, scope, when, current && !inactive, false, nodes) {
 			unresolved = true
 		}
+		if current && !inactive && persistence == "no" && vmState != "" {
+			vm.Attributes[model.VMSavedDefinitionAttribute] = "transient"
+		}
 		if current && !inactive && persistence != "no" {
 			// Running persistent guests can differ from their next-start
 			// definition. The additional read uses the same bounded, local
@@ -415,7 +418,7 @@ func addVMDependencies(g *model.Graph, vmID string, domain virshDomain, scope, w
 		nodes[target.ID] = target
 		g.Edges = append(g.Edges, model.Edge{
 			From: vmID, To: target.ID, Relation: relation, Confidence: "observed",
-			Evidence: []model.Evidence{{Source: "libvirt domain XML", Detail: detail + " in the " + scope + " definition.", ObservedAt: when}},
+			Evidence: []model.Evidence{{Source: model.LibvirtDefinitionSource, Detail: detail + " in the " + scope + " definition.", ObservedAt: when}},
 		})
 	}
 	diskRelation := "disk_on"

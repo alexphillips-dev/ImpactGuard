@@ -62,6 +62,7 @@ func readStorageINI(ctx context.Context, read storageRead, file string, allowed 
 			continue
 		}
 		if current == "" {
+			warning = "partial"
 			continue
 		}
 		key, raw, ok := strings.Cut(line, "=")
@@ -69,14 +70,20 @@ func readStorageINI(ctx context.Context, read storageRead, file string, allowed 
 			continue
 		}
 		_, repeated := sections[current][key]
-		if !ok || repeated || len(raw) < 2 || raw[0] != '"' || raw[len(raw)-1] != '"' || strings.ContainsRune(raw[1:len(raw)-1], '"') {
+		valid := ok && !repeated && len(raw) >= 2 && raw[0] == '"' && raw[len(raw)-1] == '"'
+		var value string
+		if valid {
+			value = raw[1 : len(raw)-1]
+			valid = !strings.ContainsRune(value, '"') && (key != "name" || value == "" || value == current)
+		}
+		if !valid {
 			conflicts[current] = true
 			delete(sections, current)
 			current = ""
 			warning = "partial"
 			continue
 		}
-		sections[current][key] = raw[1 : len(raw)-1]
+		sections[current][key] = value
 	}
 	if scanner.Err() != nil {
 		return nil, "unavailable"

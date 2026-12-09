@@ -631,6 +631,7 @@
     "Some saved network settings could not be verified.": "Některá uložená nastavení sítě se nepodařilo ověřit.",
     "Some saved path settings could not be verified.": "Některá uložená nastavení cesty se nepodařilo ověřit.",
     "Some saved port settings could not be verified.": "Některá uložená nastavení portu se nepodařilo ověřit.",
+    "Some virtual machine disks and networks could not be compared because the captures show different VM definitions.": "Některé disky a sítě virtuálních strojů nebylo možné porovnat, protože zachycené snímky ukazují různé definice virtuálních počítačů.",
     "Source": "Zdroj",
     "Source coverage": "Zdroj pokrytí",
     "Source coverage is unavailable.": "Zdroj pokrytí není k dispozici.",

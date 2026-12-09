@@ -102,10 +102,28 @@ type scopeLink struct {
 	Facts []scopeFact `json:",omitempty"`
 }
 
-func scopeLinks(graph model.Graph, wanted map[string]bool) []scopeLink {
-	kinds := make(map[string]string, len(graph.Nodes))
+type vmDiskScope struct {
+	VM      string
+	Current []scopeLink
+	Saved   []scopeLink
+}
+
+type vmDiskFacts struct {
+	current map[scopeRelation][]scopeFact
+	saved   map[scopeRelation][]scopeFact
+}
+
+func scopeLinks(graph model.Graph, wanted map[string]bool) ([]scopeLink, []vmDiskScope) {
+	nodes := make(map[string]model.Node, len(graph.Nodes))
+	vmDisks := make(map[string]vmDiskFacts)
 	for _, node := range graph.Nodes {
-		kinds[node.ID] = node.Kind
+		nodes[node.ID] = node
+		if wanted[node.ID] && node.Kind == "vm" && node.Attributes[model.VMSavedDefinitionAttribute] == "complete" {
+			vmDisks[node.ID] = vmDiskFacts{
+				current: make(map[scopeRelation][]scopeFact),
+				saved:   make(map[scopeRelation][]scopeFact),
+			}
+		}
 	}
 	links := make(map[scopeRelation][]scopeFact)
 	for _, edge := range graph.Edges {
@@ -113,28 +131,62 @@ func scopeLinks(graph model.Graph, wanted map[string]bool) []scopeLink {
 			continue
 		}
 		relation := edge.Relation
-		if model.IsWorkloadNetworkMembership(relation, kinds[edge.From], kinds[edge.To]) {
+		from, to := nodes[edge.From], nodes[edge.To]
+		if model.IsWorkloadNetworkMembership(relation, from.Kind, to.Kind) {
 			relation = model.WorkloadNetworkMembershipRelation
 		} else if relation == "configured_for" {
-			continue
+			if from.Kind != "vm" || to.Kind != "storage_path" || !slices.ContainsFunc(edge.Evidence, func(e model.Evidence) bool {
+				return model.VMDefinitionView(e) == "saved"
+			}) {
+				continue
+			}
+			relation = "disk_on"
 		}
 		key := scopeRelation{From: edge.From, To: edge.To, Relation: relation}
 		facts := links[key]
+		diskViews, tracksViews := vmDisks[edge.From]
 		for _, evidence := range edge.Evidence {
 			detail := evidence.Detail
+			view := model.VMDefinitionView(evidence)
 			switch {
 			case relation == "mounts" && evidence.Source == "docker inspect":
 				// The host path identifies the node. The record also describes destination and access mode.
-			case relation == "disk_on" && evidence.Source == "libvirt domain XML":
-				detail = strings.TrimSuffix(detail, " in the current definition.")
-				detail = strings.TrimSuffix(detail, " in the saved definition.")
+			case relation == "disk_on" && evidence.Source == model.LibvirtDefinitionSource:
+				if edge.Relation == "configured_for" && view != "saved" {
+					continue
+				}
+				detail = strings.TrimSuffix(detail, model.VMCurrentDefinitionSuffix)
+				detail = strings.TrimSuffix(detail, model.VMSavedDefinitionSuffix)
 			default:
 				continue
 			}
-			facts = append(facts, scopeFact{Source: evidence.Source, Detail: detail})
+			fact := scopeFact{Source: evidence.Source, Detail: detail}
+			facts = append(facts, fact)
+			if tracksViews && relation == "disk_on" && to.Kind == "storage_path" {
+				switch view {
+				case "current":
+					diskViews.current[key] = append(diskViews.current[key], fact)
+				case "saved":
+					diskViews.saved[key] = append(diskViews.saved[key], fact)
+				}
+			}
 		}
 		links[key] = facts
 	}
+	var divergent []vmDiskScope
+	for id, views := range vmDisks {
+		current, saved := orderedScopeLinks(views.current), orderedScopeLinks(views.saved)
+		if !slices.EqualFunc(current, saved, func(a, b scopeLink) bool {
+			return a.scopeRelation == b.scopeRelation && slices.Equal(a.Facts, b.Facts)
+		}) {
+			divergent = append(divergent, vmDiskScope{VM: id, Current: current, Saved: saved})
+		}
+	}
+	slices.SortFunc(divergent, func(a, b vmDiskScope) int { return cmp.Compare(a.VM, b.VM) })
+	return orderedScopeLinks(links), divergent
+}
+
+func orderedScopeLinks(links map[scopeRelation][]scopeFact) []scopeLink {
 	scoped := make([]scopeLink, 0, len(links))
 	for relation, facts := range links {
 		slices.SortFunc(facts, func(a, b scopeFact) int {
@@ -164,7 +216,7 @@ func Build(graph model.Graph, report analysis.Report, catalog Catalog, now time.
 	}
 	dependents := make(map[string][]string)
 	external := make(map[string]bool)
-	links := scopeLinks(graph, wanted)
+	links, vmDisks := scopeLinks(graph, wanted)
 	for _, link := range links {
 		if !wanted[link.To] {
 			external[link.To] = true
@@ -173,13 +225,18 @@ func Build(graph model.Graph, report analysis.Report, catalog Catalog, now time.
 		rank[link.From]++
 		dependents[link.To] = append(dependents[link.To], link.From)
 	}
+	version := 2
+	if len(vmDisks) > 0 {
+		version = 3
+	}
 	scope, _ := json.Marshal(struct {
 		Version   int
 		Selected  string
 		Relations []scopeLink
-	}{Version: 2, Selected: selected, Relations: links})
+		VMDisks   []vmDiskScope `json:",omitempty"`
+	}{Version: version, Selected: selected, Relations: links, VMDisks: vmDisks})
 	scopeID := fmt.Sprintf("%x", sha256.Sum256(scope))
-	readiness, basis := assessCurrentScope(scopeID, graph, report, catalog, now)
+	readiness, basis := assessCurrentScope(scopeID, graph, report, wanted, catalog, now)
 	plan := Plan{
 		ScopeID: scopeID, Selected: selected, CollectedAt: graph.CollectedAt, Scenario: report.Scenario,
 		Readiness: readiness, Basis: basis, Order: []string{}, Unresolved: []string{},
@@ -234,7 +291,7 @@ func Build(graph model.Graph, report analysis.Report, catalog Catalog, now time.
 	return plan
 }
 
-func assessCurrentScope(scopeID string, graph model.Graph, report analysis.Report, catalog Catalog, now time.Time) (string, string) {
+func assessCurrentScope(scopeID string, graph model.Graph, report analysis.Report, wanted map[string]bool, catalog Catalog, now time.Time) (string, string) {
 	if report.DetailsLimited {
 		return "unknown", "This report contains only part of the affected inventory. Confirm the full recovery scope before validating a backup."
 	}
@@ -249,10 +306,44 @@ func assessCurrentScope(scopeID string, graph model.Graph, report analysis.Repor
 			return "unknown", "Refresh stale inventory before comparing restore evidence with configuration."
 		}
 	}
-	if report.CoverageState != "complete" {
+	if report.CoverageState != "complete" || !completeVMScope(graph, wanted, now) {
 		return "unknown", "This report contains only part of the affected inventory. Confirm the full recovery scope before validating a backup."
 	}
 	return assess(scopeID, catalog, now)
+}
+
+func completeVMScope(graph model.Graph, wanted map[string]bool, now time.Time) bool {
+	if graph.Origin != "unraid-host" {
+		return true
+	}
+	includesVM := false
+	for _, node := range graph.Nodes {
+		if !wanted[node.ID] || node.Kind != "vm" {
+			continue
+		}
+		includesVM = true
+		quality, state := node.Attributes[model.VMSavedDefinitionAttribute], node.Attributes["state"]
+		switch {
+		case quality == "complete", quality == "transient":
+		case quality == "" && (state == "shut off" || state == "crashed"):
+		default:
+			return false
+		}
+	}
+	if !includesVM {
+		return true
+	}
+	inventory := 0
+	for _, source := range graph.Coverage {
+		if source.Source == "libvirt" {
+			inventory++
+		}
+		if (source.Source == "libvirt" || source.Source == "libvirt-dependencies") &&
+			(source.Status != "complete" || source.Stale || !analysis.ObservationCurrent(source.ObservedAt, now)) {
+			return false
+		}
+	}
+	return inventory == 1
 }
 
 func assess(scope string, catalog Catalog, now time.Time) (string, string) {

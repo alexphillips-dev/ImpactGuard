@@ -631,6 +631,7 @@
     "Some saved network settings could not be verified.": "저장된 일부 네트워크 설정을 확인할 수 없습니다.",
     "Some saved path settings could not be verified.": "일부 저장된 경로 설정을 확인할 수 없습니다.",
     "Some saved port settings could not be verified.": "저장된 일부 포트 설정을 확인할 수 없습니다.",
+    "Some virtual machine disks and networks could not be compared because the captures show different VM definitions.": "캡처에 다른 VM 정의가 표시되므로 일부 가상 머신 디스크 및 네트워크를 비교할 수 없습니다.",
     "Source": "원천",
     "Source coverage": "소스 범위",
     "Source coverage is unavailable.": "소스 적용 범위를 사용할 수 없습니다.",

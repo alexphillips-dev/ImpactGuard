@@ -188,9 +188,10 @@ func TestDirectPathProofCanScopeStorageCoverageShortages(t *testing.T) {
 		{"unavailable source", "missing", "unavailable", "storage_inventory_unavailable", "partial", "unknown", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			storageCoverage := model.Coverage{Source: "storage-path-resolution", Status: tc.status, Reason: tc.reason, Stale: tc.stale}
+			const capturedAt = "2026-12-08T09:20:01Z"
+			storageCoverage := model.Coverage{Source: "storage-path-resolution", Status: tc.status, Reason: tc.reason, Stale: tc.stale, ObservedAt: capturedAt}
 			g := model.Graph{
-				Origin: "unraid-host",
+				Origin: "unraid-host", CollectedAt: capturedAt,
 				Nodes: []model.Node{
 					{ID: "root", Kind: "container", Name: "Root"},
 					{ID: "path", Kind: "storage_path", Name: "/mnt/test/a", Attributes: map[string]string{"storage_resolution": tc.resolution}},

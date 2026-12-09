@@ -100,6 +100,77 @@ func TestSavedDockerTemplateComparesDockerInspectionFacts(t *testing.T) {
 	}
 }
 
+func TestSavedDockerTemplateResolvesVerifiedEngineNetworkIDs(t *testing.T) {
+	const name = "MediaLAN"
+	containerID := strings.Repeat("a", 64)
+	networkID := strings.Repeat("b", 64)
+	otherID := networkID[:12] + strings.Repeat("c", 52)
+	endpointID := strings.Repeat("d", 64)
+	for _, tc := range []struct {
+		name, saved, installed, secondNetwork, status, difference string
+		listingUnavailable, connectedNetworkMissing               bool
+	}{
+		{"exact name", name, name, "", "matches", "", false, false},
+		{"exact ID", name, networkID, "OtherLAN", "matches", "", false, false},
+		{"unique ID prefix", name, networkID[:12], "", "matches", "", false, false},
+		{"saved ID prefix", networkID[:12], name, "", "matches", "", false, false},
+		{"ambiguous ID prefix", name, networkID[:12], "OtherLAN", "installed", "", false, false},
+		{"duplicate network name", name, networkID, name, "installed", "", false, false},
+		{"different network", "OtherLAN", networkID, "OtherLAN", "different", "network", false, false},
+		{"case-sensitive name", "medialan", networkID, "", "different", "network", false, false},
+		{"exact ID without listing", name, networkID, "", "matches", "", true, false},
+		{"exact name without listing", name, name, "", "matches", "", true, false},
+		{"case-sensitive name without listing", "medialan", name, "", "different", "network", true, false},
+		{"ID prefix without listing", name, networkID[:12], "", "installed", "", true, false},
+		{"one-character ID prefix without listing", name, networkID[:1], "", "installed", "", true, false},
+		{"saved ID prefix without listing", networkID[:12], name, "", "installed", "", true, false},
+		{"connected ID missing from listing", name, networkID[:12], "OtherLAN", "installed", "", false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			template, err := parseDockerTemplate([]byte(`<Container version="2"><Name>example</Name><Network>` + tc.saved + `</Network></Container>`))
+			if err != nil {
+				t.Fatal(err)
+			}
+			docker, err := collectDockerWithNetworks(context.Background(), func(_ context.Context, _ string, args ...string) ([]byte, error) {
+				switch args[0] + " " + args[1] {
+				case "network ls":
+					if tc.listingUnavailable {
+						return nil, errors.New("network census unavailable")
+					}
+					if tc.connectedNetworkMissing {
+						return []byte(`{"ID":"` + otherID + `","Name":"` + tc.secondNetwork + `"}`), nil
+					}
+					rows := `{"ID":"` + networkID + `","Name":"` + name + `"}`
+					if tc.secondNetwork != "" {
+						rows += "\n" + `{"ID":"` + otherID + `","Name":"` + tc.secondNetwork + `"}`
+					}
+					return []byte(rows), nil
+				case "container ls":
+					return []byte(containerID), nil
+				case "container inspect":
+					return []byte(`{"Id":"` + containerID + `","Name":"/example","NetworkMode":"` + tc.installed +
+						`","Running":true,"Networks":{"` + name + `":{"NetworkID":"` + networkID + `","EndpointID":"` + endpointID + `"}}}`), nil
+				default:
+					return nil, errors.New("unexpected Docker read")
+				}
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !slices.ContainsFunc(docker.Edges, func(edge model.Edge) bool {
+				return edge.To == "docker-network:"+networkID && edge.Relation == "attached_to"
+			}) {
+				t.Fatalf("fixture did not produce the active Engine attachment: %+v", docker)
+			}
+			graph, err := collectDockerTemplates(context.Background(), docker, []dockerTemplate{template}, nil, false)
+			attrs := templateAttributes(graph, model.StableID("docker-template", "example"))
+			if err != nil || attrs["template_status"] != tc.status || attrs["template_differences"] != tc.difference {
+				t.Fatalf("reconciliation reported %+v, %v", attrs, err)
+			}
+		})
+	}
+}
+
 func TestSavedDockerTemplatePreservesCustomNetworkIdentity(t *testing.T) {
 	for _, tc := range []struct{ saved, status, difference string }{
 		{"MediaLAN", "matches", ""},
@@ -215,7 +286,8 @@ func TestSavedDockerTemplateMaskedPathAndCustomPortLimit(t *testing.T) {
 		t.Fatal(err)
 	}
 	runtime := model.Node{Attributes: map[string]string{"network_mode": "custom", "docker_bind_mounts": "[]"}}
-	if status, differences := compareDockerTemplate(template, runtime, []string{"custom"}, ""); status != "installed" || len(differences) != 0 {
+	connections := map[string]model.Node{"network:custom": {ID: "network:custom", Kind: "network", Name: "custom"}}
+	if status, differences := compareDockerTemplate(template, runtime, connections, "", dockerTemplateNetworkIndex{}); status != "installed" || len(differences) != 0 {
 		t.Fatalf("unverified custom-network port mapping reported as drift: %s %v", status, differences)
 	}
 	g, err := collectDockerTemplates(context.Background(), model.Graph{}, []dockerTemplate{template}, nil, false)

@@ -335,9 +335,10 @@ func hostWatch(args []string) error {
 }
 
 type pendingActivity struct {
-	scope   inventory.Scope
-	change  map[string]bool
-	retries int
+	scope       inventory.Scope
+	change      map[string]bool
+	sharesRetry bool
+	retries     int
 }
 
 func addTarget(ids []string, target string) ([]string, bool) {
@@ -378,7 +379,7 @@ func (pending *pendingActivity) apply(event hostevents.Event) bool {
 }
 
 func (pending pendingActivity) needsCapture() bool {
-	return pending.scope.Storage || pending.needsWorkloadCapture()
+	return pending.scope.Storage || pending.sharesRetry || pending.needsWorkloadCapture()
 }
 
 func (pending pendingActivity) needsWorkloadCapture() bool {
@@ -405,6 +406,7 @@ func (pending *pendingActivity) retain(previous pendingActivity) {
 		pending.change[label] = true
 	}
 	pending.scope.Storage = pending.scope.Storage || previous.scope.Storage
+	pending.sharesRetry = pending.sharesRetry || previous.sharesRetry
 	pending.scope.DockerIDs, pending.scope.Docker = mergeActivityTargets(pending.scope.DockerIDs, pending.scope.Docker, previous.scope.DockerIDs, previous.scope.Docker)
 	pending.scope.LibvirtNames, pending.scope.Libvirt = mergeActivityTargets(pending.scope.LibvirtNames, pending.scope.Libvirt, previous.scope.LibvirtNames, previous.scope.Libvirt)
 }
@@ -444,6 +446,10 @@ func activityCoverage(g model.Graph, source string) model.Coverage {
 	return model.Coverage{}
 }
 
+func activitySharesComplete(row model.Coverage) bool {
+	return row.Status == "complete" && !row.Stale
+}
+
 func activityStorageVerified(dir string, snapshot activitySnapshot, runtime activityRuntime, requireExactReceipt bool) bool {
 	at, valid := activityStorageCoverage(snapshot.graph)
 	if !valid {
@@ -473,7 +479,14 @@ func unverifiedActivityWork(dir string, finished pendingActivity, previous, curr
 	if !finished.scope.DeferStorage {
 		// A storage-scoped request must publish a receipt for the exact
 		// snapshot. Other requests may reuse its unchanged observation.
-		retry.scope.Storage = !activityStorageVerified(dir, current, runtime, finished.scope.Storage || requireStorageReceipt)
+		retry.scope.Storage = !activityStorageVerified(dir, current, runtime,
+			finished.scope.Storage || finished.sharesRetry || requireStorageReceipt)
+		shares := activityCoverage(current.graph, "unraid-shares")
+		storageAt := activityCoverage(current.graph, "unraid-storage").ObservedAt
+		// A share listing can fail while disk and path verification succeeds.
+		// Retry a failed listing only when this capture attempted storage.
+		retry.sharesRetry = !retry.scope.Storage && shares.Status != "" && !activitySharesComplete(shares) &&
+			(finished.scope.Storage || finished.sharesRetry || storageAt != activityCoverage(previous.graph, "unraid-storage").ObservedAt)
 	}
 	return retry
 }
@@ -548,6 +561,8 @@ func observeHostActivity(ctx context.Context, dir string, runtime activityRuntim
 		// from either daemon, so rebuild those sources after a restart.
 		pending.apply(hostevents.Event{Kind: "docker"})
 		pending.apply(hostevents.Event{Kind: "libvirt"})
+		shares := activityCoverage(snapshot.graph, "unraid-shares")
+		pending.sharesRetry = shares.Status != "" && !activitySharesComplete(shares)
 	}
 	if old.PendingStorage || old.Mover == "active" || mover.State == "active" {
 		pending.apply(hostevents.Event{Kind: "mover"})
@@ -578,21 +593,28 @@ func observeHostActivity(ctx context.Context, dir string, runtime activityRuntim
 	var lastHeartbeat time.Time
 	var lastChangeAt string
 	var lastState []byte
+	var alerts activityAlertBaseline
 	completion := make(chan int, 1)
 	retryDelay := runtime.retryDelay
 	if retryDelay <= 0 {
 		retryDelay = minCaptureInterval
 	}
-	updateSnapshot := func() {
-		current := readActivitySnapshot(dir, snapshot)
-		if current.id == snapshot.id {
-			snapshot = current
+	updateAlerts := func() {
+		at, verified := activityStorageCoverage(snapshot.graph)
+		when, _ := time.Parse(time.RFC3339Nano, at)
+		if !verified || !when.After(alerts.observedAt) || !activityStorageVerified(dir, snapshot, runtime, false) {
 			return
 		}
-		for _, finding := range verifiedActivityFindings(snapshot.graph, current.graph) {
+		for _, finding := range alerts.observe(snapshot.graph, at, when) {
 			runtime.surface(ctx, "impactguard-notify", finding)
 		}
-		snapshot = current
+	}
+	updateAlerts()
+	updateSnapshot := func() {
+		snapshot = readActivitySnapshot(dir, snapshot)
+		// A foreground capture can commit its snapshot before its receipt.
+		// Revisit the same snapshot on the next poll until its proof arrives.
+		updateAlerts()
 	}
 	writeStatus := func() error {
 		now := time.Now()
@@ -750,6 +772,9 @@ func observeHostActivity(ctx context.Context, dir string, runtime activityRuntim
 					pending.scope.Storage = false
 				}
 			}
+			if pending.sharesRetry && activitySharesComplete(activityCoverage(snapshot.graph, "unraid-shares")) {
+				pending.sharesRetry = false
+			}
 			allowed := mover.State == "idle" || mover.State == "unknown" && pending.needsWorkloadCapture()
 			if !refreshing && pending.needsCapture() && allowed && !time.Now().Before(nextCapture) {
 				// A later native event opens another chance to repair
@@ -759,6 +784,7 @@ func observeHostActivity(ctx context.Context, dir string, runtime activityRuntim
 				beforeCapture = snapshot
 				if mover.State == "unknown" {
 					inflight.scope.Storage, inflight.scope.DeferStorage = false, true
+					inflight.sharesRetry = false
 					// Keep storage fenced. An actual Mover transition to
 					// idle will queue the storage scope independently.
 					storageNeedsReceipt = true
@@ -766,6 +792,7 @@ func observeHostActivity(ctx context.Context, dir string, runtime activityRuntim
 				}
 				refreshing, changed = true, true
 				request := nativeCaptureRequest{Scope: inflight.scope, Trigger: "watcher", Events: inflight.labels()}
+				request.Scope.Storage = request.Scope.Storage || inflight.sharesRetry
 				go func() {
 					completion <- runtime.refresh(ctx, request)
 				}()
@@ -791,50 +818,86 @@ func runActivitySurface(ctx context.Context, name string, args ...string) {
 	_ = cmd.Run()
 }
 
-func verifiedActivityFindings(previous, current model.Graph) []string {
-	previousAt, previousOK := activityStorageCoverage(previous)
-	currentAt, currentOK := activityStorageCoverage(current)
-	if !previousOK || !currentOK || previousAt == currentAt {
+type activityAlertNode struct {
+	name, kind, state string
+}
+
+type activityAlertBaseline struct {
+	observedAt time.Time
+	topology   map[string]activityAlertNode
+	paths      map[string]activityAlertNode
+}
+
+func (baseline *activityAlertBaseline) observe(current model.Graph, at string, when time.Time) []string {
+	if !when.After(baseline.observedAt) {
 		return nil
 	}
-	old := make(map[string]model.Node, len(previous.Nodes))
-	for _, node := range previous.Nodes {
-		old[node.ID] = node
-	}
+	next := activityAlertBaseline{observedAt: when, topology: make(map[string]activityAlertNode), paths: make(map[string]activityAlertNode)}
 	findings := make(map[string]bool)
 	for _, node := range current.Nodes {
-		before, exists := old[node.ID]
-		if !exists || before.Kind != node.Kind || before.Name != node.Name {
+		previousSource, nextSource := baseline.topology, next.topology
+		if node.Kind == "storage_path" {
+			previousSource, nextSource = baseline.paths, next.paths
+		}
+		before := previousSource[node.ID]
+		if before.kind != node.Kind || before.name != node.Name {
+			before = activityAlertNode{}
+		}
+		state := activityAlertState(node, at)
+		if state == "" {
+			// An unresolved check does not erase a decisive observation for
+			// a component still present in the inventory.
+			if before.state != "" {
+				nextSource[node.ID] = before
+			}
 			continue
 		}
-		if node.Attributes["storage_topology_observed_at"] == currentAt &&
-			before.Attributes["storage_topology_observed_at"] == previousAt {
-			if node.Kind == "pool" && node.Attributes["storage_health"] == "degraded" &&
-				before.Attributes["storage_health"] == "healthy" {
-				findings["pool-degraded"] = true
-			}
-			if node.Kind == "disk" && node.Attributes["storage_array_access"] == "emulated" &&
-				before.Attributes["storage_array_access"] == "direct" {
-				findings["array-emulated"] = true
-			}
-		}
-		if node.Kind == "storage_path" && before.Attributes["storage_resolution"] == "verified" {
-			resolution := node.Attributes["storage_resolution"]
-			switch {
-			case resolution == "missing" || resolution == "virtual_share" &&
-				node.Attributes[model.StorageShareBackingReasonAttribute] == model.StoragePathMissing:
-				findings["path-missing"] = true
-			case resolution == "unresolved" && node.Attributes[model.StorageUnresolvedReasonAttribute] == model.StorageMountNotFound:
-				findings["mount-missing"] = true
-			}
+		nextSource[node.ID] = activityAlertNode{name: node.Name, kind: node.Kind, state: state}
+		switch {
+		case before.state == "healthy" && state == "degraded":
+			findings["pool-degraded"] = true
+		case before.state == "direct" && state == "emulated":
+			findings["array-emulated"] = true
+		case before.state == "verified" && (state == "path-missing" || state == "mount-missing"):
+			findings[state] = true
 		}
 	}
+	*baseline = next
 	var result []string
 	for finding := range findings {
 		result = append(result, finding)
 	}
 	slices.Sort(result)
 	return result
+}
+
+func activityAlertState(node model.Node, at string) string {
+	if node.Kind == "storage_path" {
+		resolution := node.Attributes["storage_resolution"]
+		switch {
+		case resolution == "verified":
+			return "verified"
+		case model.IsObservedMissingStoragePath(node):
+			return "path-missing"
+		case resolution == "unresolved" && node.Attributes[model.StorageUnresolvedReasonAttribute] == model.StorageMountNotFound:
+			return "mount-missing"
+		}
+		return ""
+	}
+	if node.Attributes["storage_topology_observed_at"] != at {
+		return ""
+	}
+	switch node.Kind {
+	case "pool":
+		if health := node.Attributes["storage_health"]; health == "healthy" || health == "degraded" {
+			return health
+		}
+	case "disk":
+		if access := node.Attributes["storage_array_access"]; access == "direct" || access == "emulated" {
+			return access
+		}
+	}
+	return ""
 }
 
 func activityStorageCoverage(g model.Graph) (string, bool) {

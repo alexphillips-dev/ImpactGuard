@@ -10,7 +10,7 @@ The catalog contains `schema_version: "1.0"` and a `records` array. Each record 
 
 Recovery assesses a complete impact scope from an inventory less than 15 minutes old. Relevant sources must have current observations when their observation times are recorded. Stale, future-dated, incomplete, or abbreviated inventory leaves readiness unknown. A coverage gap outside the selected scope can coexist with verified evidence for that scope.
 
-The version 2 scope fingerprint includes observed relationships, recorded workload network prerequisites, Docker mount destinations and access modes, and libvirt disk targets when available. Observation times and changes between active and saved views of the same mapping leave the fingerprint stable. Scope IDs generated using the earlier fingerprint are ineligible. Review the newly generated scope and validate the drill against that configuration before updating the catalog. The catalog still uses schema version `1.0`.
+The scope fingerprint includes observed relationships, recorded workload network prerequisites, Docker mount destinations and access modes, and libvirt disk targets when available. Matching active and saved VM disk mappings keep the version 2 fingerprint. When the two definitions differ, a version 3 scope binds the drill to both disk mappings. If ImpactGuard cannot establish the persistent VM's next-start definition, readiness stays unknown. Review a changed scope and validate the drill against that configuration before updating the catalog. The catalog still uses schema version `1.0`.
 
 The WebGUI shows the same manual ordering and checkpoints from the snapshot and reports readiness as unknown. Catalog evidence is evaluated only for the CLI command that reads it.
 

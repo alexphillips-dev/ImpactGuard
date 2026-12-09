@@ -128,6 +128,16 @@ func collectStorageWithPathRecheck(ctx context.Context, paths []model.Node, prio
 	disks, disksWarning := readStorageINI(ctx, read, unraidDisksFile, diskStateFields)
 	volumes := map[string]storageVolume{}
 	for section, fields := range disks {
+		switch fields["type"] {
+		case "Data", "Cache", "Parity", "Boot", "Flash":
+		default:
+			disksWarning = "partial"
+			continue
+		}
+		if unraidDataDisk.MatchString(section) && fields["type"] != "Data" {
+			disksWarning = "partial"
+			continue
+		}
 		volume, ok := unraidVolume(section, fields)
 		if ok {
 			if volume.node.Kind == "pool" && volume.filesystem == "btrfs" {
@@ -141,7 +151,7 @@ func collectStorageWithPathRecheck(ctx context.Context, paths []model.Node, prio
 			volumes[section] = volume
 			nodes[volume.node.ID] = volume.node
 		} else if fields["type"] == "Cache" && !reservedVolume(section) &&
-			(!validPoolName(strings.TrimRight(section, "0123456789")) || fields["name"] != "" && fields["name"] != section) {
+			!validPoolName(strings.TrimRight(section, "0123456789")) {
 			disksWarning = "partial"
 		}
 	}
@@ -154,9 +164,6 @@ func collectStorageWithPathRecheck(ctx context.Context, paths []model.Node, prio
 	shareState, sharesWarning := readStorageINI(ctx, read, unraidSharesFile, shareStateFields)
 	shares := map[string]model.Node{}
 	for name, fields := range shareState {
-		if !validPathPart(name) || (fields["name"] != "" && fields["name"] != name) {
-			continue
-		}
 		n := shareNode(name, "listed")
 		if fields["exclusive"] == "yes" {
 			n.Attributes["exclusive"] = "yes"

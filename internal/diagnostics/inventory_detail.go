@@ -131,7 +131,7 @@ func describeInventoryDetail(g model.Graph, now time.Time) InventoryDetail {
 		target := inventory[link.to]
 		consumer := inventory[link.from]
 		from, to := consumer.Kind, target.Kind
-		if observed && to == "storage_path" && missingStoragePath(target.Attributes) {
+		if observed && model.IsObservedMissingStoragePath(target) {
 			if kind := classifyMissingPathConsumer(consumer, link.relation); kind > missingPathConsumers[link.to] {
 				missingPathConsumers[link.to] = kind
 			}
@@ -167,7 +167,7 @@ func describeInventoryDetail(g model.Graph, now time.Time) InventoryDetail {
 		switch node.Kind {
 		case "storage_path":
 			detail.StoragePaths.trackPath(node.Attributes)
-			if missingStoragePath(node.Attributes) {
+			if model.IsObservedMissingStoragePath(node) {
 				detail.StoragePaths.MissingPathConsumers.add(missingPathConsumers[node.ID].bucket(dockerCurrent))
 			}
 			files.track(&detail.StoragePaths, node, poolCandidates[node.ID], paths)

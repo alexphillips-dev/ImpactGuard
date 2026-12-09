@@ -631,6 +631,7 @@
     "Some saved network settings could not be verified.": "Neke spremljene mrežne postavke nije bilo moguće provjeriti.",
     "Some saved path settings could not be verified.": "Neke spremljene postavke puta nije bilo moguće provjeriti.",
     "Some saved port settings could not be verified.": "Neke spremljene postavke priključka nije bilo moguće provjeriti.",
+    "Some virtual machine disks and networks could not be compared because the captures show different VM definitions.": "Neki diskovi i mreže virtualnih strojeva nisu se mogli usporediti jer snimke pokazuju različite definicije VM-a.",
     "Source": "Izvor",
     "Source coverage": "Pokrivenost izvora",
     "Source coverage is unavailable.": "Pokrivenost izvora nije dostupna.",

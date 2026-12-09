@@ -36,6 +36,12 @@ type plannerEffectKey struct {
 	forecast diskForecast
 }
 
+type plannerRestartEvidence struct {
+	pathCurrent   bool
+	dockerCurrent bool
+	started       map[string]bool
+}
+
 // SimulateTimeline applies hypothetical changes in order to a pinned graph.
 // No step changes graph configuration or the snapshot. The response contains
 // compact summaries plus the complete overlay for the requested index.
@@ -66,13 +72,18 @@ func SimulateTimeline(g model.Graph, steps []PlannerStep, selected int, now time
 	}
 
 	active := make(map[string]PlannerStep)
+	restartEvidence := plannerRestartEvidence{
+		pathCurrent:   includeStorageVerification && currentStoragePaths(g, coverageBySource(g, now), now),
+		dockerCurrent: StorageSourceObservation(g, "docker", now).state == "current",
+		started:       make(map[string]bool),
+	}
 	cache := make(map[plannerEffectKey]Simulation)
 	var previous Simulation
 	var displayed Simulation
 	summaries := make([]PlannerStepSummary, 0, len(steps))
 	for i, step := range steps {
 		node := nodes[step.Node]
-		status, blockers := applyPlannerStep(step, node, active, previous.Components, prerequisites[step.Node], poolMembers[step.Node], nodes, g, now, includeStorageVerification)
+		status, blockers := applyPlannerStep(step, node, active, previous.Components, prerequisites[step.Node], poolMembers[step.Node], nodes, g, now, includeStorageVerification, restartEvidence)
 		forecasts := plannerForecasts(g, nodes, active, now, includeStorageVerification)
 		baseStep := PlannerStep{Node: step.Node, Action: plannerEffectAction(step.Action)}
 		base, err := plannerEffect(g, baseStep, forecasts[step.Node], cache, now, includeStorageVerification)
@@ -150,7 +161,7 @@ func plannerEffectAction(action string) string {
 	}
 }
 
-func applyPlannerStep(step PlannerStep, node model.Node, active map[string]PlannerStep, components []SimulationComponent, prerequisites []model.Edge, members []string, nodes map[string]model.Node, graph model.Graph, now time.Time, include bool) (string, []PlannerBlocker) {
+func applyPlannerStep(step PlannerStep, node model.Node, active map[string]PlannerStep, components []SimulationComponent, prerequisites []model.Edge, members []string, nodes map[string]model.Node, graph model.Graph, now time.Time, include bool, restart plannerRestartEvidence) (string, []PlannerBlocker) {
 	blocked := func(reason string) (string, []PlannerBlocker) {
 		return "blocked", []PlannerBlocker{{ID: step.Node, Reason: reason}}
 	}
@@ -163,10 +174,11 @@ func applyPlannerStep(step PlannerStep, node model.Node, active map[string]Plann
 		if current != "stop_container" {
 			return blocked("nothing_to_restore")
 		}
-		if status, blockers := containerRestartBlockers(prerequisites, components, nodes, graph, now, include); len(blockers) > 0 {
+		if status, blockers := containerRestartBlockers(prerequisites, components, nodes, graph.Origin == "unraid-host", restart); len(blockers) > 0 {
 			return status, blockers
 		}
 		delete(active, step.Node)
+		restart.started[step.Node] = true
 	case "restore_pool":
 		if current != "offline_pool" {
 			return blocked("nothing_to_restore")
@@ -236,24 +248,42 @@ func applyPlannerStep(step PlannerStep, node model.Node, active map[string]Plann
 	return "applied", nil
 }
 
-func containerRestartBlockers(prerequisites []model.Edge, components []SimulationComponent, nodes map[string]model.Node, graph model.Graph, now time.Time, include bool) (string, []PlannerBlocker) {
+func containerRestartBlockers(prerequisites []model.Edge, components []SimulationComponent, nodes map[string]model.Node, native bool, restart plannerRestartEvidence) (string, []PlannerBlocker) {
 	states := make(map[string]string, len(components))
 	for _, component := range components {
 		states[component.ID] = component.State
 	}
-	pathCurrent := include && StorageSourceObservation(graph, "storage-path-resolution", now).state == "current"
 	status := "applied"
 	var blockers []PlannerBlocker
 	seen := make(map[PlannerBlocker]bool)
 	for _, edge := range prerequisites {
 		state := states[edge.To]
-		if peer := nodes[edge.To]; peer.Kind == "storage_path" {
+		peer := nodes[edge.To]
+		switch {
+		case peer.Kind == "storage_path":
 			resolution := peer.Attributes["storage_resolution"]
+			missing := model.IsObservedMissingStoragePath(peer)
 			switch {
-			case pathCurrent && resolution == "missing":
+			case restart.pathCurrent && missing:
 				state = "unavailable"
-			case state == "" && (resolution == "missing" || resolution == "unresolved" ||
-				graph.Origin == "unraid-host" && (resolution == "" || !pathCurrent)):
+			case state == "" && (missing || resolution == "unresolved" ||
+				native && (resolution == "" || !restart.pathCurrent)):
+				state = "uncertain"
+			}
+		case edge.Relation == "shares_network_namespace" && peer.Kind == "container" && !restart.started[peer.ID]:
+			// Docker needs a running namespace provider at startup. A stopped
+			// provider does not imply that an already running consumer went down.
+			if restart.dockerCurrent {
+				switch peer.Attributes["state"] {
+				case "created", "exited", "dead", "removing", "stopped":
+					state = "unavailable"
+				case "running", "paused":
+				default:
+					if state == "" {
+						state = "uncertain"
+					}
+				}
+			} else if native && state == "" {
 				state = "uncertain"
 			}
 		}

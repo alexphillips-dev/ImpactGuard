@@ -631,6 +631,7 @@
     "Some saved network settings could not be verified.": "ไม่สามารถตรวจสอบการตั้งค่าเครือข่ายที่บันทึกไว้บางรายการได้",
     "Some saved path settings could not be verified.": "ไม่สามารถยืนยันการตั้งค่าเส้นทางที่บันทึกไว้บางรายการได้",
     "Some saved port settings could not be verified.": "ไม่สามารถตรวจสอบการตั้งค่าพอร์ตที่บันทึกไว้บางรายการได้",
+    "Some virtual machine disks and networks could not be compared because the captures show different VM definitions.": "ไม่สามารถเปรียบเทียบดิสก์เครื่องเสมือนและเครือข่ายบางอย่างได้เนื่องจากการจับภาพแสดงข้อกำหนด VM ที่แตกต่างกัน",
     "Source": "แหล่งที่มา",
     "Source coverage": "แหล่งที่มาครอบคลุม",
     "Source coverage is unavailable.": "ความครอบคลุมของแหล่งที่มาไม่พร้อมใช้งาน",

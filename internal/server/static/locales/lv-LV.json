@@ -631,6 +631,7 @@
     "Some saved network settings could not be verified.": "Dažus saglabātos tīkla iestatījumus nevarēja pārbaudīt.",
     "Some saved path settings could not be verified.": "Dažus saglabātos ceļa iestatījumus nevarēja pārbaudīt.",
     "Some saved port settings could not be verified.": "Dažus saglabātos porta iestatījumus nevarēja pārbaudīt.",
+    "Some virtual machine disks and networks could not be compared because the captures show different VM definitions.": "Dažus virtuālās mašīnas diskus un tīklus nevarēja salīdzināt, jo tvērumos tiek rādītas dažādas virtuālās mašīnas definīcijas.",
     "Source": "Avots",
     "Source coverage": "Avota pārklājums",
     "Source coverage is unavailable.": "Avota pārklājums nav pieejams.",

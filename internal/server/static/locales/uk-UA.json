@@ -631,6 +631,7 @@
     "Some saved network settings could not be verified.": "Деякі збережені налаштування мережі не вдалося перевірити.",
     "Some saved path settings could not be verified.": "Деякі збережені налаштування шляху не вдалося перевірити.",
     "Some saved port settings could not be verified.": "Деякі збережені налаштування порту не вдалося перевірити.",
+    "Some virtual machine disks and networks could not be compared because the captures show different VM definitions.": "Деякі диски та мережі віртуальних машин не вдалося порівняти, оскільки знімки показують різні визначення віртуальних машин.",
     "Source": "Джерело",
     "Source coverage": "Покриття джерела",
     "Source coverage is unavailable.": "Покриття джерела недоступне.",
