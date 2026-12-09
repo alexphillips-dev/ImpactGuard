@@ -115,7 +115,10 @@ func TestStoragePreflightUsesKnownResolutionAndScope(t *testing.T) {
 	g.Edges = append(g.Edges,
 		model.Edge{From: "vm", To: "disk-path", Relation: "disk_on", Confidence: "observed", Evidence: ev},
 		model.Edge{From: "vm", To: "virtual-path", Relation: "disk_on", Confidence: "observed", Evidence: ev})
-	g.Coverage = []model.Coverage{{Source: "storage-path-resolution", Status: "partial", ObservedAt: "2026-12-07T19:00:00Z"}}
+	g.Coverage = []model.Coverage{
+		{Source: "storage-path-resolution", Status: "partial", ObservedAt: "2026-12-07T19:00:00Z"},
+		{Source: "libvirt", Status: "complete", ObservedAt: "2026-12-07T19:00:00Z"},
+	}
 	report, err := Analyze(g, "vm", "migration")
 	if err != nil {
 		t.Fatal(err)
@@ -158,6 +161,33 @@ func TestSavedVMDiskIsMaintenanceContext(t *testing.T) {
 	report, err = Analyze(g, "guest", "migration")
 	if err != nil || countRule(report, "IG-STORAGE-001") != 0 || report.CoverageState != "unknown" {
 		t.Fatalf("retained saved definition produced a current blocker: %+v, %v", report, err)
+	}
+}
+
+func TestPreflightQualifiesMissingPathFromRetainedVMRuntimeDefinition(t *testing.T) {
+	now := time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC)
+	const when = "2026-12-09T11:59:00Z"
+	for _, retained := range []bool{false, true} {
+		g := model.Graph{Origin: "unraid-host", CollectedAt: when,
+			Nodes: []model.Node{
+				{ID: "vm", Kind: "vm", Name: "Guest"},
+				{ID: "path", Kind: "storage_path", Name: "/mnt/fixture/domains/guest.img", Attributes: map[string]string{"storage_resolution": "missing"}},
+			},
+			Edges: []model.Edge{{From: "vm", To: "path", Relation: "disk_on", Confidence: "observed",
+				Evidence: []model.Evidence{{Source: model.LibvirtDefinitionSource, Detail: "Local file disk source for vda" + model.VMCurrentDefinitionSuffix, ObservedAt: when}}}},
+			Coverage: []model.Coverage{
+				{Source: "libvirt", Status: "complete", ObservedAt: when, Stale: retained},
+				{Source: "storage-path-resolution", Status: "complete", ObservedAt: when},
+			},
+		}
+		vm, err := AnalyzeAt(g, "vm", "migration", now)
+		if err != nil || (countRule(vm, "IG-STORAGE-001") == 1) != !retained || (countRule(vm, "IG-STORAGE-002") == 1) != retained {
+			t.Fatalf("retained=%v: stale VM mapping asserted or hid the known storage finding: %+v, %v", retained, vm, err)
+		}
+		path, err := AnalyzeAt(g, "path", "failure", now)
+		if err != nil || countRule(path, "IG-STORAGE-001") != 1 {
+			t.Fatalf("retained=%v: path report lost the independent current storage finding: %+v, %v", retained, path, err)
+		}
 	}
 }
 

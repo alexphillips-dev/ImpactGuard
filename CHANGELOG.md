@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026.12.09.19 — Reconcile storage evidence and simulate Docker restarts accurately
+
+Disk inventory stays available when running mounts disagree with Unraid’s disk list. Planner checks missing Docker networks and occupied ports in step order. History, the map, and sanitized Diagnostics preserve the freshness of their evidence. See the [release notes](docs/releases/2026.12.09.19.md).
+
 ## 2026.12.09.18 — Verify storage, VM, and Planner evidence through changes
 
 History preserves the last disk inventory during incomplete reads, VM restore verification follows the saved network, and Planner keeps definite blockers while storage evidence changes. See the [release notes](docs/releases/2026.12.09.18.md).

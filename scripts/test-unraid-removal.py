@@ -2,8 +2,10 @@ import base64
 import fcntl
 import hashlib
 import os
+import select
 import shlex
 import subprocess
+import tarfile
 import tempfile
 import unittest
 import xml.etree.ElementTree as xml
@@ -347,6 +349,72 @@ class ActivationTest(unittest.TestCase):
         (self.records / package_name(version)).touch()
         self.legacy.unlink()
         self.active.write_text(self.current.name)
+
+    def test_first_reinstall_recovers_running_watcher_when_stop_script_is_missing(self):
+        self.use_same_version_fixture()
+        watcher_script = self.root / "verified-watch-script"
+        watcher_script.write_bytes(self.watch.read_bytes())
+        self.watch.unlink()
+        self.binary.write_text('#!/bin/bash\nprintf "unverified local executable\\n" >> "$IG_FIXTURE_LOG"\nexit 2\n')
+        self.upgrade.write_text(self.upgrade.read_text() +
+                                f'install -m 0700 -- {shlex.quote(str(watcher_script))} {shlex.quote(str(self.watch))}\n')
+
+        watcher_lock = self.runtime / "host-watch.lock"
+        watcher_lock.touch(mode=0o600)
+        stop_request = self.root / "stop-request"
+        os.mkfifo(stop_request, 0o600)
+        watcher = subprocess.Popen(["bash", "-c", 'exec 5<"$1"; flock -x -n 5 || exit 1; '
+                                     'printf "ready\\n"; read -r request < "$2"; [[ "$request" == stop ]]',
+                                     "fixture-watcher", watcher_lock, stop_request], stdout=subprocess.PIPE, text=True)
+
+        def stop_fixture_watcher():
+            if watcher.poll() is None:
+                watcher.kill()
+            watcher.communicate(timeout=2)
+
+        self.addCleanup(stop_fixture_watcher)
+        ready, _, _ = select.select([watcher.stdout], [], [], 2)
+        self.assertTrue(ready, "synthetic watcher did not obtain its lock")
+        self.assertEqual(watcher.stdout.readline().strip(), "ready")
+
+        helper = self.root / "verified-stop-binary"
+        helper.write_text('#!/bin/bash\nset -eu\n[[ "$#" == 1 && "$1" == host-watch-stop ]]\n'
+                          '[[ ! -e /proc/self/fd/7 && ! -e /proc/self/fd/8 && ! -e /proc/self/fd/9 ]]\n'
+                          'if flock -n "$IG_CAPTURE_LOCK" true; then exit 2; fi\n'
+                          'printf "verified stop\\n" >> "$IG_FIXTURE_LOG"\n'
+                          f'printf "stop\\n" > {shlex.quote(str(stop_request))}\n'
+                          f'flock -x -w 2 {shlex.quote(str(watcher_lock))} true\n')
+        with tarfile.open(self.current, "w:xz") as archive:
+            archive.add(helper, arcname="usr/local/libexec/impactguard/impactguard")
+        self.current_fixture = self.current.read_bytes()
+
+        result = self.run_activation()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(watcher.wait(timeout=2), 0)
+        self.assertEqual(self.log.read_text().splitlines(), ["verified stop", self.current.name, "start"])
+        self.assertTrue(self.watch.is_file())
+
+    def test_missing_stop_script_and_unusable_archive_helper_preserve_installation(self):
+        self.use_same_version_fixture()
+        self.watch.unlink()
+        watcher_lock = self.runtime / "host-watch.lock"
+        watcher_lock.touch(mode=0o600)
+        with watcher_lock.open("r") as held:
+            fcntl.flock(held.fileno(), fcntl.LOCK_EX)
+            result = self.run_activation()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("could not stop the previous inventory watcher", result.stderr)
+        self.assertFalse(self.log.exists())
+        self.assertTrue((self.records / package_name(version)).is_file())
+
+    def test_missing_stop_script_and_unsafe_watcher_lock_preserve_installation(self):
+        self.use_same_version_fixture()
+        self.watch.unlink()
+        (self.runtime / "host-watch.lock").symlink_to(self.lock)
+        result = self.run_activation()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("inventory watcher lock is unsafe", result.stderr)
+        self.assertFalse(self.log.exists())
 
     def test_failed_same_version_reinstall_restarts_intact_watcher(self):
         self.use_same_version_fixture()

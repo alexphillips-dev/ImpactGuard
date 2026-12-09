@@ -302,6 +302,33 @@ func volumeMountUnresolvedReason(volume storageVolume, target string, mounts []s
 	})
 }
 
+func omittedMountedArraySlot(volumes map[string]storageVolume, mounts []storageMount) bool {
+	for _, mount := range mounts {
+		slot, direct := strings.CutPrefix(mount.point, "/mnt/")
+		if !direct || !unraidDataDisk.MatchString(slot) || mount.uncertain || !localFileSystem(mount.filesystem) {
+			continue
+		}
+		if _, listed := volumes[slot]; listed {
+			continue
+		}
+		partition := arraySlotPartition(slot)
+		sourceMatches := func(mount storageMount) bool {
+			return mount.source == "/dev/"+partition || mount.source == "/dev/mapper/"+partition
+		}
+		// A mount named diskN alone is insufficient. Require the actual
+		// array slot device and verify that the mount is visible.
+		volume := storageVolume{mountPoint: mount.point, filesystem: mount.filesystem}
+		if sourceMatches(mount) && checkVolumeMounts(volume, mount.point, mounts, sourceMatches) == "" {
+			return true
+		}
+	}
+	return false
+}
+
+func arraySlotPartition(slot string) string {
+	return "md" + strings.TrimPrefix(slot, "disk") + "p1"
+}
+
 func checkVolumeMounts(volume storageVolume, target string, mounts []storageMount, matchSource func(storageMount) bool) string {
 	if len(mounts) == 0 {
 		return model.StorageMountTableUnavailable
@@ -360,8 +387,8 @@ func matchesVolumeSource(volume storageVolume, mount storageMount) bool {
 		return source == volume.node.Name
 	}
 	if volume.node.Kind == "disk" {
-		partition := "md" + strings.TrimPrefix(volume.node.Name, "disk") + "p1"
-		if volume.encrypted && volume.filesystem == "xfs" {
+		partition := arraySlotPartition(volume.node.Name)
+		if volume.encrypted && (volume.filesystem == "xfs" || volume.filesystem == "ext4") {
 			return source == "/dev/mapper/"+partition
 		}
 		return source == "/dev/"+partition

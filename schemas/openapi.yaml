@@ -409,7 +409,7 @@ components:
               id: {type: string}
               reason:
                 type: string
-                enum: [already_unavailable, nothing_to_restore, target_removed, prerequisite_unavailable, prerequisite_uncertain, rebuild_not_started, rebuild_storage_unavailable, rebuild_survivability_unverified, replacement_not_pool_member]
+                enum: [already_unavailable, nothing_to_restore, target_removed, prerequisite_unavailable, prerequisite_uncertain, configured_network_missing, host_port_conflict, rebuild_not_started, rebuild_storage_unavailable, rebuild_survivability_unverified, replacement_not_pool_member]
               provenance:
                 type: string
                 enum: [plan, capture, uncertain]

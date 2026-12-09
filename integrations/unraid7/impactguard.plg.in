@@ -219,11 +219,30 @@ before_reinstall=
 if [[ $previous == "$package" ]]; then
     before_reinstall=$(installed_state) || before_reinstall=
 fi
+watcher_lock=$runtime/host-watch.lock
 if [[ -e $watch || -L $watch ]]; then
     if [[ ! -x $watch || -L $watch || $(realpath -- "$watch") != "$watch" ]] || ! "$watch" stop 8>&- 9>&-; then
         printf '%s\n' 'ImpactGuard could not stop the previous inventory watcher.' >&2
         exit 1
     fi
+elif [[ -e $watcher_lock || -L $watcher_lock ]]; then
+    if ! ordinary "$watcher_lock" || [[ $(stat -c '%u:%a:%s:%h' -- "$watcher_lock") != "$EUID:600:0:1" ]]; then
+        printf '%s\n' 'ImpactGuard inventory watcher lock is unsafe.' >&2
+        exit 1
+    fi
+    exec 7<"$watcher_lock"
+    if ! flock -x -n 7; then
+        # The installed stop script is missing. Use the existing shutdown
+        # protocol from the authenticated candidate without replacing files.
+        stop_binary=$stage/watch-stop
+        if ! tar -xOf "$staged_archive" -- usr/local/libexec/impactguard/impactguard > "$stop_binary" ||
+            [[ ! -s $stop_binary ]] || ! chmod 0700 -- "$stop_binary" ||
+            ! "$stop_binary" host-watch-stop 7>&- 8>&- 9>&- || ! flock -x -n 7; then
+            printf '%s\n' 'ImpactGuard could not stop the previous inventory watcher.' >&2
+            exit 1
+        fi
+    fi
+    exec 7>&-
 fi
 watch_attempted=false
 activate() {

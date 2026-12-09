@@ -56,6 +56,7 @@ const {detail} = diagnostics;
 const containerIconURL = root.dataset.apiGateway ? name => apiURL('container-icon', {name}) : null;
 const planner = createPlanner(root, {
   request: (parameters, signal) => fetchJSON(apiURL('planner', parameters), {signal}, 'planner'),
+  storageFenced: snapshotID => fenceStorageEvidence(snapshotID),
   reloadSnapshot: () => loadSnapshot({keepPreviousReport: true}),
   recheckEvidence: root.dataset.apiGateway && root.dataset.csrfToken ? recheckPlannerPath : undefined,
   containerIconURL,
@@ -268,6 +269,20 @@ function storageEvidencePending() {
   return state.storageChanging || state.awaitingStorageStatus;
 }
 
+function fenceStorageEvidence(snapshotID, {preserveReport = false} = {}) {
+  if (!state.facts || !snapshotID || snapshotID !== state.snapshotID
+    || (state.facts.storageEvidenceStale && !state.statusRequest && !state.snapshotRequest)) return;
+  state.storageFenceRevision++;
+  if (state.statusRequest) {
+    state.statusRequest.abort();
+    state.statusRequest = null;
+    state.retryStatusAt = 0;
+  }
+  state.awaitingStorageStatus = true;
+  refreshEvidence({preserveReport});
+  if (!state.storageChanging) void refreshSnapshotStatus(snapshotID);
+}
+
 function refreshEvidence({preserveReport = false} = {}) {
   if (!state.captureFacts) return;
   const facts = currentSnapshotFacts(state.captureFacts, storageEvidencePending());
@@ -394,16 +409,10 @@ async function analyze() {
     if (sameCapture) {
       // A newer assessment may detect a storage transition before the activity
       // poll arrives. Keep the evidence fence when the scenario is cleared.
-      if ((!state.facts.storageEvidenceStale || state.statusRequest || state.snapshotRequest) && Array.isArray(report.coverage)
+      if (Array.isArray(report.coverage)
         && report.coverage.some(source => isStorageEvidenceSource(source?.source)
           && (source.stale === true || source.status === 'unavailable'))) {
-        state.storageFenceRevision++;
-        state.statusRequest?.abort();
-        state.statusRequest = null;
-        state.retryStatusAt = 0;
-        state.awaitingStorageStatus = true;
-        refreshEvidence({preserveReport: true});
-        if (!state.storageChanging) void refreshSnapshotStatus(state.snapshotID);
+        fenceStorageEvidence(state.snapshotID, {preserveReport: true});
       }
       if (captureFreshness === 'stale' || captureFreshness === 'unknown') {
         elements.mode.textContent = captureStateLabel(captureFreshness);

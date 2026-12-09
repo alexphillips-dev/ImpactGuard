@@ -36,7 +36,8 @@ func comparableVMDefinitions(before, after model.Graph) (model.Graph, model.Grap
 			continue
 		}
 		oldView, newView := oldViews[id], newViews[id]
-		if !hasSavedVMRead(old) && !hasSavedVMRead(next) && (oldView == (vmViews{}) || newView == (vmViews{})) {
+		if !hasSavedVMRead(old) && !hasSavedVMRead(next) && !oldView.definitionsIncomplete && !newView.definitionsIncomplete &&
+			(oldView == (vmViews{}) || newView == (vmViews{})) {
 			continue
 		}
 		switch {
@@ -143,10 +144,14 @@ func hasSavedVMRead(node model.Node) bool {
 }
 
 type vmViews struct {
-	saved, current bool
+	saved, current        bool
+	definitionsIncomplete bool
 }
 
 func vmDefinitionViews(g model.Graph, nodes map[string]model.Node) map[string]vmViews {
+	incomplete := slices.ContainsFunc(g.Coverage, func(row model.Coverage) bool {
+		return (row.Source == "libvirt" || row.Source == "libvirt-dependencies") && (row.Stale || row.Status != "complete")
+	})
 	current := make(map[string]bool)
 	saved := make(map[string]bool)
 	for _, edge := range g.Edges {
@@ -166,10 +171,15 @@ func vmDefinitionViews(g model.Graph, nodes map[string]model.Node) map[string]vm
 			views[node.ID] = vmViews{saved: true, current: true}
 		case quality == "partial" || quality == "transient":
 			views[node.ID] = vmViews{current: true}
-		case !current[node.ID] && (state == "shut off" || state == "crashed"):
+		case !current[node.ID] && (!incomplete || saved[node.ID]) && (state == "shut off" || state == "crashed"):
 			views[node.ID] = vmViews{saved: true}
 		case current[node.ID]:
 			views[node.ID] = vmViews{current: true}
+		case incomplete:
+			// A transition can leave only the inactive XML available, even
+			// when dominfo reports a running guest. A state alone does not
+			// prove an empty live device list in such a capture.
+			views[node.ID] = vmViews{definitionsIncomplete: true}
 		case !saved[node.ID]:
 			switch state {
 			case "running", "idle", "paused", "in shutdown", "pmsuspended", "blocked":

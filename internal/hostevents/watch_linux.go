@@ -301,10 +301,14 @@ func mountGeneration(raw []byte) ([32]byte, bool) {
 		if len(parts) != 6 || !strings.HasPrefix(parts[4], "/") {
 			return [32]byte{}, false
 		}
-		if parts[4] == "/" {
+		point := parts[4]
+		if point == "/" {
 			roots++
 		}
-		if parts[4] != "/" && parts[4] != "/mnt" && !strings.HasPrefix(parts[4], "/mnt/") {
+		// Docker's data-root mount can change independently of /mnt.
+		// Include ancestors that can hide it, but exclude container submounts.
+		dockerRoot := point == DockerDataRootMountPoint || strings.HasPrefix(DockerDataRootMountPoint, point+"/")
+		if point != "/" && point != "/mnt" && !strings.HasPrefix(point, "/mnt/") && !dockerRoot {
 			continue
 		}
 		_, _ = io.WriteString(hash, line)

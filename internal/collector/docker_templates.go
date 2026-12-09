@@ -266,6 +266,7 @@ func collectDockerTemplates(ctx context.Context, docker model.Graph, templates [
 	}
 	connections := map[string]map[string]model.Node{}
 	namespaceNames := map[string]string{}
+	inspectAttachments := map[string]bool{}
 	for _, edge := range docker.Edges {
 		target := allInstalled[edge.To]
 		switch {
@@ -274,6 +275,12 @@ func collectDockerTemplates(ctx context.Context, docker model.Graph, templates [
 				connections[edge.From] = map[string]model.Node{}
 			}
 			connections[edge.From][target.ID] = target
+			if dockerComplete && edge.Relation == "attached_to" && edge.Confidence == "observed" &&
+				allInstalled[edge.From].Kind == "container" && target.Attributes["namespace"] == "docker" &&
+				target.Attributes[model.DockerNetworkInventoryAttribute] != "missing" &&
+				slices.ContainsFunc(edge.Evidence, func(e model.Evidence) bool { return e.Source == "docker inspect" }) {
+				inspectAttachments[target.ID] = true
+			}
 		case target.Kind == "container" && edge.Relation == "shares_network_namespace":
 			namespaceNames[edge.From] = target.Name
 		}
@@ -347,7 +354,13 @@ func collectDockerTemplates(ctx context.Context, docker model.Graph, templates [
 		}
 		for _, name := range t.networks {
 			attrs := map[string]string{"namespace": "docker-template"}
-			if resolved, _ := networkIndex.listedReference(name, missingNetworks); resolved != "" && strings.HasPrefix(resolved, name) {
+			resolved, _ := networkIndex.listedReference(name, missingNetworks)
+			if resolved == "" && len(networkIndex.ids) == 0 && dockerNetworkID.MatchString(name) && inspectAttachments["docker-network:"+name] {
+				// A live attachment identifies that exact network object even
+				// when listing failed. It cannot establish a unique prefix.
+				resolved = name
+			}
+			if resolved != "" && strings.HasPrefix(resolved, name) {
 				attrs[model.DockerTemplateNetworkTargetAttribute] = "docker-network:" + resolved
 			}
 			add(model.Node{

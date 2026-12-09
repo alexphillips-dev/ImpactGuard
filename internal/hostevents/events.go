@@ -6,6 +6,9 @@ import (
 	"strings"
 )
 
+// DockerDataRootMountPoint is the Unraid host mount verified by the Docker engine collector.
+const DockerDataRootMountPoint = "/var/lib/docker"
+
 type Event struct {
 	Kind   string
 	Target string

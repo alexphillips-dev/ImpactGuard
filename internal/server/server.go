@@ -63,7 +63,7 @@ func prepareSnapshot(g model.Graph) *snapshot {
 	}
 	captured, _ := time.Parse(time.RFC3339, g.CollectedAt) // Validated above.
 	return &snapshot{
-		graph: g, encoded: append(encoded, '\n'), id: history.ID(encoded),
+		graph: g, encoded: encoded, id: history.ID(encoded),
 		captured: captured,
 	}
 }
@@ -341,7 +341,7 @@ func (s Server) Handler() http.Handler {
 			size := -1
 			if assessment != nil {
 				g = assessment.graph
-				size = len(snap.encoded) - 1
+				size = len(snap.encoded)
 			}
 			now := time.Now()
 			support := diagnostics.Build(g, s.NativeDiagnostics, size, now)

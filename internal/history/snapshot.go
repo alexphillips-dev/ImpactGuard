@@ -35,7 +35,7 @@ func Canonical(g model.Graph) (model.Graph, []byte, error) {
 	return g, encoded, nil
 }
 
-// ID is the identity of the exact normalized JSON, without a response newline.
+// ID is the identity of the exact normalized JSON.
 func ID(canonical []byte) string {
 	digest := sha256.Sum256(canonical)
 	return hex.EncodeToString(digest[:])

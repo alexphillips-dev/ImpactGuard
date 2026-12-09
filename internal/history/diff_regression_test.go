@@ -243,6 +243,38 @@ func TestDiffOmitsIncomparableVMDefinitions(t *testing.T) {
 	}
 }
 
+func TestDiffDoesNotTreatUnknownRunningVMDefinitionAsEmpty(t *testing.T) {
+	build := func(when, quality string, incomplete bool) model.Graph {
+		g := capture(when)
+		g.Origin = "unraid-host"
+		g.Coverage = append(g.Coverage, model.Coverage{Source: "libvirt", Status: "complete", ObservedAt: when})
+		g.Nodes = append(g.Nodes, model.Node{ID: "vm", Kind: "vm", Name: "Fixture guest",
+			Attributes: map[string]string{"state": "running", model.VMSavedDefinitionAttribute: quality}})
+		if incomplete {
+			g.Coverage = append(g.Coverage, model.Coverage{Source: "libvirt-dependencies", Status: "partial", ObservedAt: when})
+		}
+		return g
+	}
+	unknown := build("2026-12-07T10:00:00Z", "", true)
+	knownEmpty := build("2026-12-07T10:00:00Z", "partial", true)
+	captured := build("2026-12-07T11:00:00Z", "complete", false)
+	captured.Nodes = append(captured.Nodes, model.Node{ID: "disk", Kind: "storage_path", Name: "/mnt/fixture/runtime.img"})
+	captured.Edges = append(captured.Edges, model.Edge{From: "vm", To: "disk", Relation: "disk_on", Confidence: "observed",
+		Evidence: []model.Evidence{{Source: model.LibvirtDefinitionSource,
+			Detail: "Local file disk source for vda" + model.VMCurrentDefinitionSuffix, ObservedAt: captured.CollectedAt}}})
+	for _, pair := range [][2]model.Graph{{unknown, captured}, {captured, unknown}} {
+		result := requireDiff(t, pair[0], pair[1])
+		if len(result.Resources) != 0 || len(result.Dependencies) != 0 ||
+			!slices.ContainsFunc(result.Warnings, func(warning string) bool { return strings.Contains(warning, "different VM definitions") }) {
+			t.Fatalf("unknown live definition became a reported change: %+v", result)
+		}
+	}
+	result := requireDiff(t, knownEmpty, captured)
+	if len(result.Dependencies) != 1 || result.Dependencies[0].Change != "added" || result.Dependencies[0].To != "disk" {
+		t.Fatalf("positively empty live definition lost a comparable change: %+v", result)
+	}
+}
+
 func TestDiffUsesCompleteLibvirtForVMRemovalsWithUnrelatedCoverageGap(t *testing.T) {
 	for _, tc := range []struct {
 		name    string

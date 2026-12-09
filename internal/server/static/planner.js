@@ -50,6 +50,8 @@ const blockerReasons = new Map([
   ['target_removed', msg('The plan already removed this component.')],
   ['prerequisite_unavailable', msg('A required component is unavailable at this step.')],
   ['prerequisite_uncertain', msg('A required component may be unavailable at this step.')],
+  ['configured_network_missing', msg('The configured Docker network is unavailable at this step.')],
+  ['host_port_conflict', msg('Another container already publishes the required host port at this step.')],
   ['rebuild_not_started', msg('The plan has no active rebuild for this member.')],
   ['rebuild_storage_unavailable', msg('The pool needs to be available before this rebuild can finish.')],
   ['rebuild_survivability_unverified', msg('The captured topology leaves rebuild survivability unverified.')],
@@ -76,7 +78,7 @@ function establishedPlanBlocker(blocker) {
   return blocker.provenance === 'plan' || (!blocker.provenance && planOrderBlockers.has(blocker.reason));
 }
 
-function suppressStorageClaims(value, storageChanging, aged = false) {
+function suppressStorageClaims(value, storageChanging, aged, currentDockerBlocker) {
   if ((!storageChanging && value.storage_changing !== true)
     || !(storageActions.has(value.action) || value.timeline?.some(entry => storageActions.has(entry.action)))) return value;
   const browserOnly = value.storage_changing !== true;
@@ -93,8 +95,11 @@ function suppressStorageClaims(value, storageChanging, aged = false) {
     if (!storageDependent) return entry;
     const result = withoutProof(entry);
     if (!browserOnly || !storageActions.has(entry.action)) return result;
-    const blockers = entry.blockers?.filter(blocker => establishedPlanBlocker(blocker) || blocker.provenance === 'uncertain');
-    return {...result, status: blockers?.some(establishedPlanBlocker) ? entry.status : 'conditional', rebuild_phase: undefined, blockers};
+    const definiteBlocker = blocker => establishedPlanBlocker(blocker) || currentDockerBlocker(entry, blocker);
+    const blockers = entry.blockers?.filter(blocker => definiteBlocker(blocker) || blocker.provenance === 'uncertain');
+    const explicitPoolOutage = entry.action === 'offline_pool' && entry.status === 'applied';
+    const status = explicitPoolOutage || blockers?.some(definiteBlocker) ? entry.status : 'conditional';
+    return {...result, status, rebuild_phase: undefined, blockers};
   });
   if (value.step !== undefined && !(timeline?.slice(0, value.step + 1).some(entry => storageActions.has(entry.action)))) {
     return {...value, timeline, storage_changing: true};
@@ -125,7 +130,7 @@ function cloneMap(source) {
   return map;
 }
 
-export function createPlanner(root, {request, reloadSnapshot, containerIconURL, detail, recheckEvidence}) {
+export function createPlanner(root, {request, storageFenced, reloadSnapshot, containerIconURL, detail, recheckEvidence}) {
   const workspace = cloneMap(root.querySelector('#map-workspace'));
   const find = id => root.querySelector('#planner-' + id);
   const resourceType = find('kind');
@@ -165,6 +170,7 @@ export function createPlanner(root, {request, reloadSnapshot, containerIconURL, 
   let previousPlans = [];
   let pending;
   let delay;
+  let sourcePreview;
   let displayedPreview;
   let priorCapture;
   let comparisonRequest;
@@ -482,7 +488,17 @@ export function createPlanner(root, {request, reloadSnapshot, containerIconURL, 
   function guardedPreview(value) {
     const captureState = baselineFacts.captureState === 'stale' ? 'stale' : value.capture_freshness ?? baselineFacts.captureState;
     const aged = baselineFacts.storageEvidenceStale || captureState === 'stale' || captureState === 'unknown';
-    return suppressStorageClaims({...value, capture_freshness: captureState}, storageChanging || aged, aged && !storageChanging);
+    const docker = baselineFacts.coverage.filter(source => source.source === 'docker');
+    const dockerCurrent = captureState === 'fresh' && docker.length === 1 && !docker[0].stale
+      && ['complete', 'partial'].includes(docker[0].status) && Number.isFinite(Date.parse(docker[0].observed_at));
+    const currentDockerBlocker = (entry, blocker) => {
+      if (!dockerCurrent || entry.action !== 'start_container' || blocker.provenance !== 'capture') return false;
+      if (blocker.reason === 'configured_network_missing' || blocker.reason === 'host_port_conflict') return true;
+      return blocker.reason === 'prerequisite_unavailable' && baseline.index.connected.get(entry.node)?.some(edge =>
+        edge.from === entry.node && edge.to === blocker.id && edge.relation === 'shares_network_namespace' && edge.confidence === 'observed');
+    };
+    return suppressStorageClaims({...value, capture_freshness: captureState}, storageChanging || aged,
+      aged && !storageChanging, currentDockerBlocker);
   }
 
   function comparisonPDFView(value, position) {
@@ -502,9 +518,10 @@ export function createPlanner(root, {request, reloadSnapshot, containerIconURL, 
     };
     const timeline = preview.timeline?.map((_, i) => comparisonPDFView(preview, i)) ?? [reviewed];
     const through = compareStep.value === 'final' ? maxSteps : Number(compareStep.value);
-    const comparison = !hasNewSnapshot() && !rebasing && comparisonData?.every(value => value.snapshot_id === baseline.id)
-      ? {timelines: comparisonData.map(value => value.timeline.map((_, i) => comparisonPDFView(value, i))),
-        views: comparisonData.map(value => comparisonPDFView(value, through))} : undefined;
+    const compared = !hasNewSnapshot() && !rebasing && comparisonData?.every(value => value.snapshot_id === baseline.id)
+      ? comparisonData.map(guardedPreview) : undefined;
+    const comparison = compared && {timelines: compared.map(value => value.timeline.map((_, i) => comparisonPDFView(value, i))),
+      views: compared.map(value => comparisonPDFView(value, through))};
     const storageForecast = storageAssessments.get(preview.storage_assessment);
     return plannerPDFBrief({
       preview, reviewed, timeline, comparison, evidencePending: pendingEvidence, alias,
@@ -554,7 +571,7 @@ export function createPlanner(root, {request, reloadSnapshot, containerIconURL, 
   function displayComparison() {
     if (!comparisonData) return;
     const through = compareStep.value === 'final' ? maxSteps : Number(compareStep.value);
-    const views = comparisonData.map(value => comparisonView(value, through));
+    const views = comparisonData.map(value => comparisonView(guardedPreview(value), through));
     const cards = views.map(({entry, rows, position}, i) => {
       const card = element('section', undefined, 'planner-compare-card');
       card.append(element('h3', i === 0 ? t('Plan A') : t('Plan B')),
@@ -597,7 +614,7 @@ export function createPlanner(root, {request, reloadSnapshot, containerIconURL, 
         const step = steps.length - 1;
         const {value, snapshotID} = await request(plannerQuery(id, steps, step), controller.signal);
         if (!validPreview(value, snapshotID, id, steps[step], steps, step)) throw new TypeError('Unexpected simulation response.');
-        return guardedPreview(value);
+        return value;
       }));
       if (comparisonRequest !== controller) return;
       if (controller.signal.aborted) throw controller.signal.reason;
@@ -606,6 +623,7 @@ export function createPlanner(root, {request, reloadSnapshot, containerIconURL, 
       const options = Array.from({length: count}, (_, i) => new Option(t('Step {step}', {step: number(i + 1)}), String(i)));
       compareStep.replaceChildren(new Option(t('Final state'), 'final'), ...options);
       compareStatus.textContent = t('Both plans use the same inventory snapshot.');
+      if (results.some(value => value.storage_changing === true)) storageFenced?.(id);
       displayComparison();
     } catch (error) {
       if (comparisonRequest !== controller) return;
@@ -630,9 +648,20 @@ export function createPlanner(root, {request, reloadSnapshot, containerIconURL, 
   });
   compareStep.addEventListener('change', displayComparison);
 
+  function showPreview(value) {
+    const preview = guardedPreview(value);
+    displayedPreview = preview;
+    map.setSimulation({...preview, label: t(operations[preview.action].label)});
+    showCapture(preview.capture_freshness);
+    showSummary(preview);
+    renderTimeline();
+    return preview;
+  }
+
   function startPreview() {
     stopRequest();
     retry.hidden = true;
+    sourcePreview = undefined;
     displayedPreview = undefined;
     renderControls();
     map.setSimulation(null);
@@ -674,17 +703,14 @@ export function createPlanner(root, {request, reloadSnapshot, containerIconURL, 
           detail?.validation('planner', 'invalid_response');
           throw new TypeError('Unexpected simulation response.');
         }
-        const preview = guardedPreview(value);
+        sourcePreview = value;
+        const preview = showPreview(sourcePreview);
         const refreshPlacement = preview.storage_changing && (storageActions.has(action)
           || steps?.slice(0, step + 1).some(item => storageActions.has(item.action)));
-        displayedPreview = preview;
-        map.setSimulation({...preview, label: t(operations[action].label)});
-        showCapture(preview.capture_freshness);
-        showSummary(preview);
-        renderTimeline();
         status.textContent = refreshPlacement ? t('Storage evidence needs rechecking.') : t('Simulation updated.');
         detail?.event(refreshPlacement ? 'planner_preview_storage_recheck' : 'planner_preview_applied');
         publishDiagnostics(refreshPlacement ? 'storage_recheck' : 'ready', preview);
+        if (value.storage_changing === true) storageFenced?.(id);
       } catch (error) {
         if (pending !== controller) return;
         if (error.status === 409) {
@@ -927,23 +953,21 @@ export function createPlanner(root, {request, reloadSnapshot, containerIconURL, 
     if (!map || !baseline) return;
     const facts = currentSnapshotFacts(baseline.facts, storageChanging);
     const changed = snapshotEvidenceChanged(baselineFacts, facts);
+    const justFenced = facts.storageChanging && !baselineFacts.storageChanging;
     baselineFacts = facts;
     scheduleEvidenceCheck();
     if (!changed) return;
     map.setFacts(facts);
     showCapture();
-    if (comparisonData || comparisonRequest) clearComparison();
+    const keepComparison = justFenced && comparisonData?.some(value => value.storage_changing === true);
+    if ((comparisonData || comparisonRequest) && !keepComparison) clearComparison();
     const operation = activeOperation();
     const usesStorage = operation && (storageActions.has(operation.action) || stepsFor().some(step => storageActions.has(step.action)));
-    if (usesStorage && !hasNewSnapshot()) {
+    if (usesStorage && !hasNewSnapshot() && !(justFenced && sourcePreview?.storage_changing === true)) {
       publishDiagnostics(diagnosticStatus, undefined, true);
       startPreview();
-    } else if (usesStorage && displayedPreview && (storageChanging || facts.storageEvidenceStale)) {
-      displayedPreview = guardedPreview(displayedPreview);
-      map.setSimulation({...displayedPreview, label: t(operations[operation.action].label)});
-      showSummary(displayedPreview);
-      renderTimeline();
-      publishDiagnostics(diagnosticStatus, displayedPreview);
+    } else if (usesStorage && sourcePreview) {
+      publishDiagnostics(diagnosticStatus, showPreview(sourcePreview));
     } else {
       publishDiagnostics();
     }

@@ -394,6 +394,8 @@ export function createDiagnostics(root, request, refreshEvidence, storageEvidenc
   let needsReload = true;
   let downloadPending = false;
   let refreshAt = 0;
+  let sourceRefreshAt = Infinity;
+  let previewTimer;
 
   function serverForExport() {
     if (!server || !storageEvidencePending() || server.snapshot.state !== 'available') return server;
@@ -521,6 +523,17 @@ export function createDiagnostics(root, request, refreshEvidence, storageEvidenc
     renderSummary();
     renderDataCoverage();
     updatePreview();
+    schedulePreviewRefresh();
+  }
+
+  function schedulePreviewRefresh() {
+    clearTimeout(previewTimer);
+    if (panel.hidden || !disclosure.open || loading || !Number.isFinite(sourceRefreshAt)) return;
+    previewTimer = setTimeout(() => {
+      if (panel.hidden || !disclosure.open || loading) return;
+      if (Date.now() >= sourceRefreshAt) void load();
+      else schedulePreviewRefresh();
+    }, Math.max(250, sourceRefreshAt - Date.now()));
   }
 
   function record(operation, outcome, milliseconds, httpStatus) {
@@ -534,6 +547,7 @@ export function createDiagnostics(root, request, refreshEvidence, storageEvidenc
 
   async function load() {
     if (loading) return;
+    clearTimeout(previewTimer);
     loading = true;
     needsReload = false;
     reload.disabled = true;
@@ -566,8 +580,10 @@ export function createDiagnostics(root, request, refreshEvidence, storageEvidenc
         : null;
       // Age seconds are rounded down by the server. Reserve that second and
       // include the request time when deciding how long to reuse this band.
-      refreshAt = end === undefined ? requestedAt + 60_000
+      const captureAgeDeadline = end === undefined ? requestedAt + 60_000
         : requestedAt + (Number.isFinite(age) && age >= 0 ? Math.max(0, end - age - 1) * 1000 : 0);
+      sourceRefreshAt = localCoverage ? currentSnapshotFacts(localCoverage, false, requestedAt).nextExpiry : Infinity;
+      refreshAt = Math.min(captureAgeDeadline, sourceRefreshAt - 1000);
     } finally {
       loading = false;
       if (needsReload) {
@@ -595,6 +611,7 @@ export function createDiagnostics(root, request, refreshEvidence, storageEvidenc
   reload.addEventListener('click', load);
   disclosure.addEventListener('toggle', () => {
     if (disclosure.open && !loading && Date.now() >= refreshAt) void load();
+    else schedulePreviewRefresh();
   });
   download.addEventListener('click', () => {
     refreshEvidence();

@@ -42,7 +42,7 @@ func nativeReadCommand(ctx context.Context, source string) *exec.Cmd {
 type providerOutput struct{ data bytes.Buffer }
 
 func (out *providerOutput) Write(data []byte) (int, error) {
-	if len(data) > graph.MaxBytes+1-out.data.Len() {
+	if len(data) > graph.MaxBytes-out.data.Len() {
 		return 0, errNativeRead
 	}
 	return out.data.Write(data)
@@ -137,7 +137,16 @@ func hostReadProvider(args []string) error {
 	if source == "unraid-api" && g.SchemaVersion == "" {
 		return json.NewEncoder(os.Stdout).Encode(nil)
 	}
-	return json.NewEncoder(os.Stdout).Encode(g)
+	return writeNativeGraph(os.Stdout, g)
+}
+
+func writeNativeGraph(out io.Writer, g model.Graph) error {
+	raw, err := graph.MarshalNormalized(g)
+	if err != nil {
+		return err
+	}
+	_, err = out.Write(raw)
+	return err
 }
 
 func readProviderInput(source string, input io.Reader) (providerInput, error) {

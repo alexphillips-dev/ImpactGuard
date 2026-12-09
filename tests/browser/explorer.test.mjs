@@ -513,6 +513,7 @@ test('same-capture activity and elapsed time invalidate evidence throughout the 
     nodes: [first, path], edges: [mount], coverage: sources};
   const streams = new Set();
   let moving = false;
+  let plannerReportsFence = false;
   let expired = false;
   let reportedAge = 0;
   let statusMode = 'current';
@@ -580,6 +581,7 @@ test('same-capture activity and elapsed time invalidate evidence throughout the 
         // Deliberately deliver previously verified data if the browser asks
         // while activity or age makes the pinned proof unusable.
         return json(response, {snapshot_id: id, action: 'offline_pool', capture_freshness: 'fresh',
+          storage_changing: plannerReportsFence && moving,
           report: {selected: first, coverage_state: 'complete', impacts: []},
           components: [{id: path.id, state: 'partial'}], relationships: [{...mount, state: 'partial'}],
           storage_verification: [{path_id: path.id, observed_at: capturedAt, files_on_pool: 3,
@@ -632,6 +634,19 @@ test('same-capture activity and elapsed time invalidate evidence throughout the 
   await click('[data-planner-action="offline_pool"]');
   await until(planProof, 'Planner did not show verified file impact before storage activity');
   const initialGraphReads = graphReads;
+  await click('#planner-reset');
+  plannerReportsFence = moving = true;
+  await click('[data-planner-action="offline_pool"]');
+  await until(async () => (await text('#planner-status')).includes('needs rechecking'), 'Planner did not receive its native storage fence');
+  assert.equal(await planProof(), false);
+  await click('#explorer-tab');
+  assert.equal(await mapProof(), false, 'A same-capture Planner warning must also fence the Map before an activity poll');
+  assert.equal(graphReads, initialGraphReads);
+  plannerReportsFence = moving = false;
+  await evaluate(`Date.now = () => ${clock + 8_000}`);
+  signal();
+  await until(mapProof, 'Matching positive status did not reverse the Planner-reported fence');
+  await until(planProof, 'Planner did not recover after matching storage status');
   await click('#explorer-tab');
   moving = true;
   await click('#run');
@@ -671,12 +686,12 @@ test('same-capture activity and elapsed time invalidate evidence throughout the 
   await until(() => statusFailures === 1, 'The fixture did not return the temporary status failure');
   assert.equal(await mapProof(), false, 'A failed status read cannot restore physical proof');
   statusMode = 'transient-stale';
-  await evaluate(`Date.now = () => ${clock + 10_000}`);
+  await evaluate(`Date.now = () => ${clock + 20_000}`);
   signal();
   await until(() => transientStaleStatusReads === 1, 'The idle status did not recheck the temporary storage fence');
   assert.equal(await mapProof(), false, 'A matching response that still fences storage cannot restore physical proof');
   statusMode = 'held-positive';
-  await evaluate(`Date.now = () => ${clock + 20_000}`);
+  await evaluate(`Date.now = () => ${clock + 30_000}`);
   signal();
   await until(() => releasePositiveStatus, 'The older positive status did not begin');
   moving = true;
@@ -685,7 +700,7 @@ test('same-capture activity and elapsed time invalidate evidence throughout the 
   releasePositiveStatus();
   assert.equal(await mapProof(), false, 'An older positive status cannot undo a newer adverse response');
   moving = false;
-  await evaluate(`Date.now = () => ${clock + 30_000}`);
+  await evaluate(`Date.now = () => ${clock + 40_000}`);
   signal();
   await until(mapProof, 'The matching status did not restore current storage proof');
   await until(planProof, 'The pinned preview did not recover its proof');
@@ -742,7 +757,9 @@ test('Planner edits and compares ordered synthetic plans on a pinned snapshot', 
       case '/api/v1/graph':
         return json(response, {...graph, snapshot_id: snapshot}, 200, headers);
       case '/api/v1/status':
-        return json(response, {snapshot_id: snapshot, coverage, capture_freshness: 'fresh', collected_at: capture}, 200, headers);
+        return json(response, {snapshot_id: snapshot,
+          coverage: coverage.map(row => ({...row, stale: row.stale || staleStorageProof && row.source === 'storage-path-resolution'})),
+          storage_changing: staleStorageProof, capture_freshness: 'fresh', collected_at: capture}, 200, headers);
       case '/api/v1/impact':
         return json(response, {snapshot_id: snapshot, selected: pool, impacts: []}, 200, headers);
       case '/api/v1/planner': {
@@ -907,7 +924,12 @@ test('Planner edits and compares ordered synthetic plans on a pinned snapshot', 
   await choose('#planner-compare-step', '1');
   assert.doesNotMatch(await read('#planner-compare-results'), /Verified file impact|Verified access retained/);
   staleStorageProof = false;
-  await click('#planner-reset');
+  const beforeReload = await evaluate('performance.timeOrigin');
+  await cdp('Page.reload');
+  await until(async () => await evaluate('performance.timeOrigin') !== beforeReload && (await read('#node-count')) === '5',
+    'Fresh standalone capture did not reload');
+  await click('#planner-tab');
+  await click('#planner-map-mode [data-map-mode="diagram"]');
   await choose('#planner-target', detached.id);
   await add('stop_container');
   await choose('#planner-target', pool.id);
@@ -930,6 +952,10 @@ test('Planner edits and compares ordered synthetic plans on a pinned snapshot', 
   await add('start_container');
   const definiteBlocker = /Step 5.*Blocked.*The plan already removed this component/s;
   assert.match(await read('#planner-summary'), definiteBlocker);
+  await choose('#planner-target', pool.id);
+  await add('offline_pool');
+  const explicitOutage = /Step 6.*Take pool offline.*Previewed/s;
+  assert.match(await read('#planner-summary'), explicitOutage);
   await evaluate(`{
     const futureTime = Date.now() + 960_000;
     Date.now = () => futureTime;
@@ -937,11 +963,132 @@ test('Planner edits and compares ordered synthetic plans on a pinned snapshot', 
   }`);
   await until(async () => (await read('#planner-status')).includes('Storage evidence needs rechecking'),
     'The age fence did not recheck the plan');
-  assert.match(await read('#planner-summary'), definiteBlocker, 'Age must preserve a blocker established by plan order');
+  assert.match(await read('#planner-summary'), explicitOutage, 'Aging storage evidence must preserve an explicit pool outage');
   assert.match(await read('[data-planner-step="4"]'), /Blocked/);
   assert.match(await read('[data-planner-step="2"]'), /Blocked/);
+  await click('[data-planner-step="4"]');
+  await until(async () => definiteBlocker.test(await read('#planner-summary')), 'Age erased a blocker established by plan order');
   await click('[data-planner-step="2"]');
   await until(async () => providerBlocker.test(await read('#planner-summary')), 'Age erased a blocker established by a planned prerequisite outage');
+  assert.deepEqual(runtimeErrors, []);
+});
+
+test('Pinned Planner keeps fresh Docker blockers and restores guarded storage evidence', async t => {
+  const originalID = 'a'.repeat(64);
+  const newerID = 'b'.repeat(64);
+  const capturedAt = new Date().toISOString();
+  const client = {id: 'container:namespace-client', kind: 'container', name: 'Fixture Client', attributes: {state: 'running'}};
+  const provider = {id: 'container:namespace-provider', kind: 'container', name: 'Fixture Namespace', attributes: {state: 'exited'}};
+  const path = {id: 'path:namespace-config', kind: 'storage_path', name: '/mnt/cache/fixture-config',
+    attributes: {storage_resolution: 'missing'}};
+  const sourceRows = ['docker', 'unraid-storage', 'storage-path-resolution']
+    .map(source => ({source, status: 'complete', observed_at: capturedAt}));
+  const graph = {...initialGraph, origin: 'unraid-host', collected_at: capturedAt, nodes: [client, provider, path],
+    edges: [{...edge, from: client.id, to: provider.id, relation: 'shares_network_namespace'},
+      {...edge, from: client.id, to: path.id, relation: 'mounts'}], coverage: sourceRows};
+  let activeID = originalID;
+  let moving = false;
+  let plannerReads = 0;
+  let statusReads = 0;
+  const streams = new Set();
+  const signal = () => { for (const stream of streams) stream.write('data: ready\n\n'); };
+  const html = nativePage(await readFile(new URL('index.html', assets), 'utf8'))
+    .replace('data-activity-enabled=""', 'data-activity-enabled="true"')
+    .replace('data-refresh-events=""', 'data-refresh-events="/sub/impactguard-capture"');
+  const server = createServer(async (request, response) => {
+    const {pathname, searchParams} = new URL(request.url, 'http://localhost');
+    if (await serveBrowserAsset(pathname, response)) return;
+    if (pathname === '/') return response.end(html);
+    if (pathname === '/sub/impactguard-capture') {
+      response.writeHead(200, {'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache'});
+      response.write(': connected\n\n');
+      streams.add(response);
+      response.on('close', () => streams.delete(response));
+      return;
+    }
+    const headers = {'X-ImpactGuard-Snapshot-ID': activeID};
+    switch (searchParams.get('route')) {
+      case 'refresh': return json(response, {status: 'ok'});
+      case 'activity': return json(response, {snapshot_id: activeID, mover: moving ? 'active' : 'idle', pending_storage: moving});
+      case 'graph': return json(response, {...graph, snapshot_id: activeID,
+        nodes: activeID === originalID ? graph.nodes : [...graph.nodes, first]}, 200, headers);
+      case 'status':
+        statusReads++;
+        return json(response, {snapshot_id: activeID, collected_at: capturedAt, age_seconds: 0,
+          capture_freshness: 'fresh', freshness: moving ? 'stale' : 'fresh', storage_changing: moving,
+          coverage: sourceRows.map(row => ({...row, stale: moving && row.source !== 'docker'}))}, 200, headers);
+      case 'impact': {
+        const selected = [...graph.nodes, first].find(node => node.id === searchParams.get('node'));
+        return json(response, {snapshot_id: activeID, selected, scenario: searchParams.get('scenario'),
+          capture_freshness: 'fresh', risk: 'low', impacts: []}, 200, headers);
+      }
+      case 'planner': {
+        plannerReads++;
+        if (searchParams.get('snapshot') !== activeID) return json(response, {code: 'snapshot_changed'}, 409, headers);
+        const encoded = searchParams.get('steps');
+        const steps = encoded ? JSON.parse(encoded) : [{node: searchParams.get('node'), action: searchParams.get('action')}];
+        const position = Number(searchParams.get('step'));
+        const timeline = steps.map(item => ({
+          ...item, components: [{id: client.id, state: 'unavailable'}],
+          status: item.action === 'start_container' ? 'blocked' : 'applied',
+          ...(item.action === 'start_container' ? {blockers: [
+            {id: provider.id, provenance: 'capture', reason: 'prerequisite_unavailable'},
+            {id: path.id, provenance: 'capture', reason: 'prerequisite_unavailable'},
+          ]} : {}),
+        }));
+        return json(response, {snapshot_id: activeID, action: timeline[position].action, capture_freshness: 'fresh',
+          storage_changing: moving, report: {selected: client, coverage_state: moving ? 'partial' : 'complete', impacts: []},
+          components: timeline[position].components, relationships: [], ...(encoded ? {timeline, step: position} : {})}, 200, headers);
+      }
+      default: return response.writeHead(404).end();
+    }
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => { server.close(); server.closeAllConnections(); });
+  const {cdp, evaluate, runtimeErrors} = await launchBrowser(t);
+  const query = selector => `document.querySelector(${JSON.stringify(selector)})`;
+  const read = selector => evaluate(`${query(selector)}.textContent`);
+  const click = selector => evaluate(`${query(selector)}.click()`);
+  const ready = () => until(async () => (await read('#planner-status')) === 'Simulation updated.', 'Planner preview was not ready');
+  const add = async action => {
+    await click(`[data-planner-action="${action}"]`);
+    await ready();
+    await click('#planner-add-step');
+    await ready();
+  };
+  await cdp('Page.navigate', {url: `http://127.0.0.1:${server.address().port}/`});
+  await until(async () => streams.size && (await read('#node-count')) === '3' && (await read('#refresh')) === 'Refresh', 'Initial graph did not load');
+  await click('#planner-tab');
+  await evaluate(`{
+     const target = ${query('#planner-target')};
+     target.value = ${JSON.stringify(client.id)};
+     target.dispatchEvent(new Event('change', {bubbles: true}));
+  }`);
+  await add('stop_container');
+  await add('start_container');
+  const blocked = /Step 2.*Blocked.*Fixture Namespace.*A required component is unavailable/s;
+  assert.match(await read('#planner-summary'), blocked);
+  assert.match(await read('#planner-summary'), /fixture-config/);
+  activeID = newerID;
+  signal();
+  await until(async () => (await read('#node-count')) === '4' && (await read('#planner-status')).includes('A newer snapshot'),
+    'A newer capture did not leave the plan pinned');
+  assert.match(await read('#planner-summary'), blocked, 'A newer capture alone preserves the earlier preview');
+  const requestsBefore = plannerReads;
+  moving = true;
+  signal();
+  await until(async () => (await read('#native-activity-status')).includes('Mover is active'), 'Storage-only activity did not load');
+  assert.match(await read('#planner-summary'), blocked, 'Mover must preserve the fresh captured Docker blocker');
+  assert.doesNotMatch(await read('#planner-summary'), /fixture-config/, 'Mover must withhold the captured storage blocker');
+  assert.equal(plannerReads, requestsBefore, 'The pinned plan should be kept without a new API preview');
+  const readsBefore = statusReads;
+  moving = false;
+  signal();
+  await until(() => statusReads > readsBefore, 'Storage recovery did not fetch its newer capture status');
+  await until(async () => /fixture-config/.test(await read('#planner-summary')), 'Storage recovery must restore the pinned assessment from its original preview');
+  assert.match(await read('#planner-summary'), blocked);
+  assert.equal(plannerReads, requestsBefore);
   assert.deepEqual(runtimeErrors, []);
 });
 
@@ -1773,6 +1920,7 @@ test('Diagnostics keeps coverage, counts and age on one capture across a publica
   let active = views[0];
   let statusReads = 0;
   let diagnosticsReads = 0;
+  let sourceExpired = false;
   const html = nativePage(await readFile(new URL('index.html', assets), 'utf8'));
   const server = createServer(async (request, response) => {
     const {pathname, searchParams} = new URL(request.url, 'http://localhost');
@@ -1795,12 +1943,19 @@ test('Diagnostics keeps coverage, counts and age on one capture across a publica
         const opened = active;
         active = views[1];
         diagnosticsReads++;
+        if (opened.id === nextID) coverage.push({source: 'storage-path-resolution', status: 'complete',
+          observed_at: new Date(openedAt - 897_000).toISOString(), stale: sourceExpired});
         return json(response, {support: {...diagnosticSummary,
-          snapshot: {...diagnosticSummary.snapshot, freshness: 'fresh',
-            coverage_state: opened.status, age: 'under_1m'},
+          snapshot: {...diagnosticSummary.snapshot, freshness: sourceExpired ? 'stale' : 'fresh',
+            coverage_state: sourceExpired ? 'partial' : opened.status, age: 'under_1m'},
           coverage: coverage.map(row => ({...row, age: 'under_1m', count: opened.nodes})),
           inventory: {...diagnosticSummary.inventory, node_count: opened.nodes},
-        }, collected_at: opened.collectedAt, age_seconds: opened.age, coverage, snapshot_id: opened.id});
+          inventory_detail: {...diagnosticSummary.inventory_detail,
+            storage_paths: {file_checks: sourceExpired ? {stale: 1} : {complete: 1},
+              ...(!sourceExpired ? {file_placements: {unique_on_pools: 'one', unique_elsewhere: 'none',
+                multiple: 'none', unverified: 'none'}} : {})},
+          },
+        }, collected_at: opened.collectedAt, age_seconds: sourceExpired ? 5 : opened.age, coverage, snapshot_id: opened.id});
       }
       default: return response.writeHead(404).end();
     }
@@ -1833,11 +1988,103 @@ test('Diagnostics keeps coverage, counts and age on one capture across a publica
   assert.match(await read('#coverage-list'), /Dockercomplete/);
   assert.match(await read('#diagnostic-inventory'), /Components3/);
   assert.equal((await preview()).server.inventory.node_count, 3);
+  assert.ok((await preview()).server.inventory_detail.storage_paths.file_placements);
+  await evaluate(`{
+    const createObjectURL = URL.createObjectURL;
+    URL.createObjectURL = function (blob) {
+      if (blob.type === 'application/json') window.fixtureSupportDownload = blob;
+      return createObjectURL.call(this, blob);
+    };
+    const future = Date.now() + 5_000;
+    Date.now = () => future;
+  }`);
+  sourceExpired = true;
+  await click('#diagnostic-download');
+  await until(() => evaluate('Boolean(window.fixtureSupportDownload)'), 'The support file did not download after rechecking its source');
+  assert.equal(diagnosticsReads, 3, 'Source expiry must revalidate before the still-fresh capture expires');
+  assert.equal(statusReads, initialStatusReads, 'Source expiry must still use the paired Diagnostic response');
+  const downloaded = await evaluate('window.fixtureSupportDownload.text()');
+  assert.equal(downloaded, await read('#diagnostic-preview'));
+  const currentSupport = JSON.parse(downloaded).server;
+  assert.ok(currentSupport.coverage.find(row => row.source === 'storage-path-resolution').stale);
+  assert.equal(currentSupport.inventory_detail.storage_paths.file_placements, undefined);
   const text = await read('#diagnostic-preview');
   for (const view of views) {
     assert.ok(!text.includes(view.id));
     assert.ok(!text.includes(view.collectedAt));
   }
+  assert.deepEqual(runtimeErrors, []);
+});
+
+test('An open Diagnostics preview rechecks paired evidence and downloads anonymous fallback if revalidation fails', async t => {
+  const appID = 'a'.repeat(64);
+  const captureTime = Date.now();
+  const capturedAt = new Date(captureTime).toISOString();
+  const observedAt = new Date(captureTime - 897_000).toISOString();
+  const appCoverage = [{source: 'docker', status: 'complete', observed_at: capturedAt}];
+  let diagnoseReads = 0;
+  const html = nativePage(await readFile(new URL('index.html', assets), 'utf8'));
+  const server = createServer(async (request, response) => {
+    const {pathname, searchParams} = new URL(request.url, 'http://localhost');
+    if (await serveBrowserAsset(pathname, response)) return;
+    if (pathname === '/') return response.end(html);
+    const headers = {'X-ImpactGuard-Snapshot-ID': appID};
+    switch (searchParams.get('route')) {
+      case 'refresh': return json(response, {status: 'ok'});
+      case 'graph': return json(response, {...initialGraph, origin: 'unraid-host', snapshot_id: appID,
+        collected_at: capturedAt, coverage: appCoverage}, 200, headers);
+      case 'status': return json(response, {snapshot_id: appID, collected_at: capturedAt, age_seconds: 0,
+        capture_freshness: 'fresh', coverage: appCoverage}, 200, headers);
+      case 'impact': return json(response, {selected: first, snapshot_id: appID, scenario: 'failure',
+        capture_freshness: 'fresh', risk: 'low', impacts: []}, 200, headers);
+      case 'diagnostics': {
+        diagnoseReads++;
+        if (diagnoseReads > 1) return json(response, {}, 503);
+        const storageCoverage = [{source: 'storage-path-resolution', status: 'complete', observed_at: observedAt}];
+        return json(response, {support: {...diagnosticSummary, snapshot: {...diagnosticSummary.snapshot,
+          freshness: 'fresh', capture_freshness: 'fresh', coverage_state: 'complete', age: 'under_1m'},
+          inventory_detail: {...diagnosticSummary.inventory_detail, storage_paths: {
+            file_checks: {complete: 1}, file_placements: {unique_on_pools: 'one', unique_elsewhere: 'none',
+              multiple: 'none', unverified: 'none'},
+          }},
+          coverage: storageCoverage.map(row => ({...row, age: '1m_to_15m', count: 1})),
+        }, coverage: storageCoverage, collected_at: capturedAt, age_seconds: 0});
+      }
+      default: return response.writeHead(404).end();
+    }
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => { server.close(); server.closeAllConnections(); });
+  const {cdp, evaluate, runtimeErrors} = await launchBrowser(t);
+  const read = selector => evaluate(`document.querySelector(${JSON.stringify(selector)}).textContent`);
+  const click = selector => evaluate(`document.querySelector(${JSON.stringify(selector)}).click()`);
+  const preview = async () => JSON.parse(await read('#diagnostic-preview'));
+  await cdp('Page.navigate', {url: `http://127.0.0.1:${server.address().port}/`});
+  await until(async () => (await read('#node-count')) === '2' && (await read('#refresh')) === 'Refresh', 'Initial capture failed');
+  await click('#diagnostics-tab');
+  await until(async () => (await read('#diagnostic-status')).includes('ready'), 'Initial support file failed');
+  assert.match(await read('#snapshot-freshness'), /Fresh capture · Complete coverage/);
+  assert.equal((await preview()).server.coverage[0].stale, false);
+  assert.ok((await preview()).server.inventory_detail.storage_paths.file_placements);
+  await evaluate(`{
+    const original = URL.createObjectURL;
+    URL.createObjectURL = function (blob) {
+      if (blob.type === 'application/json') window.fixtureDownload = blob;
+      return original.call(this, blob);
+    };
+  }`);
+  await click('#diagnostic-file summary');
+  await until(async () => diagnoseReads === 2 && (await read('#diagnostic-status')).includes('Server diagnostics are unavailable'),
+    'The open preview did not recheck its independently expiring source');
+  const fallback = await read('#diagnostic-preview');
+  assert.equal((await preview()).server, null);
+  assert.match(fallback, /server_diagnostics_unavailable/);
+  assert.doesNotMatch(fallback, /file_placements|file_checks|snapshot_id/);
+  assert.ok(!fallback.includes(capturedAt) && !fallback.includes(observedAt));
+  await click('#diagnostic-download');
+  assert.equal(await evaluate('window.fixtureDownload.text()'), fallback);
+  assert.equal(diagnoseReads, 2, 'Fallback download must not silently serve or refetch the expired report');
   assert.deepEqual(runtimeErrors, []);
 });
 

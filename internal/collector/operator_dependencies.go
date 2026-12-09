@@ -118,7 +118,7 @@ func collectOperatorDependencies(ctx context.Context, docker model.Graph, now ti
 		caddyUnreadable = err != nil || !valid
 		if !caddyUnreadable {
 			from := names[caddy.Container]
-			targets, unresolved := matchCaddyUpstreams(docker, from, hosts, names)
+			targets, unresolved := matchCaddyUpstreams(docker, from, hosts)
 			caddyUnmatched = unsupported || unresolved
 			for _, to := range targets {
 				add(from, to, "routes_to", "Caddy route configuration", "An explicit Caddy upstream matches a named container on the same Docker network.")

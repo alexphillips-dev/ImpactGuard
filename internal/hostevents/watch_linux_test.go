@@ -78,6 +78,35 @@ func TestMountGenerationTracksOnlyHostStorageMounts(t *testing.T) {
 	}
 }
 
+func TestMountGenerationTracksDockerDataRootWithoutContainerMountChurn(t *testing.T) {
+	const roots = "20 1 0:1 / / rw - rootfs rootfs rw\n" +
+		"21 20 8:1 / /mnt/cache_a rw - xfs /dev/sda1 rw\n" +
+		"22 20 8:2 / /mnt/cache_b rw - xfs /dev/sdb2 rw\n"
+	const dataRoot = "23 20 8:1 /system/docker /var/lib/docker rw - xfs /dev/sda1 rw\n"
+	const changedRoot = "24 20 8:2 /system/docker /var/lib/docker rw - xfs /dev/sdb2 rw\n"
+	baseline, ok := mountGeneration([]byte(roots + dataRoot))
+	if !ok {
+		t.Fatal("fixture mount records were rejected")
+	}
+	for _, tc := range []struct {
+		name, mounts string
+		changed      bool
+	}{
+		{"data root changed pools", roots + changedRoot, true},
+		{"data root unmounted", roots, true},
+		{"ancestor covers the data root", roots + dataRoot + "25 20 0:9 / /var/lib rw - tmpfs tmpfs rw\n", true},
+		{"container layer mounted", roots + dataRoot + "25 23 0:9 / /var/lib/docker/overlay2/fixture/merged rw - overlay overlay rw\n", false},
+		{"unrelated sibling mounted", roots + dataRoot + "25 20 0:9 / /var/lib/docker-backup rw - tmpfs tmpfs rw\n", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			current, ok := mountGeneration([]byte(tc.mounts))
+			if !ok || (current != baseline) != tc.changed {
+				t.Fatalf("valid mount generation = %t, changed = %t, want changed = %t", ok, current != baseline, tc.changed)
+			}
+		})
+	}
+}
+
 func TestRecoveredConfigDirectoryCausesOneReconciliation(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "late-config")
 	ctx, cancel := context.WithCancel(context.Background())

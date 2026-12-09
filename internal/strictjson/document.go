@@ -7,16 +7,20 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strconv"
 	"unicode/utf8"
 )
 
-// Check rejects duplicate keys, nulls, and field names that could be folded
+// Check rejects unpaired Unicode surrogates, duplicate keys, nulls, and field names that could be folded
 // by encoding/json to a different spelling of a typed field. The typed decoder
 // still decides which fields and types the document supports. Set freeField to
 // the name of an open key map (such as node attributes), or use an empty name.
 func Check(raw []byte, freeField string) error {
 	if !utf8.Valid(raw) {
 		return errors.New("document must be UTF-8")
+	}
+	if err := checkUnicodeEscapes(raw); err != nil {
+		return err
 	}
 	tokens := json.NewDecoder(bytes.NewReader(raw))
 	tokens.UseNumber()
@@ -27,6 +31,43 @@ func Check(raw []byte, freeField string) error {
 		return errors.New("unexpected data after document")
 	}
 	return nil
+}
+
+func checkUnicodeEscapes(raw []byte) error {
+	// encoding/json silently replaces unpaired surrogates with U+FFFD.
+	// Skip escaped backslashes so only actual Unicode escapes are checked.
+	for {
+		i := bytes.IndexByte(raw, '\\')
+		if i < 0 || i+1 == len(raw) {
+			return nil
+		}
+		raw = raw[i+1:]
+		if raw[0] != 'u' {
+			raw = raw[1:]
+			continue
+		}
+		if len(raw) < 5 {
+			return errors.New("invalid Unicode escape")
+		}
+		unit, err := strconv.ParseUint(string(raw[1:5]), 16, 16)
+		if err != nil {
+			return errors.New("invalid Unicode escape")
+		}
+		raw = raw[5:]
+		if unit >= 0xdc00 && unit <= 0xdfff {
+			return errors.New("unpaired Unicode surrogate")
+		}
+		if unit >= 0xd800 && unit <= 0xdbff {
+			if len(raw) < 6 || raw[0] != '\\' || raw[1] != 'u' {
+				return errors.New("unpaired Unicode surrogate")
+			}
+			next, err := strconv.ParseUint(string(raw[2:6]), 16, 16)
+			if err != nil || next < 0xdc00 || next > 0xdfff {
+				return errors.New("unpaired Unicode surrogate")
+			}
+			raw = raw[6:]
+		}
+	}
 }
 
 func checkValue(d *json.Decoder, depth int, freeField string, freeKeys bool) error {

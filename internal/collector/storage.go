@@ -161,6 +161,10 @@ func collectStorageWithPathRecheck(ctx context.Context, paths []model.Node, prio
 			disksWarning = "partial"
 		}
 	}
+	mounts, mountReason := readMountTable(ctx, read)
+	if disksWarning == "" && omittedMountedArraySlot(volumes, mounts) {
+		disksWarning = "partial"
+	}
 	diskCoverage := stateCoverage("unraid-storage", "Unraid disk and pool inventory", disksWarning)
 	if disksWarning == "unavailable" {
 		diskCoverage.Reason = "storage_inventory_unavailable"
@@ -189,7 +193,6 @@ func collectStorageWithPathRecheck(ctx context.Context, paths []model.Node, prio
 	}
 	g.Coverage = append(g.Coverage, stateCoverage("unraid-shares", "Unraid share inventory and configured storage policy", sharesWarning))
 
-	mounts, mountReason := readMountTable(ctx, read)
 	if disksWarning == "" {
 		verifyEncryptedBtrfsPools(ctx, volumes, disks, mounts, health)
 	}

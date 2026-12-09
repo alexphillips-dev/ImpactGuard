@@ -11,6 +11,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/alexphillips-dev/ImpactGuard/internal/hostevents"
 	"github.com/alexphillips-dev/ImpactGuard/internal/model"
 )
 
@@ -18,7 +19,7 @@ const (
 	dockerEngineSource       = "docker-engine"
 	dockerEngineID           = "service:docker-engine"
 	dockerEngineConfigFile   = "/boot/config/docker.cfg"
-	dockerEngineMountPoint   = "/var/lib/docker"
+	dockerEngineMountPoint   = hostevents.DockerDataRootMountPoint
 	dockerEngineConfigLimit  = 64 << 10
 	dockerEngineBackingLimit = 8192
 )

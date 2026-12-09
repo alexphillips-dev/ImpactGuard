@@ -12,6 +12,8 @@ import (
 
 	"github.com/alexphillips-dev/ImpactGuard/internal/analysis"
 	"github.com/alexphillips-dev/ImpactGuard/internal/diagnostics"
+	"github.com/alexphillips-dev/ImpactGuard/internal/graph"
+	"github.com/alexphillips-dev/ImpactGuard/internal/history"
 	"github.com/alexphillips-dev/ImpactGuard/internal/model"
 )
 
@@ -53,6 +55,27 @@ func decodeResponse(t *testing.T, w *httptest.ResponseRecorder, value any) {
 	t.Helper()
 	if err := json.Unmarshal(w.Body.Bytes(), value); err != nil {
 		t.Fatalf("decode response: %v: %s", err, w.Body.String())
+	}
+}
+
+func TestGraphResponseRoundTripsAtImportLimit(t *testing.T) {
+	g := testGraph()
+	_, base, err := history.Canonical(g)
+	if err != nil {
+		t.Fatal(err)
+	}
+	g.Nodes[0].Name += strings.Repeat("a", graph.MaxBytes-len(base))
+	h := Server{Graph: g}.Handler()
+	response := request(t, h, http.MethodGet, "/api/v1/graph", http.StatusOK)
+	if size := response.Body.Len(); size != graph.MaxBytes {
+		t.Fatalf("response is %d bytes, want %d", size, graph.MaxBytes)
+	}
+	if decoded, err := graph.Decode(response.Body); err != nil || decoded.Nodes[1].Name != g.Nodes[0].Name {
+		t.Fatalf("cannot import exact-limit graph response: %v", err)
+	}
+	_, canonical, err := history.Canonical(g)
+	if err != nil || response.Header().Get(snapshotHeader) != history.ID(canonical) {
+		t.Fatalf("graph response changed canonical identity: %v", err)
 	}
 }
 

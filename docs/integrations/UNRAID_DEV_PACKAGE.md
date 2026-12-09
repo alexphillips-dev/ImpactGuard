@@ -80,6 +80,8 @@ For signing-key rotation, enroll the independently approved new key as `release-
 
 Remove ImpactGuard through the Plugins page. Removal uses the exact installed Slackware package record and clears owned cache and runtime files. Operator-enrolled release keys, notification configuration, and unrelated files survive. If the package record conflicts with the registered manifest, restore the manifest for the installed version before retrying. Removal stops before cleanup if the record is missing while installed files or an active watcher remain, or if the watcher is still running and its shutdown script is unavailable. Reinstall the matching verified package and retry removal. A capture in progress may briefly delay removal.
 
+When repairing the same version, use a separate verified copy of `impactguard.plg` in a private directory. From that directory run `plugin install "$PWD/impactguard.plg" forced`. The native plugin manager requires the separate path and the `forced` argument for this reinstall. Once the reinstall completes, retry removal from the Plugins page. [Unraid 7.4.1 reinstall handling](https://github.com/unraid/webgui/blob/7.4.1/emhttp/plugins/dynamix.plugin.manager/scripts/plugin#L692-L735)
+
 ## Runtime behavior
 
 On every supported version, manual refresh runs in ImpactGuard and displays the capture outcome in the workspace. An open workspace can wake from a native Nchan hint and fetch updated status through the authenticated bridge. The Dashboard offers an ImpactGuard tile in its content manager that displays counts and collector coverage from the saved capture.

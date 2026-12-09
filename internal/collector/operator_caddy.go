@@ -85,12 +85,13 @@ func parseCaddyUpstreams(data []byte) (hosts map[string]bool, unsupported, valid
 					}
 					for _, upstream := range item.Upstreams {
 						host, port, err := net.SplitHostPort(upstream.Dial)
+						host = strings.TrimSuffix(host, ".")
 						portNumber, portErr := strconv.ParseUint(port, 10, 16)
 						if err != nil || portErr != nil || portNumber == 0 || !caddyDNSLabel.MatchString(host) || strings.EqualFold(host, "localhost") {
 							unsupported = true
 							continue
 						}
-						hosts[host] = true
+						hosts[strings.ToLower(host)] = true
 						if len(hosts) > maxOperatorDependencies {
 							return false
 						}
@@ -159,15 +160,20 @@ func checkCaddyJSONValue(decoder *json.Decoder, depth int) bool {
 	return err == nil
 }
 
-func matchCaddyUpstreams(docker model.Graph, from model.Node, hosts map[string]bool, names map[string]model.Node) ([]model.Node, bool) {
+func matchCaddyUpstreams(docker model.Graph, from model.Node, hosts map[string]bool) ([]model.Node, bool) {
 	if len(hosts) == 0 {
 		return nil, false
 	}
 	networks := make(map[string]bool)
-	nameCounts := make(map[string]int)
+	names := make(map[string]model.Node)
 	for _, n := range docker.Nodes {
-		if n.Kind == "container" {
-			nameCounts[strings.ToLower(n.Name)]++
+		if n.Kind == "container" && caddyDNSLabel.MatchString(n.Name) {
+			name := strings.ToLower(n.Name)
+			if _, duplicate := names[name]; duplicate {
+				names[name] = model.Node{}
+			} else {
+				names[name] = model.Node{ID: n.ID, Kind: n.Kind, Name: n.Name}
+			}
 		}
 		if n.Kind == "network" && n.Attributes["namespace"] == "docker" {
 			id, verified := strings.CutPrefix(n.ID, "docker-network:")
@@ -204,7 +210,7 @@ func matchCaddyUpstreams(docker model.Graph, from model.Node, hosts map[string]b
 	unmatched := false
 	for name := range hosts {
 		target := names[name]
-		if target.ID == "" || target.ID == from.ID || nameCounts[strings.ToLower(name)] != 1 || !attached[target.ID] {
+		if target.ID == "" || target.ID == from.ID || !attached[target.ID] {
 			unmatched = true
 			continue
 		}

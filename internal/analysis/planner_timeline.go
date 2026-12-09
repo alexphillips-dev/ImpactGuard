@@ -48,6 +48,8 @@ type plannerRestartEvidence struct {
 	pathCurrent        bool
 	dockerCurrent      bool
 	dockerCurrentAtPin bool
+	dockerObservedAt   string
+	reference          time.Time
 	started            map[string]bool
 }
 
@@ -74,17 +76,22 @@ func SimulateTimeline(g model.Graph, steps []PlannerStep, selected int, now time
 		if edge.Relation == "pool_member" {
 			poolMembers[edge.From] = append(poolMembers[edge.From], edge.To)
 		}
-		if allowed, _ := impactRelation(edge.Relation, "failure", "container", true); allowed &&
-			nodes[edge.From].Kind == "container" && !configuredNetworkAssignment(edge, nodes[edge.From], nodes[edge.To]) {
+		allowed, _ := impactRelation(edge.Relation, "failure", "container", true)
+		missingNetwork, _ := missingConfiguredDockerNetwork(edge, nodes[edge.To])
+		if nodes[edge.From].Kind == "container" &&
+			(allowed && !configuredNetworkAssignment(edge, nodes[edge.From], nodes[edge.To]) || missingNetwork) {
 			prerequisites[edge.From] = append(prerequisites[edge.From], edge)
 		}
 	}
 
 	active := make(map[string]PlannerStep)
+	dockerObservation := StorageSourceObservation(g, "docker", now)
 	restartEvidence := plannerRestartEvidence{
 		pathCurrent:        includeStorageVerification && currentStoragePaths(g, coverageBySource(g, now), now),
-		dockerCurrent:      StorageSourceObservation(g, "docker", now).state == "current",
+		dockerCurrent:      dockerObservation.state == "current",
 		dockerCurrentAtPin: StorageSourceObservation(g, "docker", time.Time{}).state == "current",
+		dockerObservedAt:   dockerObservation.at.Format(time.RFC3339Nano),
+		reference:          assessmentReference(g, now),
 		started:            make(map[string]bool),
 	}
 	cache := make(map[plannerEffectKey]Simulation)
@@ -93,7 +100,12 @@ func SimulateTimeline(g model.Graph, steps []PlannerStep, selected int, now time
 	summaries := make([]PlannerStepSummary, 0, len(steps))
 	for i, step := range steps {
 		node := nodes[step.Node]
-		status, blockers := applyPlannerStep(step, node, active, previous.Components, prerequisites[step.Node], poolMembers[step.Node], nodes, g, now, includeStorageVerification, restartEvidence)
+		var portBlockers []PlannerBlocker
+		var portFindings []Finding
+		if step.Action == "start_container" {
+			portBlockers, portFindings = plannerPortChecks(node, g.Nodes, active, previous.Components, restartEvidence)
+		}
+		status, blockers := applyPlannerStep(step, node, active, previous.Components, prerequisites[step.Node], poolMembers[step.Node], nodes, g, now, includeStorageVerification, restartEvidence, portBlockers)
 		forecasts := plannerForecasts(g, nodes, active, now, includeStorageVerification)
 		baseStep := PlannerStep{Node: step.Node, Action: plannerEffectAction(step.Action)}
 		base, err := plannerEffect(g, baseStep, forecasts[step.Node], cache, now, includeStorageVerification)
@@ -104,7 +116,7 @@ func SimulateTimeline(g model.Graph, steps []PlannerStep, selected int, now time
 		if i == selected && (step.Action == "start_container" || step.Action == "restore_pool" || step.Action == "finish_rebuild") {
 			// Restarting a workload and restoring access require the captured
 			// prerequisites, while a hypothetical outage evaluates consumers.
-			combined.Report, err = AnalyzeAt(g, step.Node, "update", now)
+			combined.Report, _, err = analyze(g, step.Node, "update", coverageBySource(g, now), now, portFindings)
 			if err != nil {
 				return Simulation{}, nil, err
 			}
@@ -174,7 +186,7 @@ func plannerEffectAction(action string) string {
 	}
 }
 
-func applyPlannerStep(step PlannerStep, node model.Node, active map[string]PlannerStep, components []SimulationComponent, prerequisites []model.Edge, members []string, nodes map[string]model.Node, graph model.Graph, now time.Time, include bool, restart plannerRestartEvidence) (string, []PlannerBlocker) {
+func applyPlannerStep(step PlannerStep, node model.Node, active map[string]PlannerStep, components []SimulationComponent, prerequisites []model.Edge, members []string, nodes map[string]model.Node, graph model.Graph, now time.Time, include bool, restart plannerRestartEvidence, portBlockers []PlannerBlocker) (string, []PlannerBlocker) {
 	blocked := func(reason, provenance string) (string, []PlannerBlocker) {
 		return "blocked", []PlannerBlocker{{ID: step.Node, Reason: reason, Provenance: provenance}}
 	}
@@ -187,8 +199,17 @@ func applyPlannerStep(step PlannerStep, node model.Node, active map[string]Plann
 		if current != "stop_container" {
 			return blocked("nothing_to_restore", plannerBlockerPlan)
 		}
-		if status, blockers := containerRestartBlockers(node, prerequisites, components, nodes, graph.Origin == "unraid-host", restart); len(blockers) > 0 {
-			return status, blockers
+		status, blockers := containerRestartBlockers(node, prerequisites, components, nodes, graph.Origin == "unraid-host", restart)
+		for _, blocker := range portBlockers {
+			blockers = append(blockers, blocker)
+			if blocker.Reason == "host_port_conflict" {
+				status = "blocked"
+			} else if status != "blocked" {
+				status = "conditional"
+			}
+		}
+		if len(blockers) > 0 {
+			return status, sortPlannerBlockers(blockers)
 		}
 		delete(active, step.Node)
 		restart.started[step.Node] = true
@@ -279,6 +300,18 @@ func containerRestartBlockers(node model.Node, prerequisites []model.Edge, compo
 			provenance = plannerBlockerPlan
 		}
 		peer := nodes[edge.To]
+		if missingNetwork, observedAt := missingConfiguredDockerNetwork(edge, peer); missingNetwork {
+			if restart.dockerCurrent && ObservationCurrent(observedAt, restart.reference) {
+				blockers = append(blockers, PlannerBlocker{ID: peer.ID, Reason: "configured_network_missing", Provenance: plannerBlockerCapture})
+				status = "blocked"
+			} else {
+				blockers = append(blockers, PlannerBlocker{ID: peer.ID, Reason: "prerequisite_uncertain", Provenance: plannerBlockerUncertain})
+				if status != "blocked" {
+					status = "conditional"
+				}
+			}
+			continue
+		}
 		namespace := edge.Relation == "shares_network_namespace" && peer.Kind == "container"
 		resolvedNamespace = resolvedNamespace || namespace && edge.Confidence == "observed"
 		switch {
@@ -334,7 +367,7 @@ func containerRestartBlockers(node model.Node, prerequisites []model.Edge, compo
 		}
 		blockers = append(blockers, PlannerBlocker{ID: node.ID, Reason: "prerequisite_uncertain", Provenance: plannerBlockerUncertain})
 	}
-	return status, sortPlannerBlockers(blockers)
+	return status, blockers
 }
 
 func sortPlannerBlockers(blockers []PlannerBlocker) []PlannerBlocker {

@@ -37,10 +37,11 @@ func collectStorage(ctx context.Context, paths []model.Node, read storageRead, s
 }
 
 func TestMalformedStorageStateRetainsInventoryAndHistory(t *testing.T) {
-	const emptyDisks = `["flash"]
+	const bootDisk = `["flash"]
 name="flash"
 type="Boot"
-["disk1"]
+`
+	const emptyDisks = bootDisk + `["disk1"]
 name="disk1"
 type="Data"
 status="DISK_NP"
@@ -48,6 +49,8 @@ status="DISK_NP"
 	for _, tc := range []struct{ name, disks, shares, partialSource string }{
 		{"readable empty disks", "", storageTestShares, "unraid-storage"},
 		{"comment-only disks", "# No records in this observation\n", storageTestShares, "unraid-storage"},
+		{"mounted array slot omitted from nonempty census", bootDisk, storageTestShares, "unraid-storage"},
+		{"mounted array slot listed as unassigned", emptyDisks, storageTestShares, "unraid-storage"},
 		{"orphan disk assignments", "name=\"cache_apps\"\ntype=\"Cache\"\n", storageTestShares, "unraid-storage"},
 		{"disk missing type", "[\"cache_apps\"]\nname=\"cache_apps\"\n", storageTestShares, "unraid-storage"},
 		{"disk invalid type", "[\"cache_apps\"]\nname=\"cache_apps\"\ntype=\"invalid\"\n", storageTestShares, "unraid-storage"},
@@ -114,6 +117,28 @@ status="DISK_NP"
 			fallback, err := inventory.Capture(ctx, dir, providers, now, open)
 			if err != nil || len(fallback.Nodes) != len(before.Nodes) {
 				t.Fatalf("last complete inventory was lost after the next failed capture: %d nodes, %v", len(fallback.Nodes), err)
+			}
+		})
+	}
+}
+
+func TestOmittedArraySlotRequiresVisibleNativeMountEvidence(t *testing.T) {
+	const root = "20 1 0:1 / / rw - rootfs rootfs rw\n"
+	const native = "21 20 9:1 / /mnt/disk1 rw - xfs /dev/md1p1 rw\n"
+	for _, tc := range []struct {
+		name, mount string
+		conflict    bool
+	}{
+		{"visible array slot", native, true},
+		{"visible mapped slot", "21 20 253:0 / /mnt/disk1 rw - ext4 /dev/mapper/md1p1 rw\n", true},
+		{"unrelated device", strings.Replace(native, "/dev/md1p1", "/dev/sda1", 1), false},
+		{"different slot device", strings.Replace(native, "/dev/md1p1", "/dev/md2p1", 1), false},
+		{"hidden array mount", native + "22 20 8:1 / /mnt/disk1 rw - xfs /dev/sda1 rw\n", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			mounts, reason := parseMountTable([]byte(root + tc.mount))
+			if reason != "" || omittedMountedArraySlot(nil, mounts) != tc.conflict {
+				t.Fatalf("unexpected array census validation: %+v, %s", mounts, reason)
 			}
 		})
 	}
@@ -757,10 +782,14 @@ func TestCollectStorageMatchesEncryptedArraySlotDevice(t *testing.T) {
 		{"unverified device mapper alias", "luks:xfs", "/dev/dm-0", false},
 		{"encrypted inventory with raw source", "luks:xfs", "/dev/md1p1", false},
 		{"unencrypted inventory with mapper source", "xfs", "/dev/mapper/md1p1", false},
+		{"matching encrypted EXT4 array slot", "luks:ext4", "/dev/mapper/md1p1", true},
+		{"encrypted EXT4 with raw source", "luks:ext4", "/dev/md1p1", false},
+		{"encrypted EXT4 mapper from different slot", "luks:ext4", "/dev/mapper/md2p1", false},
+		{"matching unencrypted EXT4 array slot", "ext4", "/dev/md1p1", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			disks := strings.Replace(storageTestDisks, `fsType="xfs"`, `fsType="`+tc.filesystem+`"`, 1)
-			mounts := strings.Replace(storageTestMounts, "/dev/md1p1", tc.source, 1)
+			mounts := strings.Replace(storageTestMounts, "xfs /dev/md1p1", strings.TrimPrefix(tc.filesystem, "luks:")+" "+tc.source, 1)
 			g, err := collectStorage(context.Background(), []model.Node{path}, fixtureStorageReader(disks, storageTestShares, mounts), func(string) (fs.FileInfo, error) {
 				if !tc.verified {
 					t.Error("probed a path on an unverified device")

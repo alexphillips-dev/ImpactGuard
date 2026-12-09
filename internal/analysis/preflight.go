@@ -34,7 +34,7 @@ type preflightResult struct {
 	virtualShare     bool
 }
 
-func preflight(graph model.Graph, coverage map[string]model.Coverage, nodes map[string]model.Node, selected model.Node, scenario string, affected map[string]*pathState, unclassified bool, now time.Time) preflightResult {
+func preflight(graph model.Graph, coverage map[string]model.Coverage, nodes map[string]model.Node, selected model.Node, scenario string, affected map[string]*pathState, unclassified bool, now time.Time, planPortFindings []Finding) preflightResult {
 	var findings []Finding
 	scope := coverageScope{sources: make(map[string]bool)}
 	scope.includeNode(selected)
@@ -56,6 +56,9 @@ func preflight(graph model.Graph, coverage map[string]model.Coverage, nodes map[
 	currentDockerMounts := graph.Origin != "unraid-host" || StorageSourceObservation(graph, "docker", now).state == "current"
 	vmCoverage, vmKnown := coverage["libvirt"]
 	currentVMDefinition := vmKnown && coverageQuality(vmCoverage, graph.Origin) <= coveragePartial
+	if graph.Origin == "unraid-host" {
+		currentVMDefinition = StorageSourceObservation(graph, "libvirt", now).state == "current"
+	}
 	for _, edge := range graph.Edges {
 		if checkPrerequisites && edge.From == selected.ID && edge.Confidence == "observed" && nodes[edge.To].Kind == "storage_path" {
 			switch edge.Relation {
@@ -63,7 +66,9 @@ func preflight(graph model.Graph, coverage map[string]model.Coverage, nodes map[
 				// The path itself can be checked by a fresh storage probe even
 				// when the workload mapping comes from a retained Docker read.
 				paths[edge.To] = paths[edge.To] || selected.Kind != "container" || currentDockerMounts
-			case "disk_on", "reads_from":
+			case "disk_on":
+				paths[edge.To] = paths[edge.To] || selected.Kind != "vm" || currentVMDefinition
+			case "reads_from":
 				paths[edge.To] = true
 			case "configured_for":
 				// A stored VM disk matters to maintenance on the guest. This
@@ -157,7 +162,9 @@ func preflight(graph model.Graph, coverage map[string]model.Coverage, nodes map[
 				"Verify restoration from an independent backup covering the affected data and keep a rollback option.", []string{selected.ID}))
 		}
 	}
-	if docker, known := coverage["docker"]; known && coverageQuality(docker, graph.Origin) <= coveragePartial && selected.Kind == "container" && scenario == "update" {
+	if planPortFindings != nil {
+		findings = append(findings, planPortFindings...)
+	} else if docker, known := coverage["docker"]; known && coverageQuality(docker, graph.Origin) <= coveragePartial && selected.Kind == "container" && scenario == "update" {
 		findings = append(findings, overlappingPortBindings(graph, selected, docker)...)
 	}
 
@@ -299,26 +306,24 @@ func parseBindings(raw string, allowDefault bool) []portBinding {
 	return slices.Compact(parsed)
 }
 
-func overlappingPortBindings(graph model.Graph, selected model.Node, docker model.Coverage) []Finding {
-	configured := parseBindings(selected.Attributes["ports_configured"], true)
-	if len(configured) == 0 {
-		return nil
-	}
-	type portProtocol struct {
-		port     uint16
-		protocol string
-	}
-	type familyRequests struct {
-		addresses      map[netip.Addr]bool
-		firstByFamily  map[int]netip.Addr
-		defaultAddress bool
-	}
-	requested := make(map[portProtocol]*familyRequests)
-	for _, binding := range configured {
+type portProtocol struct {
+	port     uint16
+	protocol string
+}
+
+type familyPortRequests struct {
+	addresses      map[netip.Addr]bool
+	firstByFamily  map[int]netip.Addr
+	defaultAddress bool
+}
+
+func indexPortRequests(bindings []portBinding) map[portProtocol]*familyPortRequests {
+	requested := make(map[portProtocol]*familyPortRequests)
+	for _, binding := range bindings {
 		key := portProtocol{binding.port, binding.protocol}
 		group, exists := requested[key]
 		if !exists {
-			group = &familyRequests{addresses: make(map[netip.Addr]bool), firstByFamily: make(map[int]netip.Addr)}
+			group = &familyPortRequests{addresses: make(map[netip.Addr]bool), firstByFamily: make(map[int]netip.Addr)}
 			requested[key] = group
 		}
 		if !binding.address.IsValid() {
@@ -330,56 +335,84 @@ func overlappingPortBindings(graph model.Graph, selected model.Node, docker mode
 			group.firstByFamily[bits] = binding.address
 		}
 	}
+	return requested
+}
+
+func portOverlap(requested map[portProtocol]*familyPortRequests, bindings []portBinding) (address netip.Addr, peer portBinding) {
+	var possible portBinding
+	for _, binding := range bindings {
+		group := requested[portProtocol{binding.port, binding.protocol}]
+		if group == nil {
+			continue
+		}
+		if !binding.address.IsValid() {
+			if possible.port == 0 {
+				possible = binding
+			}
+			continue
+		}
+		wildcard := netip.IPv6Unspecified()
+		if binding.address.Is4() {
+			wildcard = netip.IPv4Unspecified()
+		}
+		// A wildcard overlaps addresses in its own family. Do not assume IPv6 dual-stack behavior.
+		switch {
+		case group.addresses[binding.address]:
+			return binding.address, binding
+		case group.addresses[wildcard]:
+			return wildcard, binding
+		case binding.address.IsUnspecified():
+			if overlap := group.firstByFamily[binding.address.BitLen()]; overlap.IsValid() {
+				return overlap, binding
+			}
+		}
+		if group.defaultAddress && possible.port == 0 {
+			possible = binding
+		}
+	}
+	return netip.Addr{}, possible
+}
+
+func overlappingPortBindings(graph model.Graph, selected model.Node, docker model.Coverage) []Finding {
+	if !dockerPortBindingsApply(selected) {
+		return nil
+	}
+	requested := indexPortRequests(parseBindings(selected.Attributes["ports_configured"], true))
+	if len(requested) == 0 {
+		return nil
+	}
 	var findings []Finding
 	for _, peer := range graph.Nodes {
-		if peer.ID == selected.ID || peer.Kind != "container" {
+		if peer.ID == selected.ID || peer.Kind != "container" || !dockerPortBindingsApply(peer) {
 			continue
 		}
 		if state := peer.Attributes["state"]; state != "running" && state != "paused" {
 			continue
 		}
-		var possible portBinding
-		var detail string
-		status := "observed"
-		for _, binding := range parseBindings(peer.Attributes["ports_live"], false) {
-			group := requested[portProtocol{binding.port, binding.protocol}]
-			if group == nil {
-				continue
-			}
-			wildcard := netip.IPv6Unspecified()
-			if binding.address.Is4() {
-				wildcard = netip.IPv4Unspecified()
-			}
-			// A wildcard overlaps addresses in its own family. Do not assume IPv6 dual-stack behavior.
-			var overlap netip.Addr
-			switch {
-			case group.addresses[binding.address]:
-				overlap = binding.address
-			case group.addresses[wildcard]:
-				overlap = wildcard
-			case binding.address.IsUnspecified():
-				overlap = group.firstByFamily[binding.address.BitLen()]
-			}
-			if !overlap.IsValid() {
-				if group.defaultAddress && !possible.address.IsValid() {
-					possible = binding
-				}
-				continue
-			}
-			detail = fmt.Sprintf("The selected container requests %s/%s. Another container publishes the overlapping %s/%s.",
-				netip.AddrPortFrom(overlap, binding.port), binding.protocol, netip.AddrPortFrom(binding.address, binding.port), binding.protocol)
-			break
+		overlap, binding := portOverlap(requested, parseBindings(peer.Attributes["ports_live"], false))
+		if binding.port == 0 {
+			continue
 		}
-		if detail == "" && possible.address.IsValid() {
-			detail = fmt.Sprintf("Another container publishes %s/%s. The selected mapping uses an unverified default host address.",
-				netip.AddrPortFrom(possible.address, possible.port), possible.protocol)
-			status = "unknown"
-		}
-		if detail != "" {
-			findings = append(findings, finding("IG-NETWORK-002", "overlapping_host_port", "warning", status,
-				"Check both host port mappings before recreating the selected container.", []string{selected.ID, peer.ID},
-				model.Evidence{Source: "docker inspect", Detail: detail, ObservedAt: docker.ObservedAt}))
-		}
+		findings = append(findings, capturedPortFinding(selected.ID, peer.ID, overlap, binding, docker.ObservedAt))
 	}
 	return findings
+}
+
+func capturedPortFinding(selectedID, peerID string, overlap netip.Addr, binding portBinding, observedAt string) Finding {
+	var detail string
+	status := "observed"
+	if overlap.IsValid() {
+		detail = fmt.Sprintf("The selected container requests %s/%s. Another container publishes the overlapping %s/%s.",
+			netip.AddrPortFrom(overlap, binding.port), binding.protocol, netip.AddrPortFrom(binding.address, binding.port), binding.protocol)
+	} else {
+		detail = fmt.Sprintf("Another container publishes %s/%s. The selected mapping uses an unverified default host address.",
+			netip.AddrPortFrom(binding.address, binding.port), binding.protocol)
+		status = "unknown"
+	}
+	return hostPortFinding(selectedID, peerID, status, model.Evidence{Source: "docker inspect", Detail: detail, ObservedAt: observedAt})
+}
+
+func hostPortFinding(selectedID, peerID, status string, evidence model.Evidence) Finding {
+	return finding("IG-NETWORK-002", "overlapping_host_port", "warning", status,
+		"Check both host port mappings before recreating the selected container.", []string{selectedID, peerID}, evidence)
 }

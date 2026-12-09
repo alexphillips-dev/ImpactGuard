@@ -41,6 +41,9 @@ func TestCollectOperatorCaddyReadsExplicitConfigAndOnlyMatchesLocalUpstreams(t *
 		edges   int
 	}{
 		{name: "nested and repeated upstream", config: caddyRouteFixture, status: "complete", edges: 2},
+		{name: "uppercase DNS label", config: strings.ReplaceAll(caddyRouteFixture, "consumer:", "CONSUMER:"), status: "complete", edges: 2},
+		{name: "absolute single-label DNS name", config: strings.ReplaceAll(caddyRouteFixture, "consumer:", "consumer.:"), status: "complete", edges: 2},
+		{name: "absolute localhost remains external to inventory", config: strings.ReplaceAll(caddyRouteFixture, "consumer:", "LOCALHOST.:"), status: "partial", edges: 1},
 		{name: "missing file keeps manual dependency", readErr: fs.ErrNotExist, status: "partial", edges: 1},
 		{name: "malformed route keeps manual dependency", config: `{"apps":{"http":{}}}`, status: "partial", edges: 1},
 		{name: "unsupported endpoint keeps other routes", config: strings.Replace(caddyRouteFixture, "consumer:8080", "{http.request.host}:80", 1), status: "partial", edges: 2},
@@ -59,7 +62,7 @@ func TestCollectOperatorCaddyReadsExplicitConfigAndOnlyMatchesLocalUpstreams(t *
 			g.Nodes = append(g.Nodes, model.Node{ID: second, Kind: "network", Name: "other", Attributes: map[string]string{"namespace": "docker"}})
 			g.Edges = append(g.Edges, model.Edge{From: "proxy-id", To: second, Relation: "attached_to", Confidence: "observed"})
 		}},
-		{name: "case collision", config: caddyRouteFixture, status: "partial", edges: 1, docker: func(g *model.Graph) {
+		{name: "case collision", config: strings.ReplaceAll(caddyRouteFixture, "consumer:", "CONSUMER.:"), status: "partial", edges: 1, docker: func(g *model.Graph) {
 			g.Nodes = append(g.Nodes, model.Node{ID: "alternate", Kind: "container", Name: "Consumer"})
 		}},
 	} {
@@ -103,6 +106,31 @@ func TestCollectOperatorCaddyReadsExplicitConfigAndOnlyMatchesLocalUpstreams(t *
 	}
 }
 
+func TestCaddyDNSNormalizationPreservesExactManualCatalogNames(t *testing.T) {
+	docker := operatorDockerGraph()
+	for i := range docker.Nodes {
+		if docker.Nodes[i].ID == "consumer-id" {
+			docker.Nodes[i].Name = "Consumer"
+		}
+	}
+	const network = "docker-network:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	docker.Nodes = append(docker.Nodes, model.Node{ID: network, Kind: "network", Name: "applications", Attributes: map[string]string{"namespace": "docker"}})
+	docker.Edges = []model.Edge{
+		{From: "proxy-id", To: network, Relation: "attached_to", Confidence: "observed"},
+		{From: "consumer-id", To: network, Relation: "attached_to", Confidence: "observed"},
+	}
+	g, err := collectOperatorDependencies(context.Background(), docker, time.Now(), func(name string) ([]byte, error) {
+		if name == operatorDependenciesFile {
+			return []byte(caddyCatalogFixture), nil
+		}
+		return []byte(caddyRouteFixture), nil
+	})
+	if err != nil || len(g.Edges) != 1 || g.Coverage[0].Status != "partial" ||
+		g.Edges[0].Relation != "routes_to" || g.Edges[0].To != "consumer-id" {
+		t.Fatalf("Caddy DNS normalization changed a manual catalog reference: %+v, %v", g, err)
+	}
+}
+
 func TestOperatorCaddyConfigBoundsAndRejectsUnsafeFileNames(t *testing.T) {
 	for _, name := range []string{"/boot/misc.json", "../misc.json", "private/subfile.json", "private\\subfile.json", "dependencies.json", ".hidden.json", "example.yaml"} {
 		config := strings.Replace(caddyCatalogFixture, "example-routes.json", strings.ReplaceAll(name, "\\", "\\\\"), 1)
@@ -131,5 +159,9 @@ func TestOperatorCaddyConfigBoundsAndRejectsUnsafeFileNames(t *testing.T) {
 	]}]}}}}}`
 	if hosts, unsupported, valid := parseCaddyUpstreams([]byte(dynamic)); len(hosts) != 0 || !unsupported || !valid {
 		t.Fatalf("expected no recognized host from dynamic and nonstandard routes: %v %t %t", hosts, unsupported, valid)
+	}
+	nonASCII := strings.ReplaceAll(caddyRouteFixture, "consumer:", "Konsumer:")
+	if hosts, unsupported, valid := parseCaddyUpstreams([]byte(nonASCII)); len(hosts) != 0 || !unsupported || !valid {
+		t.Fatalf("DNS normalization accepted a non-ASCII label: %v %t %t", hosts, unsupported, valid)
 	}
 }

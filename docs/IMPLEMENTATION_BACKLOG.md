@@ -8,6 +8,7 @@
 - [x] Add schema-driven validation against `schemas/graph.schema.json` in CI (Go implementation can remain stdlib; use isolated test tooling if a library is needed).
 - [x] Define and test stable identity, duplicate edge merging, evidence timestamps, canonical sorting and rejection of unknown fields until a schema migration is available.
 - [x] Add fixture tests for missing target, missing evidence, invalid confidence, cyclic dependency, ambiguous paths, mixed collectors and 1,000+ nodes.
+- [x] Reject unpaired Unicode surrogates and round-trip the exact 10 MiB graph through the API and native collector transport.
 - **Accept:** all existing tests pass; a bad graph cannot reach analyzer or UI; all errors are actionable.
 
 ### IG-002 — Core API contracts and errors
@@ -74,6 +75,7 @@
 - [x] Share one identity for Docker bind and volume references to the same exact local path while retaining each mount relationship and its evidence.
 - [x] Capture supported ZFS and Btrfs topology, mounted array emulation, and bounded observations from Unraid's existing SMART cache.
 - [x] Match valid Unraid pool names containing punctuation and verify supported encrypted Btrfs backing through mounted filesystem and device-mapper evidence.
+- [x] Preserve last-good disk inventory when current array mounts contradict the census, and verify encrypted EXT4 through supported mapper evidence.
 - **Accept:** test cache_apps and cache_data, multi-pool share, share with mover, symbolic link; no false pool attribution.
 
 ### IG-006 — Libvirt VM collector
@@ -117,6 +119,7 @@
 - [x] Evaluate supported abrupt pool-member failure scenarios and show observed array emulation. Hold back new verification claims during storage changes.
 - [x] Carry verified pool file placement through an abrupt member failure and identify workloads with observed mounts that lose access to those files.
 - [x] Qualify logical disk removal consistently in quick and ordered previews, separate conditional from blocked restarts, and display disconnected cumulative actions.
+- [x] Check confirmed missing Docker networks and host-port occupancy in simulated step order. Keep explicit operations and fresh Docker blockers visible when storage evidence ages.
 - [ ] Model proposed replacement paths and evaluate multiple staged changes together.
 - **Accept:** changing port on proxy differs from failing cache pool; tables in phase spec pass.
 
@@ -239,3 +242,4 @@
 - [x] Allowlisted runtime and inventory summaries, bounded refresh evidence, and recent browser operation outcomes.
 - [x] Validate hostile inputs, empty and partial inventories, authentication boundaries, and real download redaction.
 - [x] Export version 2 aggregate storage, topology, source, watcher, capture-scope, Planner, and browser workflow evidence with a locally validated privacy schema.
+- [x] Invalidate cached support-file evidence at the first supporting source expiry and when the workspace reopens storage verification.

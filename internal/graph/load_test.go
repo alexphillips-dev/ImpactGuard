@@ -37,6 +37,33 @@ func TestDecodeRejectsMalformedInput(t *testing.T) {
 	}
 }
 
+func TestDecodePreservesUnicodeIdentities(t *testing.T) {
+	for _, tc := range []struct{ name, escaped, decoded string }{
+		{"paired surrogates", `vm-\uD83d\ude00`, "vm-😀"},
+		{"literal Unicode", "vm-😀", "vm-😀"},
+		{"escaped backslash", `vm-\\ud800`, `vm-\ud800`},
+		{"replacement character", `vm-\ufffd`, "vm-�"},
+		{"unpaired high", `vm-\ud800`, ""},
+		{"unpaired low", `vm-\udfff`, ""},
+		{"high followed by non-surrogate", `vm-\ud800\u0041`, ""},
+		{"high followed by high", `vm-\ud800\udbff`, ""},
+		{"high followed by escaped backslash", `vm-\ud800\\udc00`, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			document := strings.Replace(validEmpty, `"nodes":[]`,
+				`"nodes":[{"id":"`+tc.escaped+`","name":"Fixture","kind":"vm"}]`, 1)
+			g, err := Decode(strings.NewReader(document))
+			if tc.decoded == "" {
+				if err == nil || !strings.Contains(err.Error(), "unpaired Unicode surrogate") {
+					t.Fatalf("expected a surrogate error, got %v", err)
+				}
+			} else if err != nil || len(g.Nodes) != 1 || g.Nodes[0].ID != tc.decoded {
+				t.Fatalf("ID did not survive decoding: %+v, %v", g.Nodes, err)
+			}
+		})
+	}
+}
+
 func TestFromFileRejectsOversizedNormalizedGraph(t *testing.T) {
 	for _, tc := range []struct {
 		name, character string

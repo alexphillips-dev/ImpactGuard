@@ -73,6 +73,14 @@ func TestCollectDockerEngineBackingEvidence(t *testing.T) {
 			observedPath: "/mnt/cache/system/docker", savedPath: "/mnt/user/system/docker.img", status: "complete",
 		},
 		{
+			name:     "remounted data root uses the active pool despite saved folder settings",
+			settings: "DOCKER_ENABLED=\"yes\"\nDOCKER_IMAGE_TYPE=\"folder\"\nDOCKER_IMAGE_FILE=\"/mnt/cache/system/docker/\"\n",
+			mounts: engineTestRoot + engineTestPool +
+				"4 1 8:2 / /mnt/other rw - xfs /dev/sdb2 rw\n" +
+				"5 1 8:2 /system/docker /var/lib/docker rw - xfs /dev/sdb2 rw\n",
+			observedPath: "/mnt/other/system/docker", savedPath: "/mnt/cache/system/docker", status: "complete",
+		},
+		{
 			name: "image present but Docker root differs", settings: engineTestConf,
 			mounts: engineTestRoot + engineTestLoop, loopPath: "/mnt/user/system/docker.img\n", alteredRoot: true,
 			savedPath: "/mnt/user/system/docker.img", status: "partial",

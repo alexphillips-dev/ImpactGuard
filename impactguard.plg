@@ -1,6 +1,16 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<PLUGIN name="impactguard" author="alexphillips-dev" version="2026.12.09.18" launch="ImpactGuard" icon="impactguard.png" min="7.2.9" pluginURL="https://raw.githubusercontent.com/alexphillips-dev/ImpactGuard/dev/impactguard.plg" support="https://github.com/alexphillips-dev/ImpactGuard">
+<PLUGIN name="impactguard" author="alexphillips-dev" version="2026.12.09.19" launch="ImpactGuard" icon="impactguard.png" min="7.2.9" pluginURL="https://raw.githubusercontent.com/alexphillips-dev/ImpactGuard/dev/impactguard.plg" support="https://github.com/alexphillips-dev/ImpactGuard">
   <CHANGES>
+### 2026.12.09.19
+- Preserve the last complete disk inventory when a live array mount contradicts the disk list. Verify encrypted EXT4 through supported mapper evidence and recheck Docker storage when its active root is remounted.
+- Evaluate confirmed missing Docker networks and occupied host ports when Planner simulates a restart. Account for earlier starts, stops, and removals. Keep explicit pool outages and unrelated Docker blockers visible when storage evidence expires.
+- Keep VM History comparisons tied to definitions that were actually read. Qualify disk preflight findings when the VM assignment is stale.
+- Share the current storage evidence status between Planner and the Dependency Map. Expire sanitized Diagnostics when a supporting source observation ages out.
+- Reconcile exact Docker network IDs from current active endpoints when network listing fails. Match Caddy’s Docker DNS names regardless of capitalization or a final dot.
+- Recover a running watcher on the first verified reinstall when its stop wrapper is missing. Reject malformed Unicode graph escapes and keep maximum-size graph exports within the import limit.
+
+In Unraid, use **Plugins → Check for Updates**, update ImpactGuard, and hard-refresh the WebGUI after installation. The development checks use synthetic data, Chromium, and an isolated Unraid 7.4.1 lifecycle. Live storage and workload behavior depends on the host’s settings and current evidence.
+
 ### 2026.12.09.18
 - Blank disk state preserves the last complete inventory. VM start and stop transitions keep saved dependencies distinct from verified live attachments. Saved Docker networks using verified IDs or prefixes share the installed network's map node.
 - Recovery verifies saved VM network assignments along with disk mappings. History can report a verified VM dependency removal even when another collector has limited coverage.
@@ -41,21 +51,6 @@ In Unraid, choose **Plugins → Check for Updates**, update ImpactGuard, and har
 - The key wraps on smaller screens and uses the active Unraid theme.
 
 In Unraid, choose **Plugins → Check for Updates**, update ImpactGuard, and hard-refresh the WebGUI. Open a diagram and select a legend item beneath the canvas.
-
-### 2026.12.09.13
-- Select a busy resource such as a Docker network or a storage pool to see matching resource types grouped around it. Large direct groups can use all four sides of the selected card, and crowded layers in deeper maps wrap into shorter columns.
-- Connections spread across the selected card’s edges. Each component and relationship remains individually selectable, including in Maintenance Planner. Filters compact the layout to the visible resources.
-- The full-map PDF overview uses the same grouped layout. Current-viewport PDFs capture the arrangement shown in the browser.
-
-In Unraid, choose **Plugins → Check for Updates**, update ImpactGuard, and hard-refresh the WebGUI. Open **Dependency Map → Diagram** and select a busy network or pool.
-
-### 2026.12.09.12
-- Docker’s read-only network inventory now reconciles references to the same verified network. Select one Docker bridge to see its live attachments, stored assignments, saved templates, and references to absent network IDs.
-- Diagram, List, Planner, and PDF reports preserve the different network connection types and their source evidence. Docker and VM networks with the same name have distinct labels.
-- An installed container shows its uniquely matched saved template in Evidence. Saved-only or ambiguous templates remain available as separate components.
-- Local bind and volume references to the same exact host path share a card while retaining the original mount evidence.
-
-In Unraid, choose **Plugins → Check for Updates**, update ImpactGuard, and hard-refresh the WebGUI. Refresh the inventory to reconcile network and path references in a new capture.
   </CHANGES>
 
   <FILE Run="/bin/bash">
@@ -76,7 +71,7 @@ for path in /boot/config/plugins/impactguard /usr/local/libexec/impactguard "$we
         exit 1
     fi
 done
-archive=/boot/config/plugins/impactguard/impactguard-2026.12.09.18-x86_64-1.txz
+archive=/boot/config/plugins/impactguard/impactguard-2026.12.09.19-x86_64-1.txz
 if [[ -L $archive || ( -e $archive && ! -f $archive ) ]]; then
     printf '%s\n' 'ImpactGuard archive cache path is not an ordinary file.' >&2
     exit 1
@@ -84,9 +79,9 @@ fi
     ]]></INLINE>
   </FILE>
 
-  <FILE Name="/boot/config/plugins/impactguard/impactguard-2026.12.09.18-x86_64-1.txz">
-    <URL>https://raw.githubusercontent.com/alexphillips-dev/ImpactGuard/dev/archive/impactguard-2026.12.09.18-x86_64-1.txz</URL>
-    <SHA256>dfc04f697f9cac02a89fabea890f52d5669384faf0bfd53538cd3ba43d00a550</SHA256>
+  <FILE Name="/boot/config/plugins/impactguard/impactguard-2026.12.09.19-x86_64-1.txz">
+    <URL>https://raw.githubusercontent.com/alexphillips-dev/ImpactGuard/dev/archive/impactguard-2026.12.09.19-x86_64-1.txz</URL>
+    <SHA256>7068564ebf21d5ef22f7d32a152a49e3a6939115d6cb827b146638df696c3b3f</SHA256>
   </FILE>
 
   <FILE Run="/bin/bash">
@@ -98,9 +93,9 @@ unset ROOT
 umask 077
 cache=/boot/config/plugins/impactguard
 runtime=/run/impactguard
-package=impactguard-2026.12.09.18-x86_64-1
+package=impactguard-2026.12.09.19-x86_64-1
 archive=$cache/$package.txz
-expected=dfc04f697f9cac02a89fabea890f52d5669384faf0bfd53538cd3ba43d00a550
+expected=7068564ebf21d5ef22f7d32a152a49e3a6939115d6cb827b146638df696c3b3f
 trust_mode=unsigned
 release_signature=''
 release_key=$cache/release-trust.pem
@@ -273,11 +268,30 @@ before_reinstall=
 if [[ $previous == "$package" ]]; then
     before_reinstall=$(installed_state) || before_reinstall=
 fi
+watcher_lock=$runtime/host-watch.lock
 if [[ -e $watch || -L $watch ]]; then
     if [[ ! -x $watch || -L $watch || $(realpath -- "$watch") != "$watch" ]] || ! "$watch" stop 8>&- 9>&-; then
         printf '%s\n' 'ImpactGuard could not stop the previous inventory watcher.' >&2
         exit 1
     fi
+elif [[ -e $watcher_lock || -L $watcher_lock ]]; then
+    if ! ordinary "$watcher_lock" || [[ $(stat -c '%u:%a:%s:%h' -- "$watcher_lock") != "$EUID:600:0:1" ]]; then
+        printf '%s\n' 'ImpactGuard inventory watcher lock is unsafe.' >&2
+        exit 1
+    fi
+    exec 7<"$watcher_lock"
+    if ! flock -x -n 7; then
+        # The installed stop script is missing. Use the existing shutdown
+        # protocol from the authenticated candidate without replacing files.
+        stop_binary=$stage/watch-stop
+        if ! tar -xOf "$staged_archive" -- usr/local/libexec/impactguard/impactguard > "$stop_binary" ||
+            [[ ! -s $stop_binary ]] || ! chmod 0700 -- "$stop_binary" ||
+            ! "$stop_binary" host-watch-stop 7>&- 8>&- 9>&- || ! flock -x -n 7; then
+            printf '%s\n' 'ImpactGuard could not stop the previous inventory watcher.' >&2
+            exit 1
+        fi
+    fi
+    exec 7>&-
 fi
 watch_attempted=false
 activate() {
@@ -347,7 +361,7 @@ set -euo pipefail
 export PATH=/usr/bin:/usr/sbin:/bin:/sbin
 unset ROOT
 umask 077
-package=impactguard-2026.12.09.18-x86_64-1
+package=impactguard-2026.12.09.19-x86_64-1
 cache=/boot/config/plugins/impactguard
 runtime=/run/impactguard
 record=/var/lib/pkgtools/packages/$package

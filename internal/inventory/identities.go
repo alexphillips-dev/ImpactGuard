@@ -171,6 +171,7 @@ func reconcileDockerNetworks(g *model.Graph, nodes map[string]model.Node, aliase
 		}
 	}
 	blocked := make(map[string]bool)
+	inspectAttachments := make(map[string]bool)
 	for i, edge := range g.Edges {
 		blocked[edge.From] = true
 		target := nodes[edge.To]
@@ -178,10 +179,11 @@ func reconcileDockerNetworks(g *model.Graph, nodes map[string]model.Node, aliase
 		if target.Kind != "network" || namespace != "docker" && namespace != "docker-template" {
 			continue
 		}
-		if namespace == "docker" && target.Attributes[model.DockerNetworkInventoryAttribute] == "missing" &&
+		isDockerObservation := namespace == "docker" &&
 			nodes[edge.From].Kind == "container" && edge.Confidence == "observed" &&
 			(edge.Relation == "configured_for" || edge.Relation == "attached_to") &&
-			slices.ContainsFunc(edge.Evidence, func(ev model.Evidence) bool { return ev.Source == "docker inspect" }) {
+			slices.ContainsFunc(edge.Evidence, func(ev model.Evidence) bool { return ev.Source == "docker inspect" })
+		if isDockerObservation && target.Attributes[model.DockerNetworkInventoryAttribute] == "missing" {
 			// The attachment may have been inspected immediately before a
 			// network was removed. Preserve the evidence as history for the
 			// configured reference, without presenting it as a live endpoint.
@@ -192,6 +194,8 @@ func reconcileDockerNetworks(g *model.Graph, nodes map[string]model.Node, aliase
 				ObservedAt: target.Attributes[model.DockerNetworkObservedAtAttribute],
 			})
 			g.Edges[i] = edge
+		} else if isDockerObservation && edge.Relation == "attached_to" {
+			inspectAttachments[edge.To] = true
 		}
 		if edge.Relation != "configured_for" {
 			blocked[edge.To] = true
@@ -217,9 +221,10 @@ func reconcileDockerNetworks(g *model.Graph, nodes map[string]model.Node, aliase
 			}
 			if resolved, ok := templateTargets[node.ID]; ok {
 				target, present := nodes[resolved]
+				listed := target.Attributes[model.DockerNetworkInventoryAttribute] == "present" && strings.HasPrefix(resolved, "docker-network:"+node.Name)
+				inspected := len(listedByName) == 0 && resolved == "docker-network:"+node.Name && inspectAttachments[resolved]
 				if !present || target.Kind != "network" || target.Attributes["namespace"] != "docker" ||
-					target.Attributes[model.DockerNetworkInventoryAttribute] != "present" ||
-					!strings.HasPrefix(resolved, "docker-network:"+node.Name) {
+					!listed && !inspected {
 					continue
 				}
 				targetID = resolved
