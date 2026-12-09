@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026.12.09.21 — Restore the Unraid Dashboard tile
+
+The Dashboard renders the ImpactGuard inventory tile correctly. Aurora heading suppression applies only on the ImpactGuard tab. See the [release notes](docs/releases/2026.12.09.21.md).
+
 ## 2026.12.09.20 — History and Findings workspaces
 
 History compares saved captures with before-and-after details. Findings shows confirmed missing workload paths and Docker network assignments with affected components and evidence. See the [release notes](docs/releases/2026.12.09.20.md).

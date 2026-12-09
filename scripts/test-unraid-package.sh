@@ -238,6 +238,8 @@ with tarfile.open(archive, "r:xz") as package:
     metadata.read_string("[page]\n" + header.decode("utf-8"))
     if metadata["page"].get("Menu") != '"Dashboard:0"':
         raise SystemExit("Dashboard tile is missing from the native tile hook")
+    if metadata["page"].get("Markdown") != '"false"':
+        raise SystemExit("Dashboard tile must bypass Markdown so the WebGUI can evaluate its PHP")
     for asset in sorted(static_assets):
         relative = asset.relative_to(static).as_posix()
         if package.extractfile(f"{assets_dir}/{relative}").read() != asset.read_bytes():

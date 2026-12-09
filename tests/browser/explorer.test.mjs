@@ -1627,7 +1627,7 @@ test('only active Aurora loses its injected heading on the native ImpactGuard pa
     inactiveMarker: {theme: 'black', script: enhancer, gateway: nativeGateway},
     otherTheme: {theme: 'black tp-enhance', script: '/plugins/another-theme/scripts/enhance.js', gateway: nativeGateway},
     foreign: {theme: 'black tp-enhance', script: enhancer, foreign: true, gateway: nativeGateway},
-    otherPage: {theme: 'black tp-enhance', script: enhancer},
+    dashboard: {theme: 'black tp-enhance', script: enhancer, path: '/Dashboard', title: 'Dashboard'},
     standalone: {theme: 'black tp-enhance', script: enhancer, gateway: ''},
   };
   const server = createServer(async (request, response) => {
@@ -1650,7 +1650,7 @@ test('only active Aurora loses its injected heading on the native ImpactGuard pa
       <div class="topbar"><button id="refresh" type="button">Refresh</button></div></div>`;
     response.writeHead(200, {'Content-Type': 'text/html'});
     response.end(`<!doctype html><html class="Theme--${fixture.theme}"><head>${stylesheet}${fixture.scriptInBody ? '' : script}</head><body>
-      <div id="displaybox"><div class="tp-heading"><h1>ImpactGuard</h1></div>
+      <div id="displaybox"><div class="tp-heading"><h1>${fixture.title ?? 'ImpactGuard'}</h1></div>
       <div class="content"><div class="title">Native ImpactGuard title</div><link rel="stylesheet" href="/styles.css">${body}
       <script defer src="/aurora-heading.js"></script></div></div>${fixture.scriptInBody ? script : ''}</body></html>`);
   });
@@ -1660,9 +1660,12 @@ test('only active Aurora loses its injected heading on the native ImpactGuard pa
   const {cdp, evaluate, runtimeErrors} = await launchBrowser(t);
   const isVisible = selector => evaluate(`Boolean(document.querySelector(${JSON.stringify(selector)})?.getClientRects().length)`);
   for (const [name, fixture] of Object.entries(cases)) {
-    await cdp('Page.navigate', {url: `http://127.0.0.1:${server.address().port}/?fixture=${name}`});
+    await cdp('Page.navigate', {url: `http://127.0.0.1:${server.address().port}${fixture.path ?? '/ImpactGuard'}?fixture=${name}`});
     await until(() => evaluate(`location.search === '?fixture=${name}' && document.readyState === 'complete'`), `${name} did not load`);
     assert.equal(await isVisible('#displaybox > .tp-heading'), !fixture.hidden, name);
+    if (fixture.title) {
+      assert.equal(await evaluate("document.querySelector('#displaybox > .tp-heading h1').textContent"), fixture.title);
+    }
     assert.equal(await isVisible('#displaybox > .content > .title'), true, `${name} native title`);
     if (fixture.gateway !== undefined) assert.equal(await isVisible('#refresh'), true, `${name} refresh control`);
     if (fixture.hidden) {

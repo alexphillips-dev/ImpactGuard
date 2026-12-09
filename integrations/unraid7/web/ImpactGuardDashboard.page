@@ -1,4 +1,5 @@
 Menu="Dashboard:0"
+Markdown="false"
 ---
 <?php
 require_once '/usr/local/emhttp/plugins/impactguard/bridge.php';

@@ -1,6 +1,12 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<PLUGIN name="impactguard" author="alexphillips-dev" version="2026.12.09.20" launch="ImpactGuard" icon="impactguard.png" min="7.2.9" pluginURL="https://raw.githubusercontent.com/alexphillips-dev/ImpactGuard/dev/impactguard.plg" support="https://github.com/alexphillips-dev/ImpactGuard">
+<PLUGIN name="impactguard" author="alexphillips-dev" version="2026.12.09.21" launch="ImpactGuard" icon="impactguard.png" min="7.2.9" pluginURL="https://raw.githubusercontent.com/alexphillips-dev/ImpactGuard/dev/impactguard.plg" support="https://github.com/alexphillips-dev/ImpactGuard">
   <CHANGES>
+### 2026.12.09.21
+- Fix the Unraid Dashboard showing PHP source where the ImpactGuard inventory tile should appear.
+- Keep the Dashboard heading visible with Aurora active. ImpactGuard hides Aurora's duplicate heading only on the ImpactGuard tab.
+
+In Unraid, use **Plugins → Check for Updates**, update ImpactGuard, and hard-refresh the WebGUI. Open **Dashboard** to check the heading and the ImpactGuard inventory tile, then switch to **ImpactGuard** to check the tab heading.
+
 ### 2026.12.09.20
 - Open **History** to compare saved captures from the current boot. The workspace automatically compares the latest pair, shows before-and-after evidence, and links available components to the Dependency Map and Planner.
 - Open **Findings** to review confirmed missing paths used by running workloads and missing configured Docker networks. Findings group affected workloads and distinguish limited coverage from a clear result.
@@ -71,7 +77,7 @@ for path in /boot/config/plugins/impactguard /usr/local/libexec/impactguard "$we
         exit 1
     fi
 done
-archive=/boot/config/plugins/impactguard/impactguard-2026.12.09.20-x86_64-1.txz
+archive=/boot/config/plugins/impactguard/impactguard-2026.12.09.21-x86_64-1.txz
 if [[ -L $archive || ( -e $archive && ! -f $archive ) ]]; then
     printf '%s\n' 'ImpactGuard archive cache path is not an ordinary file.' >&2
     exit 1
@@ -79,9 +85,9 @@ fi
     ]]></INLINE>
   </FILE>
 
-  <FILE Name="/boot/config/plugins/impactguard/impactguard-2026.12.09.20-x86_64-1.txz">
-    <URL>https://raw.githubusercontent.com/alexphillips-dev/ImpactGuard/dev/archive/impactguard-2026.12.09.20-x86_64-1.txz</URL>
-    <SHA256>fa48868408d0e1f0ebfc81d3e6bb47d49188ac2f0c4e0162879eb431df10dc06</SHA256>
+  <FILE Name="/boot/config/plugins/impactguard/impactguard-2026.12.09.21-x86_64-1.txz">
+    <URL>https://raw.githubusercontent.com/alexphillips-dev/ImpactGuard/dev/archive/impactguard-2026.12.09.21-x86_64-1.txz</URL>
+    <SHA256>5ecb2a403e8eb88eeb32bb4f84d754f5007ccb5f4c02204a24467a97a5a93ba0</SHA256>
   </FILE>
 
   <FILE Run="/bin/bash">
@@ -93,9 +99,9 @@ unset ROOT
 umask 077
 cache=/boot/config/plugins/impactguard
 runtime=/run/impactguard
-package=impactguard-2026.12.09.20-x86_64-1
+package=impactguard-2026.12.09.21-x86_64-1
 archive=$cache/$package.txz
-expected=fa48868408d0e1f0ebfc81d3e6bb47d49188ac2f0c4e0162879eb431df10dc06
+expected=5ecb2a403e8eb88eeb32bb4f84d754f5007ccb5f4c02204a24467a97a5a93ba0
 trust_mode=unsigned
 release_signature=''
 release_key=$cache/release-trust.pem
@@ -361,7 +367,7 @@ set -euo pipefail
 export PATH=/usr/bin:/usr/sbin:/bin:/sbin
 unset ROOT
 umask 077
-package=impactguard-2026.12.09.20-x86_64-1
+package=impactguard-2026.12.09.21-x86_64-1
 cache=/boot/config/plugins/impactguard
 runtime=/run/impactguard
 record=/var/lib/pkgtools/packages/$package
