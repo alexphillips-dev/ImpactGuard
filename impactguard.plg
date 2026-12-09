@@ -1,6 +1,12 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<PLUGIN name="impactguard" author="alexphillips-dev" version="2026.12.09.14" launch="ImpactGuard" icon="impactguard.png" min="7.2.9" pluginURL="https://raw.githubusercontent.com/alexphillips-dev/ImpactGuard/dev/impactguard.plg" support="https://github.com/alexphillips-dev/ImpactGuard">
+<PLUGIN name="impactguard" author="alexphillips-dev" version="2026.12.09.15" launch="ImpactGuard" icon="impactguard.png" min="7.2.9" pluginURL="https://raw.githubusercontent.com/alexphillips-dev/ImpactGuard/dev/impactguard.plg" support="https://github.com/alexphillips-dev/ImpactGuard">
   <CHANGES>
+### 2026.12.09.15
+- When an installed Docker mount and its saved template reference the same storage path, ImpactGuard displays one connector in Diagram, List, Planner, and PDFs. Evidence retains both records, including their mount destinations and observation times.
+- Relationship filters still let you inspect the installed mount or saved assignment separately. Planner shows a simulated break on the mounted connection and preserves the saved configuration evidence.
+
+In Unraid, choose **Plugins → Check for Updates**, update ImpactGuard, and hard-refresh the WebGUI. Reopen a container that previously showed two arrows to the same path and inspect its connector.
+
 ### 2026.12.09.14
 - The footer lists components, relationships, and components hidden by filters. The legend shows the evidence styles, network states, and Planner simulation markers used in the current diagram.
 - Select a legend item to highlight matching lines or simulation markers. Select it again or press Escape in the diagram to clear the highlight. Other components and connections remain available for inspection.
@@ -91,7 +97,7 @@ for path in /boot/config/plugins/impactguard /usr/local/libexec/impactguard "$we
         exit 1
     fi
 done
-archive=/boot/config/plugins/impactguard/impactguard-2026.12.09.14-x86_64-1.txz
+archive=/boot/config/plugins/impactguard/impactguard-2026.12.09.15-x86_64-1.txz
 if [[ -L $archive || ( -e $archive && ! -f $archive ) ]]; then
     printf '%s\n' 'ImpactGuard archive cache path is not an ordinary file.' >&2
     exit 1
@@ -99,9 +105,9 @@ fi
     ]]></INLINE>
   </FILE>
 
-  <FILE Name="/boot/config/plugins/impactguard/impactguard-2026.12.09.14-x86_64-1.txz">
-    <URL>https://raw.githubusercontent.com/alexphillips-dev/ImpactGuard/dev/archive/impactguard-2026.12.09.14-x86_64-1.txz</URL>
-    <SHA256>be118cd122f119b6cf814098363357b33df20ec019fbbfbdde2b4a45ec6cce1e</SHA256>
+  <FILE Name="/boot/config/plugins/impactguard/impactguard-2026.12.09.15-x86_64-1.txz">
+    <URL>https://raw.githubusercontent.com/alexphillips-dev/ImpactGuard/dev/archive/impactguard-2026.12.09.15-x86_64-1.txz</URL>
+    <SHA256>bee8305bec29e20ca2f1e97b6bd072b9e1aaa4ee3a98052884b8364fb069eeb9</SHA256>
   </FILE>
 
   <FILE Run="/bin/bash">
@@ -113,9 +119,9 @@ unset ROOT
 umask 077
 cache=/boot/config/plugins/impactguard
 runtime=/run/impactguard
-package=impactguard-2026.12.09.14-x86_64-1
+package=impactguard-2026.12.09.15-x86_64-1
 archive=$cache/$package.txz
-expected=be118cd122f119b6cf814098363357b33df20ec019fbbfbdde2b4a45ec6cce1e
+expected=bee8305bec29e20ca2f1e97b6bd072b9e1aaa4ee3a98052884b8364fb069eeb9
 trust_mode=unsigned
 release_signature=''
 release_key=$cache/release-trust.pem
@@ -333,7 +339,7 @@ set -euo pipefail
 export PATH=/usr/bin:/usr/sbin:/bin:/sbin
 unset ROOT
 umask 077
-package=impactguard-2026.12.09.14-x86_64-1
+package=impactguard-2026.12.09.15-x86_64-1
 cache=/boot/config/plugins/impactguard
 runtime=/run/impactguard
 record=/var/lib/pkgtools/packages/$package

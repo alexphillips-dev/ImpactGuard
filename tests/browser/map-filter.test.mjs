@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {indexGraph} from '../../internal/server/static/explorer.js';
-import {cardHeight, edgeKey, exactEdgeIndex, groupNetworkConnections, groupRelationships, isDirectHub, layoutMap,
+import {cardHeight, edgeKey, exactEdgeIndex, groupConnections, groupRelationships, isDirectHub, layoutMap,
   networkLinkRoles, projectMap} from '../../internal/server/static/map-model.js';
+import {displayGraph} from '../../internal/server/static/resource-identity.js';
 
 function node(id, kind) {
   return {id, name: id, kind};
@@ -170,7 +171,7 @@ test('network connection grouping preserves exact traces and filters out underly
   const liveNetworks = new Set([network.id]);
   const trace = {path: ['app', network.id], hops: [live]};
   const unfiltered = project(graph, {anchor: network.id, trace});
-  const grouped = groupNetworkConnections(unfiltered.edges, index.nodes, liveNetworks);
+  const grouped = groupConnections(unfiltered.edges, index.nodes, liveNetworks);
   assert.deepEqual(unfiltered.active, new Set([edgeKey(live)]));
   assert.equal(grouped.edges.length, 1);
   const [[key, connection]] = grouped.edges;
@@ -181,11 +182,50 @@ test('network connection grouping preserves exact traces and filters out underly
   assert.notEqual(edgeKey(template), edgeKey(installed));
 
   const onlyConfigured = project(graph, {anchor: network.id, trace, filter: {confidence: 'observed', relation: 'configured_for'}});
-  const [[filteredKey, filtered]] = groupNetworkConnections(onlyConfigured.edges, index.nodes, liveNetworks).edges;
+  const [[filteredKey, filtered]] = groupConnections(onlyConfigured.edges, index.nodes, liveNetworks).edges;
   assert.equal(filteredKey, key);
   assert.equal(onlyConfigured.active.size, 0);
   assert.deepEqual(filtered.networkRoles, ['configured', 'template']);
   assert.deepEqual(filtered.evidence.map(item => item.source), ['Unraid Docker template']);
+});
+
+test('an installed mount and its saved assignment share one path connector with both evidence records', () => {
+  const app = node('app', 'container');
+  const template = {...node('template:app', 'docker_template'), name: app.name, attributes: {template_status: 'matches'}};
+  const path = {...node('path', 'storage_path'), name: '/mnt/user/example'};
+  const otherPath = {...node('alternate-path', 'storage_path'), name: path.name};
+  const mounted = {...edge(app.id, path.id), evidence: [
+    {source: 'docker inspect', detail: 'Bind mount /data'},
+    {source: 'docker inspect', detail: 'Bind mount /cache'},
+  ]};
+  const configured = {...edge(template.id, path.id, 'observed', 'configured_for'), evidence: [
+    {source: 'Unraid Docker template', detail: 'Saved bind mount /media'},
+  ]};
+  const different = {...configured, to: otherPath.id};
+  const separate = edge(app.id, path.id, 'observed', 'requires');
+  const graph = {nodes: [app, template, path, otherPath], edges: [configured, different, separate, mounted]};
+  const original = structuredClone(graph);
+  const displayed = displayGraph(graph).graph;
+  const index = indexGraph(displayed);
+  const trace = {path: [app.id, path.id], hops: [mounted]};
+  const complete = project(displayed, {trace});
+  const grouped = groupConnections(complete.edges, index.nodes, new Set());
+  const key = JSON.stringify([app.id, path.id, 'storage-connection']);
+  const connection = grouped.byKey.get(key);
+  assert.equal(grouped.edges.length, 3, 'Other path identities and unrelated relationship types remain distinct');
+  assert.equal(connection.relation, 'mounts');
+  assert.deepEqual(connection.members.map(({edge}) => edge.relation), ['mounts', 'configured_for']);
+  assert.deepEqual(connection.evidence, [...mounted.evidence, ...configured.evidence]);
+  assert.equal(grouped.aliases.get(edgeKey(mounted)), key);
+  assert.deepEqual(complete.active, new Set([edgeKey(mounted)]));
+  for (const [relation, expected] of [['mounts', mounted.evidence], ['configured_for', configured.evidence]]) {
+    const filtered = project(displayed, {filter: {relation}, trace});
+    const groupedFiltered = groupConnections(filtered.edges, index.nodes, new Set()).byKey.get(key);
+    assert.equal(groupedFiltered.relation, relation);
+    assert.deepEqual(groupedFiltered.evidence, expected);
+    assert.equal(filtered.active.has(edgeKey(mounted)), relation === 'mounts');
+  }
+  assert.deepEqual(graph, original);
 });
 
 test('unknown network targets preserve saved provenance and VM definitions remain configured', () => {

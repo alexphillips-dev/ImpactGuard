@@ -4,7 +4,7 @@ import {direction, locale, number, p, t} from './i18n.js';
 import {componentEvidenceFacts, dockerTemplateStatusLabel, isComparableDockerTemplate} from './map-evidence-facts.js';
 import {element, kindLabel} from './presentation.js';
 import {createMapLegend, edgeLegendKey, mapLegendGroups} from './map-legend.js';
-import {cardHeight, compareNodes, edgeKey, exactEdgeIndex, groupNetworkConnections, groupRelationships, isDirectHub, layoutMap, liveNetworkIDs, minCardWidth, networkLinkRoles, projectMap} from './map-model.js';
+import {cardHeight, compareNodes, edgeKey, exactEdgeIndex, groupConnections, groupRelationships, isDirectHub, layoutMap, liveNetworkIDs, minCardWidth, networkLinkRoles, projectMap} from './map-model.js';
 import {createMapViewport, maxMapScale} from './map-viewport.js';
 import {pdfSectionBlocks, pdfSections} from './pdf-content.js';
 import {buildPDFGraph, capturePDFViewport} from './pdf-graph.js';
@@ -702,6 +702,9 @@ export function createDependencyMap(root, {
   function relationshipLabel(edge, relationLabel = kindLabel) {
     const roles = edge.networkRoles ?? networkLinkRoles(edge, index.nodes, liveNetworks);
     if (roles.length) return roles.map(value => networkStyles[value].label).join(' · ');
+    if (edge.members?.length > 1) {
+      return [...new Set(edge.members.map(({edge}) => relationshipLabel(edge, relationLabel)))].join(' · ');
+    }
     const label = relationLabel(edge.relation);
     return edge.savedTemplateId ? [label, t('Saved Docker template')].join(' · ') : label;
   }
@@ -1222,7 +1225,7 @@ export function createDependencyMap(root, {
     }
     content.append(evidenceSection('endpoints', t('Connection'), endpoints));
     const records = relationshipEvidenceRecords(key, edge);
-    evidenceRecords(content, records, edge.members ? records.length : 12);
+    evidenceRecords(content, records, edge.networkRoles || edge.members?.length > 1 ? records.length : 12);
     sourceDetails(content, sources);
     return content;
   }
@@ -1391,7 +1394,7 @@ export function createDependencyMap(root, {
     evidenceLinks(content, t('Prerequisites'), 'prerequisites', prerequisites, 'to');
     evidenceLinks(content, t('Dependents'), 'dependents', dependents, 'from');
     const allDirect = new Map(connected.map(edge => [edgeKey(edge), edge]));
-    const omitted = groupNetworkConnections(allDirect, index.nodes, liveNetworks).edges.length - related.length;
+    const omitted = groupConnections(allDirect, index.nodes, liveNetworks).edges.length - related.length;
     if (omitted > 0) {
       content.append(element('p', p('{count} direct relationship outside this view.', '{count} direct relationships outside this view.', omitted), 'map-evidence-note'));
     }
@@ -1636,7 +1639,7 @@ export function createDependencyMap(root, {
     const previousNodes = projection?.nodes;
     const previousHub = connectionView?.hub;
     projection = projectMap(index, edges, selection, filter, activeTrace(), highlights, isResultHidden);
-    connectionView = {...groupNetworkConnections(projection.edges, index.nodes, liveNetworks), reachable: projection.reachable};
+    connectionView = {...groupConnections(projection.edges, index.nodes, liveNetworks), reachable: projection.reachable};
     connectionView.hub = isDirectHub(projection.nodes, connectionView.byKey.values(), selection);
     const layoutChanged = reflow && previousNodes && (previousHub !== connectionView.hub || previousNodes.size !== projection.nodes.size
       || [...projection.nodes].some(([id, {layer}]) => previousNodes.get(id)?.layer !== layer));

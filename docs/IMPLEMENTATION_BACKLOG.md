@@ -42,6 +42,7 @@
 - [x] Show Unraid’s cached Docker artwork on container cards and keep column headings in List view.
 - [x] Render full storage paths and component names on one line, with layout, connections, and Fit based on each card’s width.
 - [x] Group live and configured network observations by verified endpoints across Diagram, List, Planner, and PDF with distinct patterns and source evidence. Show a uniquely matched saved Docker template on the installed component.
+- [x] Group installed Docker mounts and saved-template assignments for the same path while preserving both records in the inspector, Planner, and reports.
 - **Accept:** no graph element relies on color alone; no user-supplied string enters `innerHTML`.
 
 ### IG-004 — Docker collector hardening

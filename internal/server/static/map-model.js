@@ -53,19 +53,25 @@ export function liveNetworkIDs(edges, nodes) {
   return ids;
 }
 
-// Collapse network endpoint pairs in the filtered view. Each exact edge remains
-// available separately for traversal, evidence, and analysis/simulation state.
-export function groupNetworkConnections(entries, nodes, liveNetworks) {
+function isDockerPathConnection(edge, nodes) {
+  return nodes.get(edge.to)?.kind === 'storage_path' && nodes.get(edge.from)?.kind === 'container'
+    && (edge.relation === 'mounts' || edge.relation === 'configured_for' && Boolean(edge.savedTemplateId));
+}
+
+// Group equivalent endpoints after filtering while preserving the exact
+// relationships used for evidence, analysis traces, and simulation state.
+export function groupConnections(entries, nodes, liveNetworks) {
   const visible = new Map();
   const grouped = new Map();
   for (const [key, edge] of entries) {
     const roles = networkLinkRoles(edge, nodes, liveNetworks);
     const [role] = roles;
-    if (!role) {
+    const kind = role ? 'network-connection' : isDockerPathConnection(edge, nodes) ? 'storage-connection' : '';
+    if (!kind) {
       visible.set(key, edge);
       continue;
     }
-    const pair = JSON.stringify([edge.from, edge.to, 'network-connection']);
+    const pair = JSON.stringify([edge.from, edge.to, kind]);
     if (!grouped.has(pair)) {
       grouped.set(pair, []);
       visible.set(pair, null);
@@ -75,14 +81,20 @@ export function groupNetworkConnections(entries, nodes, liveNetworks) {
   const aliases = new Map();
   for (const [pair, members] of grouped) {
     const roles = networkRoles.filter(role => members.some(member => member.role === role));
-    const matchingRole = members.filter(member => member.role === roles[0]);
-    const {edge: primary} = matchingRole.find(member => member.edge.confidence === 'observed') ?? matchingRole[0];
-    const primaryRole = roles[0];
-    for (const role of networkRoles) {
-      if (!roles.includes(role) && members.some(member => member.roles.includes(role))) roles.push(role);
+    const networkRole = roles[0];
+    const preferred = networkRole ? members.filter(member => member.role === networkRole)
+      : members.filter(({edge}) => edge.relation === 'mounts');
+    const candidates = preferred.length ? preferred : members;
+    const primary = candidates.find(member => member.edge.confidence === 'observed') ?? candidates[0];
+    const ordered = networkRole ? members : [primary, ...members.filter(member => member !== primary)];
+    const connection = {...primary.edge, members: ordered, evidence: ordered.flatMap(member => member.edge.evidence ?? [])};
+    if (networkRole) {
+      for (const role of networkRoles) {
+        if (!roles.includes(role) && members.some(member => member.roles.includes(role))) roles.push(role);
+      }
+      Object.assign(connection, {networkRole, networkRoles: roles});
     }
-    visible.set(pair, {...primary, networkRole: primaryRole, networkRoles: roles, members,
-      evidence: members.flatMap(member => member.edge.evidence ?? [])});
+    visible.set(pair, connection);
     for (const {key} of members) aliases.set(key, pair);
   }
   return {edges: [...visible], aliases, byKey: visible};

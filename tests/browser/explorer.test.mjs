@@ -706,6 +706,12 @@ test('PDF downloads preserve the filtered map and failed-disk preview, including
     {...edge, from: iconApp.id, to: network.id, relation: 'configured_for', evidence: [
       {source: 'Docker unresolved network reference', observed_at: capture, detail: 'The recorded Docker network ID is absent from the current inventory.'},
     ]},
+    {...edge, from: app.id, to: extra.id, relation: 'mounts', evidence: [
+      {source: 'docker inspect', observed_at: capture, detail: 'bind mount /private-installed-fixture from /mnt/user/inferred-fixture (writable: true)'},
+    ]},
+    {...edge, from: saved.id, to: extra.id, relation: 'configured_for', evidence: [
+      {source: 'Unraid Docker template', observed_at: earlierCapture, detail: 'Saved bind mount /private-template-fixture (read only: true)'},
+    ]},
     ...branch.map(node => ({...edge, from: node.id, to: pool.id, relation: 'requires', confidence: 'inferred'}))]};
   const snapshotID = 'e'.repeat(64);
   let previewRequests = 0;
@@ -885,6 +891,14 @@ test('PDF downloads preserve the filtered map and failed-disk preview, including
   assertEvidenceRow(networkPDF, /^E\d+ · container \d+ → network 1/i, 'Docker', 'Under 1 minute');
   assertEvidenceRow(networkPDF, /^E\d+ · container \d+ → network 1/i, 'Saved Docker templates', '1 to 7 days');
   assert.doesNotMatch(networkPDF.searchable + networkPDF.syntax, /private-network-(alias-)?fixture|network-id-fixture|Résumé fixture/);
+  await choose('#component', extra.id);
+  const storagePDF = await exportPDF('#map-download-pdf', 'impactguard-dependency-map-full-map-share-safe.pdf', 'dependency-storage-share-safe.pdf');
+  const storageRelationship = /^E\d+ · container 1 → storage path 1/i;
+  assertEvidenceRow(storagePDF, storageRelationship, 'Docker', 'Under 1 minute');
+  assertEvidenceRow(storagePDF, storageRelationship, 'Saved Docker templates', '1 to 7 days');
+  const storageReferences = [...storagePDF.searchable.matchAll(/(E\d+) · container 1 → storage path 1/gi)].map(([, ref]) => ref);
+  assert.equal(new Set(storageReferences).size, 1, 'Both storage records should reference the same exported connector');
+  assert.doesNotMatch(storagePDF.searchable + storagePDF.syntax, /private-(installed|template)-fixture|inferred-fixture|Résumé fixture/);
   await choose('#component', pool.id);
   await choose('#map-confidence', 'observed');
   await choose('#map-pdf-scope', 'current');
@@ -934,7 +948,7 @@ test('PDF downloads preserve the filtered map and failed-disk preview, including
   await until(() => evaluate(`Boolean(${query('#diagnostic-preview')}.textContent)`), 'Browser-only PDF diagnostics did not load');
   const exportedDiagnostics = JSON.parse(await evaluate(`${query('#diagnostic-preview')}.textContent`));
   assert.equal(exportedDiagnostics.server_status, 'unavailable');
-  assert.equal(exportedDiagnostics.browser.detail.event_counts.map_pdf_download_started, 6);
+  assert.equal(exportedDiagnostics.browser.detail.event_counts.map_pdf_download_started, 7);
   assert.equal(exportedDiagnostics.browser.detail.event_counts.planner_pdf_download_started, 1);
   assert.equal(exportedDiagnostics.browser.detail.event_counts.planner_pdf_failed, 1);
   assert.deepEqual(runtimeErrors, []);
@@ -2415,7 +2429,9 @@ test('verified identities unite network and template cards while preserving Dock
   });
   const graph = {...initialGraph, nodes: [installed, saved, savedOnly, stopped, oldAssignment, bridge, vmBridge,
     share, path, missing, remote, engine, verified, first], edges: [
+    links(installed, path, 'mounts', 'docker inspect', 'bind mount /live-config from /mnt/user/example/<svg> (writable: true)'),
     links(saved, path, 'configured_for', 'Unraid Docker template', 'Saved bind mount /config (read only: true)'),
+    links(saved, missing, 'configured_for', 'Unraid Docker template', 'Saved bind mount /old-config (read only: true)'),
     links(installed, bridge, 'attached_to', 'docker inspect', 'Active Docker endpoint on bridge'),
     links(saved, bridge, 'configured_for', 'Unraid Docker template', 'Saved Docker network assignment.'),
     links(savedOnly, bridge, 'configured_for', 'Unraid Docker template', 'Saved Docker network assignment.'),
@@ -2464,6 +2480,9 @@ test('verified identities unite network and template cards while preserving Dock
   const click = selector => evaluate(`document.querySelector(${JSON.stringify(selector)}).click()`);
   const evidence = () => evaluate("document.querySelector('#map-evidence').textContent");
   const evidenceSection = name => evaluate(`document.querySelector('#map-evidence [data-evidence-section="${name}"]').textContent`);
+  const connections = (surface, target) => evaluate(`Array.from(document.querySelectorAll(${JSON.stringify(
+    `${surface} [data-edge-from="${installed.id}"][data-edge-to="${target.id}"]`,
+  )}), edge => edge.dataset.edgeRelation)`);
   const visibleLegend = attribute => evaluate(`Array.from(document.querySelectorAll('#map-legend [data-' + ${JSON.stringify(attribute)} + ']'))
     .filter(control => !control.closest('[hidden]')).map(control => control.getAttribute('data-' + ${JSON.stringify(attribute)})).sort()`);
   const legendButton = key => `#map-legend button[data-legend-key="${key}"]`;
@@ -2606,9 +2625,26 @@ test('verified identities unite network and template cards while preserving Dock
   assert.match(await evidence(), /The recorded Docker network ID is absent from the current inventory\./);
 
   await pick(installed.id);
+  await click('[data-map-mode="diagram"]');
+  assert.deepEqual(await connections('#network-plot', path), ['mounts'], 'A matching installed mount and template should draw one connector');
+  assert.deepEqual(await connections('#network-plot', missing), ['configured_for'], 'A different saved path should keep its own connector');
   await click('[data-map-mode="list"]');
-  await click('#graph-relations [data-edge-relation="configured_for"]:not([data-network-role])');
-  assert.match(await evidence(), /Saved bind mount \/config \(read only: true\)/);
+  assert.deepEqual(await connections('#graph-relations', path), ['mounts']);
+  await click(`#graph-relations [data-edge-from="${installed.id}"][data-edge-to="${path.id}"]`);
+  let storageRecords = await evidenceSection('records');
+  assert.match(storageRecords, /docker inspect.*\/live-config/);
+  assert.match(storageRecords, /Unraid Docker template.*Saved bind mount \/config \(read only: true\)/);
+  await setRelationship('mounts');
+  assert.deepEqual(await connections('#graph-relations', path), ['mounts']);
+  storageRecords = await evidenceSection('records');
+  assert.match(storageRecords, /docker inspect.*\/live-config/);
+  assert.doesNotMatch(storageRecords, /Unraid Docker template/);
+  await setRelationship('configured_for');
+  assert.deepEqual(await connections('#graph-relations', path), ['configured_for']);
+  storageRecords = await evidenceSection('records');
+  assert.match(storageRecords, /Unraid Docker template.*\/config/);
+  assert.doesNotMatch(storageRecords, /docker inspect|\/live-config/);
+  await setRelationship('');
   await click('#map-evidence .map-evidence-endpoints > div:last-child button');
   await click('#map-evidence [data-focus-target]');
   assert.equal(await evaluate("document.querySelector('#component').value"), path.id);
@@ -2660,15 +2696,16 @@ test('Planner previews one action on a pinned capture and keeps the evidence and
   const network = {id: 'docker-network:planner', name: 'bridge', kind: 'network', attributes: {namespace: 'docker', docker_network_inventory: 'present'}};
   const saved = {id: 'template:planner', name: container.name, kind: 'docker_template', attributes: {template_status: 'matches'}};
   const relationship = (from, to, relation) => ({...edge, from: from.id, to: to.id, relation});
-  const mount = relationship(container, path, 'mounts');
+  const mount = {...relationship(container, path, 'mounts'), evidence: [{source: 'docker inspect', detail: 'Installed storage mount fixture'}]};
   const shareMount = relationship(container, sharePath, 'mounts');
   const client = relationship(peer, container, 'requires');
   const backing = relationship(path, disk, 'hosted_on');
   const poolBacking = {...relationship(sharePath, pool, 'hosted_on'), confidence: 'inferred'};
   const attachment = {...relationship(container, network, 'attached_to'), evidence: [{source: 'docker inspect', detail: 'Active endpoint fixture'}]};
   const savedAssignment = {...relationship(saved, network, 'configured_for'), evidence: [{source: 'Unraid Docker template', detail: 'Saved assignment fixture'}]};
+  const savedMount = {...relationship(saved, path, 'configured_for'), evidence: [{source: 'Unraid Docker template', detail: 'Saved storage mount fixture'}]};
   const graph = {...initialGraph, nodes: [container, peer, path, sharePath, disk, pool, network, saved],
-    edges: [mount, shareMount, client, backing, poolBacking, attachment, savedAssignment]};
+    edges: [mount, shareMount, client, backing, poolBacking, attachment, savedAssignment, savedMount]};
   const originalSnapshot = 'a'.repeat(64);
   const updatedSnapshot = 'b'.repeat(64);
   let captureID = originalSnapshot;
@@ -2848,6 +2885,8 @@ test('Planner previews one action on a pinned capture and keeps the evidence and
   assert.equal(await attribute(card(path.id), 'data-simulation-state'), null, 'Removing a container must keep its bind-mounted path');
   assert.equal(await attribute(card(path.id), 'transform'), moved, 'Live updates must keep the moved card in place');
   assert.equal(await read('#planner-map-zoom-status'), zoom, 'Live updates must preserve the zoom level');
+  assert.equal(await evaluate(`document.querySelectorAll(${JSON.stringify(arrow(mount))}).length`), 1,
+    'There should be one simulated connector for the mounted and saved versions of the same path');
   assert.equal(await attribute(arrow(mount), 'data-simulation-state'), 'broken');
   assert.equal(await read(`${arrow(mount)} .map-simulation-glyph text`), '×');
   assert.equal(await attribute(`${arrow(mount)} .edge-line`, 'marker-start'), 'url(#planner-ig-observed-arrow)');
@@ -2874,6 +2913,11 @@ test('Planner previews one action on a pinned capture and keeps the evidence and
   assert.match(await read('#planner-map-evidence'), /Saved assignment fixture/);
   await click(arrow(mount));
   assert.match(await read('#planner-map-evidence'), /Simulated break.*Simulate container removal.*interrupts this connection.*Recorded evidence/s);
+  const [installedPlanRecord, savedPlanRecord] = await evaluate(`Array.from(
+    document.querySelectorAll('#planner-map-evidence [data-evidence-section="records"] li'), row => row.textContent)`);
+  assert.match(installedPlanRecord, /mounts.*Simulated break.*Installed storage mount fixture/);
+  assert.match(savedPlanRecord, /configured for.*Saved storage mount fixture/);
+  assert.doesNotMatch(savedPlanRecord, /Simulated break/);
   assert.equal(await available('#network-plot [data-simulation-state]'), false, 'Planner must leave the dependency map independent');
 
   releasePreview = undefined;

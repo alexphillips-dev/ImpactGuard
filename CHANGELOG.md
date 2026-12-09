@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026.12.09.15 — Group matching Docker path connectors
+
+A container’s installed mount and matching saved-template path now share one connector. Each record keeps its own evidence and remains available through relationship filters. See the [release notes](docs/releases/2026.12.09.15.md).
+
 ## 2026.12.09.14 — Interactive diagram legend
 
 The diagram groups evidence, network, and Planner markers under the map. Select a legend item to highlight matching connections, and see which components the filters hide. See the [release notes](docs/releases/2026.12.09.14.md).

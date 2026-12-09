@@ -11,7 +11,7 @@ import {watchNativeActivity} from './native-activity.js';
 import {createStorageCoverageDetails} from './storage-coverage-details.js';
 import {createDockerTemplateIssues} from './docker-template-issues.js';
 import {componentOptionLabels, displayGraph} from './resource-identity.js';
-import {exactEdgeIndex, groupNetworkConnections, liveNetworkIDs} from './map-model.js';
+import {exactEdgeIndex, groupConnections, liveNetworkIDs} from './map-model.js';
 
 const historyCopyWarning = msg('Inventory refreshed. The history copy could not be saved.');
 const savedTemplatePrompt = msg('Saved templates are available for configuration review.');
@@ -231,7 +231,7 @@ function openStorageDependent(id) {
 function summarize(graph) {
   const {nodes} = graph === state.graph ? state.index : indexGraph(graph);
   const edges = exactEdgeIndex(graph, {nodes});
-  const connections = groupNetworkConnections(edges, nodes, liveNetworkIDs(edges.values(), nodes)).edges;
+  const connections = groupConnections(edges, nodes, liveNetworkIDs(edges.values(), nodes)).edges;
   elements.nodeCount.textContent = number(graph.nodes.length);
   elements.edgeCount.textContent = number(connections.length);
   elements.observedCount.textContent = number(connections.filter(([, edge]) => edge.confidence === 'observed').length);
