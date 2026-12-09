@@ -3,6 +3,7 @@ import {componentName, coverageReasonLabel, coverageSourceLabel, coverageStateLa
 import {direction, locale, number, p, t} from './i18n.js';
 import {componentEvidenceFacts, dockerTemplateStatusLabel, isComparableDockerTemplate} from './map-evidence-facts.js';
 import {element, kindLabel} from './presentation.js';
+import {createMapLegend, edgeLegendKey, mapLegendGroups} from './map-legend.js';
 import {cardHeight, compareNodes, edgeKey, exactEdgeIndex, groupNetworkConnections, groupRelationships, isDirectHub, layoutMap, liveNetworkIDs, minCardWidth, networkLinkRoles, projectMap} from './map-model.js';
 import {createMapViewport, maxMapScale} from './map-viewport.js';
 import {pdfSectionBlocks, pdfSections} from './pdf-content.js';
@@ -261,15 +262,6 @@ export function createDependencyMap(root, {
 }) {
   const find = id => root.querySelector(`#${idPrefix}${id}`);
   const topology = find('map-topology');
-  const legend = topology.querySelector('.legend');
-  const networkLegend = new Map(Object.entries(networkStyles).map(([role, {label}]) => {
-    const entry = element('span');
-    const sample = element('i', role === 'unconfirmed' ? '?' : undefined);
-    sample.setAttribute('aria-hidden', 'true');
-    entry.dataset.networkRole = role;
-    entry.append(sample, element('span', label));
-    return [role, entry];
-  }));
   const diagram = find('map-diagram');
   const svg = find('network-svg');
   const plot = find('network-plot');
@@ -299,6 +291,13 @@ export function createDependencyMap(root, {
   const media = window.matchMedia(narrowScreen);
   const compactList = window.matchMedia(stackedInspector);
   const modeButtons = [...find('map-mode').querySelectorAll('[data-map-mode]')];
+  const legend = createMapLegend(find('map-legend'), plot, mapLegendGroups(networkStyles, simulationStates), () => {
+    const target = diagram.hidden ? modeButtons.find(button => button.getAttribute('aria-pressed') === 'true') : diagram;
+    target?.focus({preventScroll: true});
+  });
+  topology.addEventListener('keydown', event => {
+    if (!event.defaultPrevented && event.key === 'Escape' && legend.clear()) event.preventDefault();
+  });
   const slots = new Map();
   const controls = new Map();
   const movedCards = new Map();
@@ -362,7 +361,7 @@ export function createDependencyMap(root, {
       exclusionsActive: Boolean(isResultHidden),
       visibleComponents: overviewOpen ? overviewRows.children.length : projection?.nodes.size,
       visibleRelationships: overviewOpen ? 0 : connectionView?.edges.length,
-      hiddenComponents: overviewOpen ? 0 : projection?.hidden.size,
+      hiddenComponents: overviewOpen ? 0 : projection?.hiddenCount,
       movedCards: movedCards.size, inspectType: overviewOpen ? undefined : inspection?.type,
       traceActive: !overviewOpen && Boolean(activeTrace()),
       zoom: view === 'diagram' && !diagram.hidden ? zoom : undefined,
@@ -407,7 +406,7 @@ export function createDependencyMap(root, {
         {label: t('Relationship'), value: relation.value && privacy.relation(relation.value)},
       );
       metrics.push(...graphPDFMetrics());
-      if (projection.hidden.size) summary.push({label: t('Components hidden by filters'), value: number(projection.hidden.size)});
+      if (projection.hiddenCount) summary.push({label: t('Components hidden by filters'), value: number(projection.hiddenCount)});
       const {graph, nodes, connections} = reportGraph(privacy);
       const returns = new Map();
       let shownNodes = new Set(graph.nodes.map(node => node.id));
@@ -821,7 +820,7 @@ export function createDependencyMap(root, {
     const label = state ? [edgeName(edge), simulationStates[state].label].join(' · ') : edgeName(edge);
     const group = svgControl({
       class: 'map-edge', 'data-edge-from': edge.from, 'data-edge-to': edge.to, 'data-edge-relation': edge.relation,
-      'data-edge-key': key,
+      'data-edge-key': key, 'data-legend-key': edgeLegendKey({confidence, networkRole: edge.networkRole, state}),
       'data-confidence': confidence, 'data-stale': isStale, 'data-highlighted': keys.some(candidate => highlights.has(candidate)),
       'data-active-path': keys.some(candidate => projection.active.has(candidate)),
     }, isStale ? t('{label} · stale evidence', {label}) : label, () => inspect('edge', key, media.matches));
@@ -830,7 +829,8 @@ export function createDependencyMap(root, {
     const arrow = !state && edge.networkRole ? `network-${edge.networkRole}` : confidence;
     const line = svgElement('path', {class: 'edge-line', 'marker-start': `url(#${idPrefix}ig-${arrow}-arrow)`, 'aria-hidden': true});
     const tail = state === 'broken' ? svgElement('path', {class: 'edge-line edge-break-tail', 'aria-hidden': true}) : null;
-    const marker = ['broken', 'uncertain', 'partial'].includes(state) ? simulationGlyph(state) : edge.networkRole === 'unconfirmed' ? uncertainNetworkGlyph() : null;
+    const marker = ['broken', 'uncertain', 'partial'].includes(state) ? simulationGlyph(state)
+      : !state && edge.networkRole === 'unconfirmed' ? uncertainNetworkGlyph() : null;
     const badge = isStale && !marker ? svgElement('circle', {r: 4, class: 'map-stale-edge', 'aria-hidden': true}) : null;
     group.append(hit, line);
     if (state) group.dataset.simulationState = state;
@@ -892,6 +892,7 @@ export function createDependencyMap(root, {
     group.append(name);
     if (state) {
       group.dataset.simulationState = state;
+      group.dataset.legendKey = `simulation:${state}`;
       const marker = simulationGlyph(state, 8);
       marker.setAttribute('transform', `translate(${position.width - 1} 1)`);
       group.append(marker);
@@ -1659,14 +1660,10 @@ export function createDependencyMap(root, {
       components: p('{count} component', '{count} components', visibleCount),
       relationships: p('{count} relationship', '{count} relationships', connectionView.edges.length),
     }) : t('Choose a component to explore');
-    const hidden = projection.hidden.size;
+    const hidden = projection.hiddenCount;
     find('graph-scope').textContent = hidden
       ? [scope, p('{count} component hidden by filters', '{count} components hidden by filters', hidden)].join(' · ') : scope;
-    const visibleRoles = new Set(connectionView.edges.map(([, edge]) => edge.networkRole));
-    for (const [role, entry] of networkLegend) {
-      if (visibleRoles.has(role)) legend.append(entry);
-      else entry.remove();
-    }
+    legend.update();
     find('map-fit').disabled = !visibleCount;
     confidence.disabled = !visibleCount;
     relation.disabled = !visibleCount;
@@ -1736,6 +1733,7 @@ export function createDependencyMap(root, {
     const next = index.nodes.has(canonical) ? canonical : '';
     if (next !== selection) {
       clearSimulation();
+      legend.clear();
       selection = next;
       inspection = next ? {type: 'node', key: next} : null;
       slots.clear();

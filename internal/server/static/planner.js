@@ -377,20 +377,6 @@ export function createPlanner(root, {request, reloadSnapshot, containerIconURL, 
     const coverage = coverageStateLabel(preview.report.coverage_state);
     counts.append(element('span', preview.timeline ? t('Current step coverage · {coverage}', {coverage}) : coverage, 'freshness'));
     summary.append(counts);
-    const legend = element('div', undefined, 'planner-legend');
-    const categories = [
-      ['×', 'broken', t('Simulated break')], ['!', 'affected', t('Potentially affected')], ['?', 'uncertain', t('Uncertain impact')],
-    ];
-    if (verified) categories.push(['◐', 'partial', t('Verified file impact')]);
-    for (const [symbol, key, label] of categories) {
-      const entry = element('span', undefined, 'planner-legend-item');
-      entry.dataset.simulationState = key;
-      const glyph = element('strong', symbol);
-      glyph.setAttribute('aria-hidden', 'true');
-      entry.append(glyph, element('span', label));
-      legend.append(entry);
-    }
-    summary.append(legend);
     const storageAssessment = storageAssessments.get(preview.storage_assessment);
     if (storageAssessment) {
       summary.append(element('p', t(storageAssessment), 'planner-uncertainty'));

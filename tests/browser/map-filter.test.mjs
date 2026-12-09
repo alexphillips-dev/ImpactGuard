@@ -110,6 +110,8 @@ test('inferred disks and their disconnected branches are hidden while verified r
 
   const observed = project(graph, {filter: {confidence: 'observed'}, hide: hideInferredDisks});
   assert.equal(observed.hidden.size, 0);
+  assert.equal(filtered.hiddenCount, original.nodes.size - filtered.nodes.size);
+  assert.equal(observed.hiddenCount, original.nodes.size - observed.nodes.size);
   assert.ok(observed.edges.every(([, link]) => link.confidence === 'observed'));
 });
 

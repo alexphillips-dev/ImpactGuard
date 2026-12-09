@@ -431,21 +431,12 @@ html:not(:where(.Theme--white, .Theme--black, .Theme--azure, .Theme--gray)) #imp
 #impactguard-app .map-tools select { min-width: 90px; min-height: 34px; margin-top: 3px; padding: 3px 7px; font-size: 13px; }
 #impactguard-app .map-zoom { margin-inline-start: auto; }
 #impactguard-app .map-zoom output { display: inline-block; min-width: 3.1em; text-align: center; color: var(--ig-muted); font-size: 12px; }
-#impactguard-app .legend { display: flex; flex-wrap: wrap; gap: 10px; color: var(--ig-muted); font-size: 12px; }
-#impactguard-app .legend span { white-space: nowrap; display: flex; align-items: center; gap: 5px; }
-#impactguard-app .legend i { display: inline-block; width: 17px; height: 2px; background: var(--ig-muted); }
-#impactguard-app .legend .inferred { background: transparent; border-top: 2px dashed var(--ig-warning); }
+#impactguard-app [data-confidence="inferred"] { --ig-evidence-color: var(--ig-warning); --ig-evidence-dashes: 5 4; }
+#impactguard-app [data-confidence="unknown"] { --ig-evidence-dashes: 2 3; }
 #impactguard-app [data-network-role="live"] { --ig-network-color: var(--ig-success); }
-#impactguard-app [data-network-role="configured"] { --ig-network-color: var(--ig-accent); }
-#impactguard-app [data-network-role="template"] { --ig-network-color: var(--ig-muted); }
-#impactguard-app [data-network-role="unconfirmed"] { --ig-network-color: var(--ig-warning); }
-#impactguard-app .legend [data-network-role] i { width: 22px; background: var(--ig-network-color); }
-#impactguard-app .legend [data-network-role="configured"] i { background: linear-gradient(to right, var(--ig-network-color) 0 9px, transparent 9px 13px, var(--ig-network-color) 13px 22px); }
-#impactguard-app .legend [data-network-role="template"] i { background: repeating-linear-gradient(to right, var(--ig-network-color) 0 2px, transparent 2px 5px); }
-#impactguard-app .legend [data-network-role="unconfirmed"] i {
-  width: 15px; height: 15px; display: grid; place-items: center; border: 1px solid currentColor; border-radius: 50%;
-  background: transparent; color: var(--ig-network-color); font: 700 11px/1 system-ui;
-}
+#impactguard-app [data-network-role="configured"] { --ig-network-color: var(--ig-accent); --ig-network-dashes: 10 4; }
+#impactguard-app [data-network-role="template"] { --ig-network-color: var(--ig-muted); --ig-network-dashes: 2 4; }
+#impactguard-app [data-network-role="unconfirmed"] { --ig-network-color: var(--ig-warning); --ig-network-dashes: 2 5; }
 #impactguard-app .graph-stage {
   position: relative;
   block-size: clamp(240px, 74vh, 960px);
@@ -499,14 +490,13 @@ html:not(:where(.Theme--white, .Theme--black, .Theme--azure, .Theme--gray)) #imp
 #impactguard-app .map-node:is(:hover, :focus-visible, [aria-pressed="true"]) .map-node-box { stroke: var(--ig-accent); stroke-width: 2.5; }
 #impactguard-app .map-node[data-highlighted="true"] .map-node-box { stroke: var(--ig-accent); }
 #impactguard-app .map-node[data-active-path="true"] .map-node-box { fill: var(--ig-selected); }
-#impactguard-app .map-edge .edge-line { fill: none; stroke: var(--ig-muted); stroke-width: 1.8; stroke-linecap: butt; pointer-events: none; }
-#impactguard-app .map-edge[data-confidence="inferred"] .edge-line { stroke: var(--ig-warning); stroke-dasharray: 5 4; }
-#impactguard-app .map-edge[data-confidence="unknown"] .edge-line { stroke: var(--ig-muted); stroke-dasharray: 2 3; }
-#impactguard-app .map-edge[data-network-role]:not([data-simulation-state]) .edge-line { stroke: var(--ig-network-color); }
-#impactguard-app .map-edge[data-network-role="live"]:not([data-simulation-state]) .edge-line { stroke-dasharray: none; }
-#impactguard-app .map-edge[data-network-role="configured"]:not([data-simulation-state]) .edge-line { stroke-dasharray: 10 4; }
-#impactguard-app .map-edge[data-network-role="template"]:not([data-simulation-state]) .edge-line { stroke-dasharray: 2 4; }
-#impactguard-app .map-edge[data-network-role="unconfirmed"]:not([data-simulation-state]) .edge-line { stroke-dasharray: 2 5; }
+#impactguard-app .map-edge .edge-line {
+  fill: none; stroke: var(--ig-evidence-color, var(--ig-muted)); stroke-dasharray: var(--ig-evidence-dashes, none);
+  stroke-width: 1.8; stroke-linecap: butt; pointer-events: none;
+}
+#impactguard-app .map-edge[data-network-role]:not([data-simulation-state]) .edge-line {
+  stroke: var(--ig-network-color); stroke-dasharray: var(--ig-network-dashes, none);
+}
 #impactguard-app .map-edge .edge-hit { fill: none; stroke: transparent; stroke-width: 16; pointer-events: stroke; }
 #impactguard-app .map-edge:is(:hover, :focus-visible, [aria-pressed="true"], [data-highlighted="true"]) .edge-line { stroke-width: 3; }
 #impactguard-app .map-edge[data-active-path="true"] .edge-line { stroke-width: 3.5; }
@@ -521,17 +511,53 @@ html:not(:where(.Theme--white, .Theme--black, .Theme--azure, .Theme--gray)) #imp
 }
 #impactguard-app .map-links-muted .map-edge:not([data-active-path="true"]) { opacity: 0.45; }
 #impactguard-app .map-links-muted .map-edge:is(:hover, :focus-visible, [aria-pressed="true"]) { opacity: 1; }
+#impactguard-app .map-legend-links-active .map-edge:not([data-legend-match="true"]) { opacity: .28; }
+#impactguard-app .map-legend-links-active .map-edge:is(:hover, :focus-visible, [data-legend-match="true"]) { opacity: 1; }
+#impactguard-app .map-legend-links-active .map-edge[data-legend-match="true"] .edge-line { stroke-width: 3.5; }
+#impactguard-app .map-legend-nodes-active .map-node:not([data-legend-match="true"]) .map-simulation-glyph { opacity: .45; }
+#impactguard-app .map-legend-nodes-active .map-node[data-legend-match="true"] .map-node-box { stroke-width: 3.5; }
 #impactguard-app .map-stale-edge { fill: var(--ig-warning); stroke: var(--ig-border); stroke-width: 1; pointer-events: none; }
 #impactguard-app .graph-empty { padding: 16px; color: var(--ig-muted); text-align: center; }
 #impactguard-app .graph-footer {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 5px 10px;
-  padding: 9px 14px;
+  display: grid;
+  gap: 6px;
+  margin: 5px 14px 0;
+  padding: 8px 0 10px;
+  border-block-start: 1px solid var(--ig-border);
   color: var(--ig-muted);
   font-size: 12px;
+}
+#impactguard-app .map-legend {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px;
+}
+#impactguard-app .map-legend-group {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 4px;
+  min-inline-size: 0; max-inline-size: 100%;
+}
+#impactguard-app .map-legend-heading { color: var(--ig-text); font-weight: 650; margin-inline-end: 3px; }
+#impactguard-app .map-legend-control {
+  display: inline-flex; align-items: center; gap: 5px;
+  min-block-size: 28px; max-inline-size: 100%; padding: 3px 7px;
+  border: 1px solid var(--ig-border); border-radius: 6px;
+  background: var(--ig-panel); color: var(--ig-text);
+  font: inherit; text-align: start; overflow-wrap: anywhere;
+}
+#impactguard-app .map-legend-control:hover { background: var(--ig-hover); }
+#impactguard-app .map-legend-control[aria-pressed="true"] {
+  border-color: var(--ig-accent); background: var(--ig-selected); box-shadow: inset 0 0 0 1px var(--ig-accent);
+}
+#impactguard-app .map-legend-control:focus-visible { outline: 2px solid var(--ig-accent); outline-offset: 2px; }
+#impactguard-app .map-legend-sample {
+  flex: none;
+  color: var(--ig-simulation-color, var(--ig-network-color, var(--ig-evidence-color, var(--ig-muted))));
+}
+#impactguard-app .map-legend-sample path {
+  fill: none; stroke: currentColor; stroke-width: 1.8;
+  stroke-dasharray: var(--ig-simulation-dashes, var(--ig-network-dashes, var(--ig-evidence-dashes, none)));
+}
+#impactguard-app .map-legend-sample circle { fill: var(--ig-inset); stroke: currentColor; }
+#impactguard-app .map-legend-sample text {
+  fill: currentColor; font: 700 10px system-ui; text-anchor: middle; dominant-baseline: central;
 }
 #impactguard-app .graph-alternative { container: relationship-list / inline-size; margin: 0 14px; min-width: 0; }
 #impactguard-app .map-list-header {
@@ -760,7 +786,7 @@ html:not(:where(.Theme--white, .Theme--black, .Theme--azure, .Theme--gray)) #imp
   min-inline-size: 0;
   display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); align-items: end; gap: 12px;
 }
-#impactguard-app :is(.planner-buttons, .planner-scenarios, .planner-history, .planner-feedback, .planner-counts, .planner-legend) {
+#impactguard-app :is(.planner-buttons, .planner-scenarios, .planner-history, .planner-feedback, .planner-counts) {
   display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
 }
 #impactguard-app .planner-buttons { flex: 1 1 auto; max-inline-size: 100%; justify-content: space-between; gap: 8px 12px; }
@@ -775,16 +801,10 @@ html:not(:where(.Theme--white, .Theme--black, .Theme--azure, .Theme--gray)) #imp
 }
 #impactguard-app .planner-counts { font-weight: 700; }
 #impactguard-app .planner-counts > span { padding-inline-end: 8px; }
-#impactguard-app .planner-legend { column-gap: 12px; }
-#impactguard-app .planner-legend-item { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; }
-#impactguard-app .planner-legend-item strong {
-  display: grid; place-items: center; border: 1px solid var(--ig-simulation-color); border-radius: 50%;
-  width: 17px; height: 17px; line-height: 1; color: var(--ig-simulation-color);
-}
 #impactguard-app .planner-uncertainty { flex-basis: 100%; color: var(--ig-warning); font-size: 12px; }
 #impactguard-app [data-simulation-state="affected"] { --ig-simulation-color: var(--ig-accent); }
 #impactguard-app [data-simulation-state="partial"] { --ig-simulation-color: var(--ig-danger); }
-#impactguard-app [data-simulation-state="uncertain"] { --ig-simulation-color: var(--ig-warning); }
+#impactguard-app [data-simulation-state="uncertain"] { --ig-simulation-color: var(--ig-warning); --ig-simulation-dashes: 4 4; }
 #impactguard-app [data-simulation-state="broken"] { --ig-simulation-color: var(--ig-danger); }
 #impactguard-app [data-simulation-state="keeps_access"] { --ig-simulation-color: var(--ig-success); }
 #impactguard-app [data-simulation-state="removed"],
@@ -795,7 +815,7 @@ html:not(:where(.Theme--white, .Theme--black, .Theme--azure, .Theme--gray)) #imp
   fill: var(--ig-simulation-color); font-size: 13px; font-weight: 700; text-anchor: middle; dominant-baseline: central;
 }
 #impactguard-app .map-edge[data-simulation-state] .edge-line { stroke: var(--ig-simulation-color); stroke-width: 2.6; }
-#impactguard-app .map-edge[data-simulation-state="uncertain"] .edge-line { stroke-dasharray: 4 4; }
+#impactguard-app .map-edge[data-simulation-state="uncertain"] .edge-line { stroke-dasharray: var(--ig-simulation-dashes); }
 #impactguard-app .map-edge[data-simulation-state]:is(:hover, :focus-visible, [aria-pressed="true"], [data-active-path="true"]) .edge-line { stroke-width: 3.6; }
 #impactguard-app .map-node[data-simulation-state] .map-node-box { stroke: var(--ig-simulation-color); stroke-width: 2.2; }
 #impactguard-app .map-node:is([data-simulation-state="removed"], [data-simulation-state="unavailable"]) .map-node-box {

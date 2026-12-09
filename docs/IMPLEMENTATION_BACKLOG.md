@@ -37,6 +37,7 @@
 - [x] Keep the Hide results menu readable under native WebGUI font sizing and within narrow viewports.
 - [x] Compact the automatic diagram layout and refit when filters change its visible cards.
 - [x] Group large direct neighborhoods by resource type around the selected component and wrap dense layers in deeper diagrams, including Planner and full-map PDF overviews.
+- [x] Group the displayed diagram styles in an interactive legend and highlight matching connectors and Planner markers. Report components hidden by relationship, confidence, or result filters.
 - [x] Separate evidence identity, captured component facts, direct relationships, recorded observations, and source coverage in the inspector.
 - [x] Show Unraid’s cached Docker artwork on container cards and keep column headings in List view.
 - [x] Render full storage paths and component names on one line, with layout, connections, and Fit based on each card’s width.

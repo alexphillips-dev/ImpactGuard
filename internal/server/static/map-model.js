@@ -143,7 +143,8 @@ export function projectMap(index, edges, selected, filter, trace, highlighted, i
   const visible = new Map();
   const active = new Set();
   if (!index.nodes.has(selected)) {
-    return {nodes: new Map(), edges: [], active, reachable: {dependents: new Set(), prerequisites: new Set()}, hidden: new Set()};
+    return {nodes: new Map(), edges: [], active, reachable: {dependents: new Set(), prerequisites: new Set()},
+      hidden: new Set(), hiddenCount: 0};
   }
   const includeEdge = edge => matchingEdge(edge, filter);
   const initial = walkMap(index, selected, includeEdge);
@@ -210,7 +211,13 @@ export function projectMap(index, edges, selected, filter, trace, highlighted, i
   const ranked = [...visible].sort(([a, edgeA], [b, edgeB]) => {
     return priority(a, edgeA) - priority(b, edgeB) || a.localeCompare(b);
   });
-  return {nodes: new Map(orderedNodes), edges: ranked, active, reachable, hidden};
+  let hiddenCount = hidden.size;
+  if (filter.confidence || filter.relation) {
+    for (const id of walkMap(index, selected, () => true).nodes.keys()) {
+      if (!nodes.has(id) && !hidden.has(id)) hiddenCount += 1;
+    }
+  }
+  return {nodes: new Map(orderedNodes), edges: ranked, active, reachable, hidden, hiddenCount};
 }
 
 export function groupRelationships(projection, selected) {

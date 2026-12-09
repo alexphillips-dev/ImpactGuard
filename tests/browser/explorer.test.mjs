@@ -197,7 +197,7 @@ function json(response, data, status = 200, headers = {}) {
 
 const browserAssets = new Set([
   '/app.js', '/explorer.js', '/presentation.js', '/diagnostics.js', '/map.js', '/map-model.js', '/map-viewport.js', '/map-evidence-facts.js',
-  '/resource-identity.js',
+  '/resource-identity.js', '/map-legend.js',
   '/comparison.js', '/backend-text.js', '/i18n.js', '/result-filters.js', '/planner.js', '/planner-timeline.css', '/styles.css', '/impactguard.png',
   '/native-activity.js', '/aurora-heading.js', '/workspace-pdf.js', '/pdf-content.js', '/pdf-diagram.js', '/pdf-format.js',
   '/pdf-brief.js', '/pdf-graph.js', '/pdf-privacy.js',
@@ -2464,6 +2464,19 @@ test('verified identities unite network and template cards while preserving Dock
   const click = selector => evaluate(`document.querySelector(${JSON.stringify(selector)}).click()`);
   const evidence = () => evaluate("document.querySelector('#map-evidence').textContent");
   const evidenceSection = name => evaluate(`document.querySelector('#map-evidence [data-evidence-section="${name}"]').textContent`);
+  const visibleLegend = attribute => evaluate(`Array.from(document.querySelectorAll('#map-legend [data-' + ${JSON.stringify(attribute)} + ']'))
+    .filter(control => !control.closest('[hidden]')).map(control => control.getAttribute('data-' + ${JSON.stringify(attribute)})).sort()`);
+  const legendButton = key => `#map-legend button[data-legend-key="${key}"]`;
+  const pressed = key => evaluate(`document.querySelector(${JSON.stringify(legendButton(key))}).getAttribute('aria-pressed')`);
+  const matchedNetworkRoles = () => evaluate(`Array.from(document.querySelectorAll('#network-plot .map-edge[data-legend-match="true"]'),
+    line => line.dataset.networkRole)`);
+  const diagramState = () => evaluate(`{
+    const plot = document.querySelector('#network-plot');
+    ({transform: plot.getAttribute('transform'), scope: document.querySelector('#graph-scope').textContent,
+      confidence: document.querySelector('#map-confidence').value, relation: document.querySelector('#map-relation').value,
+      nodes: Array.from(plot.querySelectorAll('.map-node'), node => node.getAttribute('transform')),
+      connections: Array.from(plot.querySelectorAll('.edge-line'), line => line.getAttribute('d'))});
+  }`);
   const assertStackedDetails = async () => {
     const {left, width, rows} = await evaluate(`{
       const facts = document.querySelector('#map-evidence .map-node-facts');
@@ -2514,6 +2527,8 @@ test('verified identities unite network and template cards while preserving Dock
   await search('#node-search', '');
   await pick(installed.id);
   assert.equal(await evaluate("document.querySelector('#run').disabled"), false);
+  assert.deepEqual(await visibleLegend('legend-group'), ['evidence', 'network']);
+  assert.deepEqual(await visibleLegend('legend-key'), ['evidence:inferred', 'evidence:observed', 'network:live']);
   await pick(savedOnly.id);
   assert.equal(await evaluate("document.querySelector('#run').disabled && document.querySelector('#scenario').disabled"), true);
   assert.match(await evaluate("document.querySelector('#results-status').textContent"), /configuration review/);
@@ -2526,7 +2541,64 @@ test('verified identities unite network and template cards while preserving Dock
     .map(group => [group.dataset.networkRole, getComputedStyle(group.querySelector('.edge-line')).strokeDasharray]))`),
     {live: 'none', configured: '10px, 4px', template: '2px, 4px', unconfirmed: '2px, 5px'});
   assert.equal(await evaluate("document.querySelector('#network-svg .map-network-role-glyph text').textContent"), '?');
+  assert.deepEqual(await visibleLegend('legend-group'), ['network'], 'Network line styles should have their own group');
+  assert.deepEqual(await visibleLegend('legend-key'), ['network:configured', 'network:live', 'network:template', 'network:unconfirmed']);
+  assert.ok(await evaluate(`document.querySelector('#graph-scope').getBoundingClientRect().bottom
+    <= document.querySelector('#map-legend').getBoundingClientRect().top`), 'Diagram totals should sit above the map key');
+  const beforeHighlight = await diagramState();
+  assert.match(beforeHighlight.scope, /5 components.*4 relationships/s);
+  await click(legendButton('network:live'));
+  assert.equal(await pressed('network:live'), 'true');
+  assert.deepEqual(await matchedNetworkRoles(), ['live']);
+  assert.deepEqual(await diagramState(), beforeHighlight, 'Highlighting should preserve relationships, geometry and filters');
+  assert.ok(await evaluate(`{
+    const style = role => getComputedStyle(document.querySelector('#network-plot .map-edge[data-network-role="' + role + '"]'));
+    Number(style('configured').opacity) > 0 && Number(style('live').opacity) > Number(style('configured').opacity);
+  }`), 'Other connectors should be dimmed while remaining visible');
+  await evaluate(`document.querySelector('#network-plot .map-edge[data-network-role="configured"]')
+    .dispatchEvent(new MouseEvent('click', {bubbles: true}))`);
+  assert.match(await evidence(), /Stored Docker network assignment: bridge/);
+  await click(legendButton('network:live'));
+  assert.equal(await pressed('network:live'), 'false');
+  assert.deepEqual(await matchedNetworkRoles(), []);
+  await evaluate(`document.querySelector(${JSON.stringify(legendButton('network:live'))}).focus()`);
+  for (const type of ['keyDown', 'keyUp']) {
+    await cdp('Input.dispatchKeyEvent', {type, key: ' ', code: 'Space', windowsVirtualKeyCode: 32});
+  }
+  assert.equal(await pressed('network:live'), 'true');
+  await cdp('Input.dispatchKeyEvent', {type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27});
+  assert.equal(await pressed('network:live'), 'false');
+  assert.equal(await evaluate("document.activeElement.dataset.legendKey"), 'network:live');
+  assert.deepEqual(await matchedNetworkRoles(), []);
+
+  await click('[data-map-mode="diagram"]');
+  await cdp('Emulation.setDeviceMetricsOverride', {width: 320, height: 920, deviceScaleFactor: 1, mobile: false});
+  const mobileLegend = await evaluate(`{
+    const legend = document.querySelector('#map-legend');
+    const bounds = legend.getBoundingClientRect();
+    const items = [...legend.querySelectorAll('button[data-legend-key]')].filter(item => !item.closest('[hidden]'))
+      .map(item => item.getBoundingClientRect());
+    ({fits: items.every(item => item.left >= bounds.left && item.right <= bounds.right),
+      rows: new Set(items.map(item => Math.round(item.top))).size});
+  }`);
+  assert.ok(mobileLegend.fits && mobileLegend.rows > 1, 'Legend buttons should wrap within a narrow viewport');
+  await cdp('Emulation.setDeviceMetricsOverride', {width: 1440, height: 920, deviceScaleFactor: 1, mobile: false});
+  await click(legendButton('network:configured'));
+  await evaluate(`document.querySelector(${JSON.stringify(legendButton('network:configured'))}).focus()`);
+  const setRelationship = value => evaluate(`{
+    const select = document.querySelector('#map-relation');
+    select.value = ${JSON.stringify(value)};
+    select.dispatchEvent(new Event('change'));
+  }`);
+  await setRelationship('attached_to');
+  assert.deepEqual(await visibleLegend('legend-key'), ['network:live']);
+  assert.deepEqual(await matchedNetworkRoles(), [], 'A filter that removes the selected line style should clear the highlight');
+  assert.equal(await evaluate('document.activeElement.id'), 'map-diagram', 'A disappearing legend button should move focus to the diagram');
+  assert.match((await diagramState()).scope, /2 components.*1 relationship.*3 components hidden by filters/s);
+  await setRelationship('');
+  assert.equal(await pressed('network:configured'), 'false', 'Restoring the line style should not resurrect the old highlight');
   await click('[data-map-mode="list"]');
+  assert.deepEqual(await visibleLegend('legend-group'), [], 'List view should retain the totals without diagram line controls');
   await click('#graph-relations [data-network-role="live"]');
   assert.match(await evidence(), /Active Docker endpoint on bridge/);
   assert.match(await evidence(), /Saved Docker network assignment\./);
@@ -2554,6 +2626,8 @@ test('verified identities unite network and template cards while preserving Dock
   assert.match(await evidence(), /Docker engine storage.*Active backing verified.*Saved storage format.*Directory/);
   await click('[data-map-mode="diagram"]');
   await pick(verified.id);
+  assert.deepEqual(await visibleLegend('legend-group'), ['evidence']);
+  assert.deepEqual(await visibleLegend('legend-key'), ['evidence:observed']);
   assert.match(await evidence(), /docker-xfs\.img.*Physically verified/);
   assert.match(await evidenceSection('prerequisites'), /Cache apps.*hosted on.*observed/);
   assert.match(await evidenceSection('dependents'), /Docker engine storage.*hosted on.*observed/);
@@ -2675,6 +2749,9 @@ test('Planner previews one action on a pinned capture and keeps the evidence and
   const action = key => `[data-planner-action="${key}"]`;
   const card = id => `#planner-network-plot [data-node-id="${id}"]`;
   const arrow = edge => `#planner-network-plot [data-edge-from="${edge.from}"][data-edge-to="${edge.to}"]`;
+  const simulationLegend = state => `#planner-map-legend button[data-legend-key="simulation:${state}"]`;
+  const visibleSimulationLegend = () => evaluate(`Array.from(document.querySelectorAll('#planner-map-legend [data-legend-group="simulation"] button'))
+    .filter(control => !control.closest('[hidden]')).map(control => control.dataset.legendKey.split(':')[1]).sort()`);
   const pathWidth = () => evaluate(`${query(`${card(path.id)} .map-node-box`)}.width.baseVal.value`);
   const waitForPreview = () => until(async () => (await read('#planner-status')) === 'Simulation updated.', 'The Planner preview did not update');
   const choose = (selector, value) => evaluate(`{
@@ -2698,6 +2775,7 @@ test('Planner previews one action on a pinned capture and keeps the evidence and
   await choose('#planner-kind', 'pool');
   assert.deepEqual(await optionValues('#planner-target'), [pool.id]);
   assert.equal(await available(card(pool.id)), true);
+  assert.deepEqual(await visibleSimulationLegend(), [], 'An idle planner should omit simulation legend items');
   assert.equal(await evaluate(`${query(action('offline_pool'))}.hidden`), false);
   await click(action('offline_pool'));
   await waitForPreview();
@@ -2708,6 +2786,13 @@ test('Planner previews one action on a pinned capture and keeps the evidence and
   assert.equal(await available(`${arrow(poolBacking)} .edge-break-tail`), false);
   assert.equal(await attribute(card(container.id), 'data-simulation-state'), 'partial');
   assert.match(await read('#planner-summary'), /2 potentially affected components.*1 component with uncertain impact.*1 path with verified file impact/s);
+  assert.deepEqual(await visibleSimulationLegend(), ['partial', 'unavailable', 'uncertain']);
+  await click(simulationLegend('partial'));
+  assert.equal(await attribute(simulationLegend('partial'), 'aria-pressed'), 'true');
+  assert.equal(await attribute(arrow(poolBacking), 'data-legend-match'), 'true');
+  assert.equal(await attribute(card(container.id), 'data-legend-match'), 'true');
+  assert.notEqual(await attribute(arrow(client), 'data-legend-match'), 'true');
+  assert.equal(await available('#network-plot [data-legend-match="true"]'), false);
   await click(arrow(poolBacking));
   const expectedCounts = [
     ['Files found only on this pool', '3'],
@@ -2724,6 +2809,8 @@ test('Planner previews one action on a pinned capture and keeps the evidence and
   await click('#planner-undo');
   assert.equal(await available(fileVerification), false);
   assert.equal(await attribute(card(sharePath.id), 'data-simulation-state'), null);
+  assert.deepEqual(await visibleSimulationLegend(), []);
+  assert.equal(await available('#planner-network-plot [data-legend-match="true"]'), false);
   await click('#planner-undo');
   assert.equal(await selectValue('#planner-kind'), '');
   assert.equal(await selectValue('#planner-target'), container.id);
@@ -2764,6 +2851,14 @@ test('Planner previews one action on a pinned capture and keeps the evidence and
   assert.equal(await attribute(arrow(mount), 'data-simulation-state'), 'broken');
   assert.equal(await read(`${arrow(mount)} .map-simulation-glyph text`), '×');
   assert.equal(await attribute(`${arrow(mount)} .edge-line`, 'marker-start'), 'url(#planner-ig-observed-arrow)');
+  assert.deepEqual(await visibleSimulationLegend(), ['affected', 'broken', 'removed']);
+  assert.equal(await evaluate(`Boolean(${query('#planner-map-legend button[data-legend-key="network:live"]')}?.offsetParent)`), false,
+    'A simulated break takes precedence over the underlying live network appearance');
+  await click(simulationLegend('broken'));
+  assert.equal(await attribute(arrow(mount), 'data-legend-match'), 'true');
+  assert.equal(await attribute(arrow(attachment), 'data-legend-match'), 'true');
+  assert.equal(await attribute(card(path.id), 'transform'), moved);
+  assert.equal(await read('#planner-map-zoom-status'), zoom);
   assert.ok(await evaluate(`{
     const connection = ${query(arrow(mount))};
     const line = connection.querySelector('.edge-line');
@@ -2795,6 +2890,7 @@ test('Planner previews one action on a pinned capture and keeps the evidence and
   assert.equal(await attribute(card(path.id), 'transform'), moved);
   await click('#planner-reset');
   assert.equal(await attribute(card(container.id), 'data-simulation-state'), null);
+  assert.deepEqual(await visibleSimulationLegend(), []);
 
   await click(card(disk.id));
   await click(`#planner-map-evidence [data-focus-target="${disk.id}"]`);
@@ -3116,6 +3212,7 @@ test('dense diagrams group resource kinds around the selected component and pres
   const filtered = await snapshot();
   assert.equal(filtered.cards.length, 7);
   assert.equal(filtered.edges.length, 6);
+  assert.match(await evaluate("document.querySelector('#graph-scope').textContent"), /42 components hidden by filters/);
   await choose('#map-confidence', '');
   assert.equal((await snapshot()).cards.length, fitted.cards.length);
   await choose('#component', first.id);
