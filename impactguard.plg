@@ -1,6 +1,13 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<PLUGIN name="impactguard" author="alexphillips-dev" version="2026.12.09.02" launch="ImpactGuard" icon="impactguard.png" min="7.2.9" pluginURL="https://raw.githubusercontent.com/alexphillips-dev/ImpactGuard/dev/impactguard.plg" support="https://github.com/alexphillips-dev/ImpactGuard">
+<PLUGIN name="impactguard" author="alexphillips-dev" version="2026.12.09.03" launch="ImpactGuard" icon="impactguard.png" min="7.2.9" pluginURL="https://raw.githubusercontent.com/alexphillips-dev/ImpactGuard/dev/impactguard.plg" support="https://github.com/alexphillips-dev/ImpactGuard">
   <CHANGES>
+### 2026.12.09.03
+- Download redesigned PDF reports from Dependency Map and Maintenance Planner. Reports open with the selected component and snapshot context, then present the diagram, inventory or relationship tables, and technical evidence in clearly labeled sections.
+- Diagram exports preserve the active view and simulation marks in a print-friendly palette. Empty margins can be trimmed to make the visible graph easier to read. Planner reports include the visible simulation results, timeline, preflight checks, and comparison.
+- Jump directly to a section with PDF bookmarks or find a component or path in the searchable report text. The download is generated in the browser and includes the names and paths displayed in the view.
+
+In Unraid, choose **Plugins → Check for Updates**, update ImpactGuard, and hard-refresh the WebGUI. Open **Dependency Map** or **Planner** and choose **Download PDF**.
+
 ### 2026.12.09.02
 - Add ordered maintenance steps and compare two plans on the same capture. Select a step to see its diagram, preflight checks, and restart blockers.
 - See the dependency chain and the recorded evidence behind affected components. Recheck a selected user-share path in Unraid and review the newer capture before applying it to the plan.
@@ -72,13 +79,6 @@ When a simulated disk failure would take its pool offline, Planner now shows ver
 A verified one-device Btrfs pool can establish the consequence of losing its sole device even if detailed health counters are unavailable. A healthy, supported redundant layout can still be forecast to stay online. Stale storage evidence and Mover activity continue to suppress file-level conclusions.
 
 Update from the Plugins tab, hard-refresh the WebGUI, and select **Simulate disk failure** on the cache pool member in Maintenance Planner.
-
-### 2026.12.08.33
-- ImpactGuard opens the saved capture and coalesces native changes into scoped updates. Mover activity marks placement evidence for rechecking. The Planner keeps its selected capture until you accept the newer one.
-- Evidence shows verified pool membership, supported ZFS and Btrfs redundancy, current array emulation, and cached SMART observations. Planner qualifies member failure forecasts with the observed layout and health.
-- The native dashboard shows inventory and source coverage. Compatible Unraid 7.4 hosts can queue manual refresh in the task tray. Optional native notifications and GraphQL status reads use the documented local setup.
-
-Update through Unraid’s Plugins page and hard-refresh the WebGUI. Check a Docker or VM lifecycle change, a pool member scenario, and Mover completion on your host. [Native integration and setup](../integrations/UNRAID_NATIVE_ACTIVITY.md)
   </CHANGES>
 
   <FILE Run="/bin/bash">
@@ -99,7 +99,7 @@ for path in /boot/config/plugins/impactguard /usr/local/libexec/impactguard "$we
         exit 1
     fi
 done
-archive=/boot/config/plugins/impactguard/impactguard-2026.12.09.02-x86_64-1.txz
+archive=/boot/config/plugins/impactguard/impactguard-2026.12.09.03-x86_64-1.txz
 if [[ -L $archive || ( -e $archive && ! -f $archive ) ]]; then
     printf '%s\n' 'ImpactGuard archive cache path is not an ordinary file.' >&2
     exit 1
@@ -107,9 +107,9 @@ fi
     ]]></INLINE>
   </FILE>
 
-  <FILE Name="/boot/config/plugins/impactguard/impactguard-2026.12.09.02-x86_64-1.txz">
-    <URL>https://raw.githubusercontent.com/alexphillips-dev/ImpactGuard/dev/archive/impactguard-2026.12.09.02-x86_64-1.txz</URL>
-    <SHA256>21e1cb879ea61ed41e7a22f3de1ea708548c20e457224f197edbc791a6bf91d2</SHA256>
+  <FILE Name="/boot/config/plugins/impactguard/impactguard-2026.12.09.03-x86_64-1.txz">
+    <URL>https://raw.githubusercontent.com/alexphillips-dev/ImpactGuard/dev/archive/impactguard-2026.12.09.03-x86_64-1.txz</URL>
+    <SHA256>828c596bdc4769eab4a49da61c83f9922394f06cb6f7c463bf48c74f82367d5f</SHA256>
   </FILE>
 
   <FILE Run="/bin/bash">
@@ -121,9 +121,9 @@ unset ROOT
 umask 077
 cache=/boot/config/plugins/impactguard
 runtime=/run/impactguard
-package=impactguard-2026.12.09.02-x86_64-1
+package=impactguard-2026.12.09.03-x86_64-1
 archive=$cache/$package.txz
-expected=21e1cb879ea61ed41e7a22f3de1ea708548c20e457224f197edbc791a6bf91d2
+expected=828c596bdc4769eab4a49da61c83f9922394f06cb6f7c463bf48c74f82367d5f
 trust_mode=unsigned
 release_signature=''
 release_key=$cache/release-trust.pem
@@ -341,7 +341,7 @@ set -euo pipefail
 export PATH=/usr/bin:/usr/sbin:/bin:/sbin
 unset ROOT
 umask 077
-package=impactguard-2026.12.09.02-x86_64-1
+package=impactguard-2026.12.09.03-x86_64-1
 cache=/boot/config/plugins/impactguard
 runtime=/run/impactguard
 record=/var/lib/pkgtools/packages/$package

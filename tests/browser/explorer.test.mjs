@@ -9,6 +9,7 @@ import {setTimeout as delay} from 'node:timers/promises';
 import {test} from 'node:test';
 import './map-filter.test.mjs';
 import './pdf-format.test.mjs';
+import './pdf-layout.test.mjs';
 import {componentEvidenceFacts} from '../../internal/server/static/map-evidence-facts.js';
 
 test('verified path badge respects effective storage freshness', () => {
@@ -193,7 +194,7 @@ function json(response, data, status = 200, headers = {}) {
 const browserAssets = new Set([
   '/app.js', '/explorer.js', '/presentation.js', '/diagnostics.js', '/map.js', '/map-model.js', '/map-viewport.js', '/map-evidence-facts.js',
   '/comparison.js', '/backend-text.js', '/i18n.js', '/result-filters.js', '/planner.js', '/planner-timeline.css', '/styles.css', '/impactguard.png',
-  '/native-activity.js', '/aurora-heading.js', '/workspace-pdf.js', '/pdf-diagram.js', '/pdf-format.js',
+  '/native-activity.js', '/aurora-heading.js', '/workspace-pdf.js', '/pdf-content.js', '/pdf-diagram.js', '/pdf-format.js',
   '/diagnostics-browser.js', '/diagnostics-inventory.js', '/diagnostics-runtime.js',
 ]);
 const nativeShieldPath = '/plugins/impactguard/images/impactguard.png';
@@ -743,7 +744,7 @@ test('PDF downloads preserve the visible map view and a failed-disk simulation',
     };
   }`);
 
-  async function exportPDF(selector, filename) {
+  async function exportPDF(selector, filename, fixtureName) {
     await evaluate('pdfFixture.text.length = pdfFixture.diagrams.length = 0');
     const destination = join(downloads, filename);
     await rm(destination, {force: true});
@@ -755,7 +756,13 @@ test('PDF downloads preserve the visible map view and a failed-disk simulation',
     }, `Missing or incomplete PDF download ${filename}`);
     assert.ok(file.subarray(0, 8).toString().startsWith('%PDF-1.'));
     assert.ok(file.includes(Buffer.from('/Filter /DCTDecode')));
+    assert.ok(file.includes(Buffer.from('/Outlines')));
+    assert.ok(file.includes(Buffer.from('/Info ')));
+    assert.ok(file.includes(Buffer.from('/ActualText')));
     assert.match(file.subarray(-30).toString(), /%%EOF\s*$/);
+    if (process.env.IMPACTGUARD_PDF_FIXTURES) {
+      await writeFile(join(process.env.IMPACTGUARD_PDF_FIXTURES, fixtureName), file);
+    }
     const recorded = await evaluate('pdfFixture');
     assert.deepEqual(recorded.violations, []);
     return {text: recorded.text.join(' '), svg: recorded.diagrams.map(uri => decodeURIComponent(uri.split(',').slice(1).join(',')))};
@@ -770,34 +777,50 @@ test('PDF downloads preserve the visible map view and a failed-disk simulation',
   await evaluate(`${query('#map-diagram')}.dispatchEvent(new KeyboardEvent('keydown', {key: 'ArrowLeft', bubbles: true}))`);
   const camera = await figure();
   const cardPosition = await evaluate(`${query(poolCard)}.getAttribute('transform')`);
-  const diagram = await exportPDF('#map-download-pdf', explorerDownload);
+  await evaluate(`{
+    const disclosure = document.createElement('details');
+    const summary = document.createElement('summary');
+    summary.textContent = 'Synthetic note';
+    const hidden = document.createElement('p');
+    hidden.textContent = 'fixture-closed-evidence';
+    disclosure.append(summary, hidden);
+    document.querySelector('#map-evidence').append(disclosure);
+  }`);
+  const diagram = await exportPDF('#map-download-pdf', explorerDownload, 'dependency-diagram.pdf');
   assert.equal(diagram.svg.length, 1);
   assert.ok(diagram.svg[0].includes(camera));
   assert.ok(diagram.svg[0].includes(cardPosition));
   assert.match(diagram.svg[0], /Résumé fixture/);
   assert.doesNotMatch(diagram.svg[0], /inferred-fixture/);
+  assert.match(diagram.text, /Synthetic note/);
+  assert.doesNotMatch(diagram.text, /fixture-closed-evidence/);
+  assert.match(diagram.text, /Dependency Map.*Example pool.*Captured at.*Diagram.*Current viewport at/);
   assert.equal(await figure(), camera);
 
   await click('#map-mode [data-map-mode=list]');
-  const list = await exportPDF('#map-download-pdf', explorerDownload);
+  const list = await exportPDF('#map-download-pdf', explorerDownload, 'dependency-list.pdf');
   assert.equal(list.svg.length, 0);
-  assert.match(list.text, /List .*Résumé fixture/);
+  assert.match(list.text, /List .*From.*Relationship.*To.*Confidence.*Résumé fixture/);
   assert.doesNotMatch(list.text, /inferred-fixture/);
+  assert.doesNotMatch(list.text, /Download PDF|Clear path highlight/);
   await click('#map-mode [data-map-mode=overview]');
   await click('#map-overview-types [data-overview-kind=container]');
-  const overview = await exportPDF('#map-download-pdf', explorerDownload);
+  const overview = await exportPDF('#map-download-pdf', explorerDownload, 'system-overview.pdf');
   assert.equal(overview.svg.length, 0);
   assert.match(overview.text, /System overview .*Résumé fixture/);
+  assert.match(overview.text, /Resource type.*Prerequisites.*Dependents/);
   assert.doesNotMatch(overview.text, /inferred-fixture/);
 
   await click('#planner-tab');
   await choose('#planner-kind', 'disk');
   await click('[data-planner-action=fail_disk]');
   await until(() => evaluate(`${query('#planner-status')}.textContent === 'Simulation updated.'`), 'The disk failure fixture did not finish');
-  const simulation = await exportPDF('#planner-map-download-pdf', 'impactguard-planner.pdf');
+  const simulation = await exportPDF('#planner-map-download-pdf', 'impactguard-planner.pdf', 'planner-disk-failure.pdf');
   assert.equal(previewRequests, 1, 'Export should use the displayed preview without running it again');
   assert.match(simulation.text, /Maintenance Planner.*Cache member.*Simulate disk failure/s);
   assert.match(simulation.text, /make the pool unavailable/);
+  assert.match(simulation.text, /Simulation results/);
+  assert.doesNotMatch(simulation.text, /Choose an action, then add it to the timeline/);
   assert.equal(simulation.svg.length, 1);
   assert.match(simulation.svg[0], /edge-break-tail/);
   assert.match(simulation.svg[0], /map-simulation-glyph/);

@@ -6,7 +6,8 @@ import {element, kindLabel} from './presentation.js';
 import {cardHeight, compareNodes, edgeKey, exactEdgeIndex, groupRelationships, layoutMap, minCardWidth, projectMap} from './map-model.js';
 import {createMapViewport, maxMapScale} from './map-viewport.js';
 import {captureDiagram} from './pdf-diagram.js';
-import {bindWorkspacePDF, pdfText} from './workspace-pdf.js';
+import {pdfSectionBlocks, pdfSections} from './pdf-content.js';
+import {bindWorkspacePDF} from './workspace-pdf.js';
 
 const svgNS = 'http://www.w3.org/2000/svg';
 const narrowScreen = '(max-width: 760px)';
@@ -325,33 +326,163 @@ export function createDependencyMap(root, {
   function capturePDF() {
     const showingOverview = !overview.hidden;
     const viewLabel = modeButtons.find(button => button.getAttribute('aria-pressed') === 'true')?.textContent;
-    const timestamp = dateText(facts.capturedAt);
-    const currentCapture = timestamp ? t('Captured {time}', {time: timestamp}) : t('Capture time unavailable');
     const selected = showingOverview ? undefined : index.nodes.get(selection);
-    const summary = [[captureStateLabel(facts.captureState), currentCapture].filter(Boolean).join(' · '),
-      selected && nodeName(selected),
-      simulation?.label, ...pdf.facts()].filter(Boolean);
-    const blocks = [{text: viewLabel, heading: true}];
+    const summary = [
+      {label: t('Snapshot'), value: captureStateLabel(facts.captureState)},
+      {label: t('Captured at'), value: dateText(facts.capturedAt) || t('Capture time unavailable')},
+      {label: t('Resource type'), value: selected && kindLabel(selected.kind)},
+      {label: t('Simulated action'), value: simulation?.label},
+      ...pdf.facts(),
+    ];
+    const sections = [];
+    const metrics = [];
     if (showingOverview) {
       const type = overviewTypes.querySelector('[aria-pressed="true"]');
-      const filters = [type?.firstElementChild?.textContent, overviewSearch.value, overviewCount.textContent].filter(Boolean);
-      blocks.push({text: filters.join(' · ')}, ...pdfText(overviewRows), ...pdfText(overviewEmpty));
-    } else {
-      const filters = [t('Confidence'), confidence.selectedOptions[0]?.textContent,
-        t('Relationship'), relation.selectedOptions[0]?.textContent];
-      blocks.push({text: filters.join(' · ')});
-      if (!diagram.hidden) {
-        const viewportImage = captureDiagram(svg);
-        if (!viewportImage) throw new Error('The PDF diagram viewport is unavailable.');
-        blocks.push({diagram: viewportImage});
-      } else {
-        blocks.push(...pdfText(graphList));
+      summary.push(
+        {label: t('Resource type'), value: type?.firstElementChild?.textContent},
+        {label: t('Search by name or type'), value: overviewSearch.value.trim()},
+        {label: t('Displayed range'), value: overviewCount.textContent},
+      );
+      if (overviewRows.children.length) {
+        metrics.push({label: t('Matching components'), value: number(overviewMatches), tone: 'info'},
+          {label: t('Components shown'), value: number(overviewRows.children.length)});
       }
-      blocks.push(...pdfText(root.querySelector('.graph-footer')), ...pdfText(impactPanel), ...pdfText(inspector));
+      sections.push({title: viewLabel, blocks: overviewPDF()});
+    } else {
+      summary.push(
+        {label: t('Confidence'), value: confidence.value && confidence.selectedOptions[0]?.textContent},
+        {label: t('Relationship'), value: relation.value && relation.selectedOptions[0]?.textContent},
+      );
+      metrics.push(...graphPDFMetrics());
+      if (projection.hidden.size) summary.push({label: t('Components hidden by filters'), value: number(projection.hidden.size)});
+      if (!diagram.hidden) {
+        const diagram = captureDiagram(svg);
+        if (!diagram) throw new Error('The PDF diagram viewport is unavailable.');
+        const {visibleNodeIDs} = diagram;
+        sections.push({title: viewLabel, blocks: [{
+          type: 'figure', diagram,
+          note: diagram.trimmed
+            ? t('Current viewport at {zoom} zoom with empty margins trimmed.', {zoom: zoomStatus.textContent})
+            : t('Current viewport at {zoom} zoom.', {zoom: zoomStatus.textContent}),
+          legend: diagramPDFLegend(visibleNodeIDs),
+        }]});
+        const relationships = projection.edges.filter(([, edge]) => visibleNodeIDs?.has(edge.from) && visibleNodeIDs.has(edge.to));
+        if (relationships.length) {
+          sections.push({title: t('Relationships in the viewport'), blocks: [
+            {type: 'paragraph', text: t('Both components in each row appear in the captured diagram.')},
+            relationshipPDF(relationships),
+          ]});
+        }
+      } else {
+        sections.push({title: viewLabel, blocks: relationshipListPDF()});
+      }
+      sections.push(...pdfSections([{element: inspector}, {element: impactPanel}]));
     }
-    for (const section of pdf.sections) blocks.push(...pdfText(section));
-    blocks.push(...pdfText(find('snapshot-comparison')));
-    return {title: `ImpactGuard · ${pdf.title}`, facts: summary, blocks};
+    sections.push(...pdfSections([...pdf.sections, {element: find('snapshot-comparison')}]));
+    return {title: pdf.title, subject: selected && componentName(selected), facts: summary.filter(item => item.value),
+      metrics, highlights: pdf.highlights?.(), sections};
+  }
+
+  function graphPDFMetrics() {
+    if (simulation) {
+      const affected = simulation.components.filter(item => ['affected', 'partial', 'unavailable'].includes(item.state)).length;
+      const uncertain = simulation.components.filter(item => item.state === 'uncertain').length;
+      const broken = [...simulatedEdges.values()].filter(state => state === 'broken').length;
+      return [
+        {label: t('Potentially affected components'), value: number(affected), tone: affected ? 'info' : 'neutral'},
+        {label: t('Uncertain impact'), value: number(uncertain), tone: uncertain ? 'warning' : 'neutral'},
+        {label: t('Broken relationships'), value: number(broken), tone: broken ? 'danger' : 'neutral'},
+      ];
+    }
+    const observed = projection.edges.filter(([, edge]) => confidenceOf(edge) === 'observed').length;
+    const inferred = projection.edges.filter(([, edge]) => confidenceOf(edge) === 'inferred').length;
+    return [
+      {label: t('Components in graph'), value: number(projection.nodes.size), tone: 'info'},
+      {label: t('Observed relationships'), value: number(observed)},
+      {label: t('Inferred relationships'), value: number(inferred), tone: inferred ? 'warning' : 'neutral'},
+    ];
+  }
+
+  function diagramPDFLegend(visibleNodeIDs) {
+    const legend = [{label: t('Observed'), style: 'solid'}, {label: t('Inferred'), style: 'dashed'}];
+    const states = new Set([
+      ...projection.edges.map(([key]) => simulatedEdges.get(key)),
+      ...[...projection.nodes.keys()].map(id => simulatedNodes.get(id)),
+    ]);
+    if (states.has('broken')) legend.push({label: simulationStates.broken.label, style: 'broken', tone: 'danger'});
+    if (states.has('uncertain')) legend.push({label: simulationStates.uncertain.label, style: 'warning', tone: 'warning'});
+    if (states.has('partial')) legend.push({label: simulationStates.partial.label, style: 'solid', tone: 'danger'});
+    if (states.has('keeps_access')) legend.push({label: simulationStates.keeps_access.label, style: 'check', tone: 'success'});
+    if (states.has('affected')) legend.push({label: simulationStates.affected.label, style: 'solid', tone: 'info'});
+    if ([...(visibleNodeIDs ?? [])].some(id => diagramCards.get(id)?.dataset.stale === 'true')) {
+      legend.push({label: t('Stale evidence'), style: 'dot', tone: 'warning'});
+    }
+    return legend;
+  }
+
+  function pdfResource(id) {
+    const node = index.nodes.get(id);
+    return {text: nodeName(node), mono: node?.kind === 'storage_path'};
+  }
+
+  function relationshipPDF(entries) {
+    const columns = [
+      {label: t('From'), weight: 2.5},
+      {label: t('Relationship'), weight: 1.4},
+      {label: t('To'), weight: 2.5},
+      {label: t('Confidence'), weight: 1.3},
+    ];
+    if (simulation) columns.push({label: t('Simulation outcome'), weight: 1.5});
+    const rows = entries.map(([key, edge]) => {
+      const confidence = confidenceOf(edge);
+      const isStale = stale(edgeSources(edge));
+      const label = displayLabel(confidence);
+      const possibleBacking = confidence === 'inferred' && edge.relation === 'hosted_on'
+        && index.nodes.get(edge.from)?.attributes?.storage_resolution === 'virtual_share';
+      const relation = [kindLabel(edge.relation), possibleBacking && t('Possible backing')].filter(Boolean).join(' · ');
+      const row = [pdfResource(edge.from), relation, pdfResource(edge.to), {
+        text: isStale ? t('{label} · stale', {label}) : label,
+        tone: isStale || confidence === 'inferred' ? 'warning' : 'neutral',
+      }];
+      if (simulation) {
+        const state = simulatedEdges.get(key);
+        row.push({
+          text: simulationStates[state]?.label ?? '—',
+          tone: state === 'broken' || state === 'partial' ? 'danger' : state === 'uncertain' ? 'warning' : 'neutral',
+        });
+      }
+      return row;
+    });
+    return {type: 'table', columns, rows};
+  }
+
+  function relationshipListPDF() {
+    const groups = groupRelationships(projection, selection);
+    const blocks = [];
+    for (const [key, label] of [['prerequisites', t('Prerequisites')], ['dependents', t('Dependents')]]) {
+      for (const [depth, scope] of [['direct', t('Direct')], ['indirect', t('Indirect')]]) {
+        const entries = groups[key][depth];
+        if (entries.length) blocks.push({type: 'heading', text: t('{label} · {scope}', {label, scope})}, relationshipPDF(entries));
+      }
+    }
+    if (groups.other.length) blocks.push({type: 'heading', text: t('Other relationships')}, relationshipPDF(groups.other));
+    return blocks.length ? blocks : [{type: 'paragraph', text: t('None shown')}];
+  }
+
+  function overviewPDF() {
+    if (!overviewRows.children.length) return pdfSectionBlocks(overviewEmpty);
+    const columns = [
+      {label: t('Resource'), weight: 3.5}, {label: t('Resource type'), weight: 1.7},
+      {label: t('Prerequisites'), weight: 1.2}, {label: t('Dependents'), weight: 1.2},
+    ];
+    const rows = [...overviewRows.querySelectorAll('[data-overview-node]')].map(entry => {
+      const node = index.nodes.get(entry.dataset.overviewNode);
+      const status = node.kind === 'docker_template' ? dockerTemplateStatusLabel(node.attributes?.template_status) : undefined;
+      const label = [componentName(node), status].filter(Boolean).join(' · ');
+      return [{text: label, mono: node.kind === 'storage_path'}, kindLabel(node.kind),
+        ...[...entry.querySelectorAll('.map-overview-link-count strong')].map(count => count.textContent)];
+    });
+    return [{type: 'table', columns, rows}];
   }
 
   function edgeSources(edge) {

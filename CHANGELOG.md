@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026.12.09.03 — Redesigned PDF reports
+
+Export a print-ready Dependency Map or Planner report with a snapshot summary, readable diagrams, relationship tables, and bookmarks for technical evidence and simulation results. See the [release notes](docs/releases/2026.12.09.03.md).
+
 ## 2026.12.09.02 — Ordered maintenance planning and storage evidence
 
 Build and compare maintenance timelines, inspect evidence behind each affected path, recheck file placement, and preview pool replacement and rebuild scenarios. See the [release notes](docs/releases/2026.12.09.02.md).

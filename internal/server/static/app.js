@@ -47,8 +47,8 @@ const dependencyMap = createDependencyMap(root, {
   pdf: {
     title: t('Dependency Map'),
     filename: 'impactguard-dependency-map.pdf',
-    facts: () => [elements.scenario.selectedOptions[0]?.textContent],
-    sections: [elements.results],
+    facts: () => [{label: t('Scenario'), value: elements.scenario.selectedOptions[0]?.textContent}],
+    sections: [{element: elements.results, when: () => elements.resultsContent.childElementCount > 0}],
   },
 });
 const resultFilters = createResultFilters(root.querySelector('#result-filters'), (isHidden, rules) => {

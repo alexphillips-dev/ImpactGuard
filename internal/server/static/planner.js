@@ -843,8 +843,19 @@ export function createPlanner(root, {request, reloadSnapshot, containerIconURL, 
       pdf: {
         title: t('Maintenance Planner'),
         filename: 'impactguard-planner.pdf',
-        facts: () => [status.textContent],
-        sections: [timeline, summary, preflight, comparison],
+        facts: () => [
+          {label: t('Preview status'), value: status.textContent === t('Simulation updated.') ? '' : status.textContent},
+          {label: t('Active plan'), value: plan.lists.length > 1 ? planButtons[plan.active].textContent : ''},
+        ],
+        highlights: () => {
+          const assessment = displayedPreview?.storage_assessment;
+          const text = storageAssessments.get(assessment);
+          if (!text) return [];
+          const tone = assessment === 'pool_expected_unavailable' ? 'danger' : assessment === 'pool_outcome_unknown' ? 'warning' : 'info';
+          return [{title: t('Storage forecast'), text: t(text), tone}];
+        },
+        sections: [{element: timeline, when: () => stepList.children.length > 0}, {element: summary, title: t('Simulation results')},
+          {element: preflight}, {element: comparison}],
       },
     });
     if (latest) installBaseline(preferred);
