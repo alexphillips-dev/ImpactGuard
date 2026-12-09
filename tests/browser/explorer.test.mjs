@@ -1395,7 +1395,9 @@ test('impact explorer works with Chromium and the native gateway contract', {tim
             return json(response, {error: 'Invalid test token'}, 403);
           }
           refreshRequests += 1;
-          if (refreshStatus !== 200) return json(response, {error: diagnosticsSecret}, refreshStatus);
+          if (refreshStatus !== 200) {
+            return json(response, {error: diagnosticsSecret}, refreshStatus, refreshStatus === 429 ? {'Retry-After': '2'} : {});
+          }
           const publish = () => {
             refreshCount += 1;
             snapshotID = (10 + refreshCount).toString(16).repeat(64);
@@ -1887,7 +1889,9 @@ test('impact explorer works with Chromium and the native gateway contract', {tim
   await waitFor("document.querySelector('#refresh-status').textContent.includes('Showing the latest saved capture')", 'Rate-limited startup did not fall back to saved inventory');
   assert.equal(await state("document.querySelector('#node-count').textContent"), '2');
   assert.equal(await state("document.querySelector('#refresh').disabled"), false);
+  await waitFor("document.querySelector('#refresh-status').hidden", 'The rate-limit notice stayed visible after the retry window');
   assert.equal(refreshRequests, 3, 'Rate-limited startup retried the capture');
+  assert.equal(await state("document.querySelector('#node-count').textContent"), '2', 'Dismissing the notice dropped the saved inventory');
   snapshotID = 'd'.repeat(64);
   additionalComponent = {id: 'network:later', kind: 'network', name: 'Another session’s new network'};
   await evaluate("document.querySelector('#refresh').click()");
@@ -1908,6 +1912,15 @@ test('impact explorer works with Chromium and the native gateway contract', {tim
     assert.equal(await state("document.querySelector('#node-count').textContent"), '3');
     assert.equal(await state("document.querySelector('#selected-badge').textContent"), first.name);
   }
+  await delay(2_100);
+  assert.match(await state("document.querySelector('#refresh-status').textContent"), /Showing the previously loaded data/,
+    'A previous rate-limit timer cleared a newer reload error');
+
+  await cdp('Page.navigate', {url: `${address}/ImpactGuard?visit=limited-without-capture`});
+  await waitFor("document.querySelector('#refresh-status').textContent.includes('Try again shortly')", 'No capture was available after rate limiting');
+  await delay(2_100);
+  assert.equal(await state("document.querySelector('#refresh-status').hidden"), false, 'The retry notice disappeared without saved inventory');
+  assert.equal(await state("document.querySelector('#refresh').disabled"), false);
 
   failGraph = true;
   refreshStatus = 503;
@@ -1936,7 +1949,7 @@ test('impact explorer works with Chromium and the native gateway contract', {tim
   assert.equal(Object.hasOwn(standalone.server.inventory, 'storage_possible_backing'), false);
   assert.equal(Object.hasOwn(standalone.server.inventory, 'storage_unresolved_reasons'), false);
   assert.equal(await state("document.querySelector('#diagnostic-storage').hidden"), true);
-  assert.equal(refreshRequests, 7, 'Standalone mode ran an inventory capture');
+  assert.equal(refreshRequests, 8, 'Standalone mode ran an inventory capture');
   await evaluate("document.querySelector('#explorer-tab').click(); document.querySelector('[data-map-mode=overview]').click()");
   assert.equal(await state("document.querySelector('#map-overview-empty').textContent"), 'No captured resources are available.');
   assert.equal(await state("document.querySelector('#map-overview-search').disabled"), true);

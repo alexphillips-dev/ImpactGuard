@@ -10,6 +10,7 @@ import {watchNativeActivity} from './native-activity.js';
 
 const historyCopyWarning = msg('Inventory refreshed. The history copy could not be saved.');
 const savedTemplatePrompt = msg('Saved templates are available for configuration review.');
+const defaultRefreshRetrySeconds = 15;
 const activitySources = new Map([
   ['mover', t('Mover')], ['storage', t('Storage paths')], ['hardware', t('Hardware')],
   ['docker', t('Docker')], ['libvirt', t('VM definitions')], ['network', t('Networks')],
@@ -28,6 +29,7 @@ const elements = Object.fromEntries(Object.entries({
 const state = {
   graph: null, index: null, selected: '', snapshotID: '', legacyIncomplete: true, snapshotRequest: null, analysisRequest: null, updateAffected: null,
 };
+let refreshNoticeTimer;
 const diagnostics = createDiagnostics(root, async (route, signal) => {
   return (await fetchJSON(apiURL(route), {signal}, route)).value;
 });
@@ -99,6 +101,10 @@ async function fetchJSON(url, options, operation) {
     if (!response.ok) {
       const error = new Error('ImpactGuard API request failed.');
       error.status = response.status;
+      if (operation === 'refresh' && response.status === 429) {
+        const seconds = Number(response.headers.get('Retry-After'));
+        error.noticeDuration = 1000 * (Number.isSafeInteger(seconds) && seconds > 0 ? Math.min(seconds, 60) : defaultRefreshRetrySeconds);
+      }
       if (operation === 'planner-recheck') {
         const failure = await response.json().catch(() => null);
         error.code = failure?.code;
@@ -385,10 +391,10 @@ async function refreshSnapshot(trigger = 'automatic') {
       const hadSavedCapture = Boolean(state.graph && state.graph.origin !== 'unavailable');
       const reloaded = await loadSnapshot({keepPreviousReport: hadSavedCapture});
       if (beforeReload === state.snapshotID) diagnostics.inventoryChanged();
-      if (reloaded || !hadSavedCapture) {
-        showRefreshNotice(reloaded && state.graph.origin !== 'unavailable'
-          ? t('Inventory refresh is busy or rate-limited. Showing the latest saved capture.')
-          : t('Inventory refresh is busy or rate-limited. Try again shortly.'));
+      if (reloaded && state.graph.origin !== 'unavailable') {
+        showRefreshNotice(t('Inventory refresh is busy or rate-limited. Showing the latest saved capture.'), error.noticeDuration);
+      } else if (reloaded || !hadSavedCapture) {
+        showRefreshNotice(t('Inventory refresh is busy or rate-limited. Try again shortly.'));
       }
       return;
     }
@@ -409,9 +415,12 @@ async function refreshSnapshot(trigger = 'automatic') {
   }
 }
 
-function showRefreshNotice(message) {
+function showRefreshNotice(message, duration) {
+  clearTimeout(refreshNoticeTimer);
+  refreshNoticeTimer = undefined;
   elements.refreshStatus.textContent = message;
   elements.refreshStatus.hidden = !message;
+  if (message && duration) refreshNoticeTimer = setTimeout(() => showRefreshNotice(''), duration);
 }
 
 function showNativeActivityNotice(message) {

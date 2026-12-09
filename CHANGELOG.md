@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026.12.09.05 — Temporary refresh notice
+
+The inventory rate-limit notice now clears after the retry window when ImpactGuard can load a saved capture. See the [release notes](docs/releases/2026.12.09.05.md).
+
 ## 2026.12.09.04 — ImpactGuard branding and project README
 
 Use the new shield in Unraid and the new project banner in the GitHub README. The README now covers the current plugin, installation, support, and screenshot slots. See the [release notes](docs/releases/2026.12.09.04.md).

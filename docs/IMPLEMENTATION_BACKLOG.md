@@ -86,6 +86,7 @@
 - [x] Retain complete source snapshots after partial refresh, and mark retained observations stale.
 - [x] Publish generation-matched source caches and retain fresh direct storage evidence during a shares-only failure.
 - [x] One capture request per native page load, manual refresh, server rate limiting, and separate privileged capture and unprivileged analysis processes.
+- [x] Dismiss the temporary rate-limit notice once the retry window ends when saved inventory is available.
 - [x] Coalesce native lifecycle, Mover, workload, configuration, device and network events, reuse unaffected verified sources, and expose updated captures through an authenticated activity feed.
 - [x] Supervise foreground and background captures with a process deadline and preserve history warnings and rate limiting through the native task queue.
 - **Accept:** simulated collector timeout leaves last-good data intact and flags it stale.

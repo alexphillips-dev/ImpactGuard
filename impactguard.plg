@@ -1,6 +1,11 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<PLUGIN name="impactguard" author="alexphillips-dev" version="2026.12.09.04" launch="ImpactGuard" icon="impactguard.png" min="7.2.9" pluginURL="https://raw.githubusercontent.com/alexphillips-dev/ImpactGuard/dev/impactguard.plg" support="https://github.com/alexphillips-dev/ImpactGuard">
+<PLUGIN name="impactguard" author="alexphillips-dev" version="2026.12.09.05" launch="ImpactGuard" icon="impactguard.png" min="7.2.9" pluginURL="https://raw.githubusercontent.com/alexphillips-dev/ImpactGuard/dev/impactguard.plg" support="https://github.com/alexphillips-dev/ImpactGuard">
   <CHANGES>
+### 2026.12.09.05
+When an inventory refresh is busy or rate-limited and a saved capture is available, ImpactGuard shows the saved data and dismisses the notice after the retry window. If there is no saved capture, the retry message stays visible.
+
+In Unraid, choose **Plugins → Check for Updates**, update ImpactGuard, and hard-refresh the WebGUI once to load the updated browser assets.
+
 ### 2026.12.09.04
 - The new shield appears in the Unraid Plugins list and ImpactGuard sidebar. The main navigation tab uses a matching theme-aware icon.
 - The GitHub README now has the new banner, project badges, a quick installation guide, and places for screenshots of the Dependency Map, Planner, Diagnostics, and PDF reports.
@@ -98,7 +103,7 @@ for path in /boot/config/plugins/impactguard /usr/local/libexec/impactguard "$we
         exit 1
     fi
 done
-archive=/boot/config/plugins/impactguard/impactguard-2026.12.09.04-x86_64-1.txz
+archive=/boot/config/plugins/impactguard/impactguard-2026.12.09.05-x86_64-1.txz
 if [[ -L $archive || ( -e $archive && ! -f $archive ) ]]; then
     printf '%s\n' 'ImpactGuard archive cache path is not an ordinary file.' >&2
     exit 1
@@ -106,9 +111,9 @@ fi
     ]]></INLINE>
   </FILE>
 
-  <FILE Name="/boot/config/plugins/impactguard/impactguard-2026.12.09.04-x86_64-1.txz">
-    <URL>https://raw.githubusercontent.com/alexphillips-dev/ImpactGuard/dev/archive/impactguard-2026.12.09.04-x86_64-1.txz</URL>
-    <SHA256>7150e3d6ab403cb7996c86699e59bbd64cb0037f0ee795c7309a5b2021d0d3e2</SHA256>
+  <FILE Name="/boot/config/plugins/impactguard/impactguard-2026.12.09.05-x86_64-1.txz">
+    <URL>https://raw.githubusercontent.com/alexphillips-dev/ImpactGuard/dev/archive/impactguard-2026.12.09.05-x86_64-1.txz</URL>
+    <SHA256>43d24ce767ebba06c1e0560f222e455e49dbdba6e45dd9a9c382115ca5018960</SHA256>
   </FILE>
 
   <FILE Run="/bin/bash">
@@ -120,9 +125,9 @@ unset ROOT
 umask 077
 cache=/boot/config/plugins/impactguard
 runtime=/run/impactguard
-package=impactguard-2026.12.09.04-x86_64-1
+package=impactguard-2026.12.09.05-x86_64-1
 archive=$cache/$package.txz
-expected=7150e3d6ab403cb7996c86699e59bbd64cb0037f0ee795c7309a5b2021d0d3e2
+expected=43d24ce767ebba06c1e0560f222e455e49dbdba6e45dd9a9c382115ca5018960
 trust_mode=unsigned
 release_signature=''
 release_key=$cache/release-trust.pem
@@ -340,7 +345,7 @@ set -euo pipefail
 export PATH=/usr/bin:/usr/sbin:/bin:/sbin
 unset ROOT
 umask 077
-package=impactguard-2026.12.09.04-x86_64-1
+package=impactguard-2026.12.09.05-x86_64-1
 cache=/boot/config/plugins/impactguard
 runtime=/run/impactguard
 record=/var/lib/pkgtools/packages/$package
