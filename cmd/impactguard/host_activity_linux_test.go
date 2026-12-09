@@ -155,6 +155,52 @@ func TestStorageMountGenerationFailsClosedOnBadOrChangingMarker(t *testing.T) {
 	}
 }
 
+func TestActivitySeparatesStorageProgressFromUnconfirmedEvidence(t *testing.T) {
+	now := time.Now()
+	watcher := activityFile{activityStatus: activityStatus{
+		Watcher: "active", Mover: "idle", UpdatedAt: now.Format(time.RFC3339Nano),
+	}}
+	idle := hostevents.Mover{State: "idle", Phase: "idle"}
+	mount := storageMountGeneration{Digest: "stable"}
+	missingProof := storageObservation{}
+	snapshot := activityFileIdentity{Inode: 42}
+	check := func(watcher activityFile, mover hostevents.Mover, mount storageMountGeneration, rechecking bool) {
+		t.Helper()
+		status := activityForDisplay(watcher, missingProof, snapshot, mover, mount, now)
+		if !status.PendingStorage || status.StorageRechecking != rechecking || status.Mover != mover.State {
+			t.Fatalf("unexpected activity status: %+v", status)
+		}
+	}
+	// A completed partial capture may never produce a receipt. Planner must
+	// stay conservative without presenting that gap as work in progress.
+	check(watcher, idle, mount, false)
+	watcher.PendingStorage = true
+	check(watcher, idle, mount, false) // Queued work or backoff, no active recheck.
+	watcher.Refreshing = true
+	check(watcher, idle, mount, true)
+	check(watcher, idle, storageMountGeneration{}, false)
+	check(watcher, hostevents.Mover{State: "unknown", Phase: "unknown"}, mount, false)
+	watcher.UpdatedAt = now.Add(-time.Minute).Format(time.RFC3339Nano)
+	check(watcher, idle, mount, false)
+
+	// The query gate uses the unmodified watcher state and the current Mover.
+	// Ending Mover before the watcher has sampled it leaves proof unconfirmed.
+	at := now.Add(-time.Second).Format(time.RFC3339Nano)
+	watcher = activityFile{activityStatus: activityStatus{
+		Watcher: "active", UpdatedAt: now.Format(time.RFC3339Nano), Mover: "active", SnapshotID: fmt.Sprintf("%064x", 1),
+	}, MountDigest: mount.Digest, StorageSnapshot: snapshot, StorageObservedAt: at}
+	validProof := storageObservation{ObservedAt: at, Mount: mount}
+	status := activityForDisplay(watcher, validProof, snapshot, idle, mount, now)
+	if status.Mover != "idle" || !status.PendingStorage || status.StorageRechecking {
+		t.Fatalf("live Mover hid the unsettled watcher state: %+v", status)
+	}
+	watcher.Mover = "idle"
+	status = activityForDisplay(watcher, validProof, snapshot, idle, mount, now)
+	if status.PendingStorage || status.StorageRechecking {
+		t.Fatalf("valid storage proof was treated as unconfirmed: %+v", status)
+	}
+}
+
 func TestStorageReceiptPublishesOnlyStableCommittedObservation(t *testing.T) {
 	dir := t.TempDir()
 	at := activityTime()

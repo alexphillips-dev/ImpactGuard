@@ -16,6 +16,8 @@ ImpactGuard opens the saved inventory while its initial read-only capture runs. 
 
 On every supported Unraid version, the authenticated page uses direct inventory capture for both automatic and manual refresh. The page shows progress, history-save warnings, or rate-limit outcomes in ImpactGuard. A fixed Nchan hint on ImpactGuard's own channel can announce that a capture is ready. Polling the authenticated activity endpoint provides a fallback. The ImpactGuard dashboard tile reads counts and source coverage from the existing authenticated status endpoint.
 
+The storage banner reports live Mover activity or a watcher refresh that is actively rechecking storage. It clears after that work ends or activity polling becomes unavailable. Planner and Diagnostics continue to show unconfirmed evidence until their validation succeeds.
+
 Native alerts are opt-in. Create `/boot/config/plugins/impactguard/notifications.cfg` containing only `enabled=yes` to enable native Unraid notifications for new verified warnings. Alerts use fixed summaries and carry no workload names, device identifiers, or paths. Remove that setting to disable alerts again.
 
 The activity feed contains fixed source categories and snapshot metadata. Raw log lines, device identifiers, and GraphQL credentials remain outside support exports. Full installation and behavior on a running host still require a live Unraid check.

@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026.12.09.01 — Storage activity banner
+
+Clear the storage banner when a recheck ends, even if storage evidence is still incomplete. See the [release notes](docs/releases/2026.12.09.01.md).
+
 ## 2026.12.08.41 — Aurora heading detection
 
 Detect active Aurora enhancements across versioned asset URLs and hide the injected heading on the native ImpactGuard page. See the [release notes](docs/releases/2026.12.08.41.md).

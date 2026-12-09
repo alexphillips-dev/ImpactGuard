@@ -32,6 +32,8 @@ For `offline_pool` and `fail_disk` with `pool_expected_unavailable`, optional `s
 
 The native Planner response sets `storage_changing` when ImpactGuard cannot confirm the capture's current storage generation, including during Mover activity or pending revalidation. Status, impact, Planner, and Diagnostics then mark the recorded storage coverage stale. Planner omits file-placement verification and native topology forecasts, and shows uncertain physical impact for pool and disk actions that depend on expired or unconfirmed storage observations. The captured graph and snapshot identity stay the same. `storage_assessment` reports a qualified pool member forecast or a currently emulated array slot when current, scoped evidence supports it.
 
+On the authenticated native `activity` route, `pending_storage` continues to indicate unconfirmed storage evidence. `storage_rechecking` reports an active watcher refresh with pending storage work. The workspace uses the latter for progress and the former for Planner's evidence guard.
+
 The Unraid WebGUI also provides authenticated `GET ?route=activity` for fixed native change categories, Mover state, pending storage, and the latest capture ID. ImpactGuard publishes a fixed wake-up hint through the native Nchan socket and the browser reads current state through the authenticated routes. The gateway admits up to six concurrent read workers and one foreground refresh. A saturated worker group returns HTTP 429 with `Retry-After`.
 
 Planner reads the evidence from the supplied capture. Native inventory refresh collects the metadata for the next capture. Results too large for the native transport return `503 preview_unavailable`.

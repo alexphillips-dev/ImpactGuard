@@ -384,6 +384,11 @@ function showRefreshNotice(message) {
   elements.refreshStatus.hidden = !message;
 }
 
+function showNativeActivityNotice(message) {
+  if (elements.activityStatus.textContent !== message) elements.activityStatus.textContent = message;
+  elements.activityStatus.hidden = !message;
+}
+
 function updateNativeActivity(activity) {
   if (!activity || typeof activity !== 'object') return;
   const moverActive = activity.mover === 'active';
@@ -395,14 +400,13 @@ function updateNativeActivity(activity) {
   const logSignal = Array.isArray(activity.changes) && activity.changes.some(source => source === 'array-log' || source === 'storage-log');
   const minutesSinceChange = (Date.now() - Date.parse(activity.last_change_at)) / 60_000;
   const message = moverActive ? t('Mover is active. File placement needs rechecking.')
-    : storageChanging ? t('Storage changed. ImpactGuard is waiting for new evidence.')
+    : activity.storage_rechecking === true ? t('Storage changed. ImpactGuard is waiting for new evidence.')
       : activity.refreshing === true ? (changes.length
         ? t('Refreshing inventory for {sources}.', {sources: changes.join(' · ')})
         : t('Refreshing inventory after an Unraid change.'))
         : logSignal && minutesSinceChange >= 0 && minutesSinceChange < 1
           ? t('Unraid logged recent storage activity.') : '';
-  if (elements.activityStatus.textContent !== message) elements.activityStatus.textContent = message;
-  elements.activityStatus.hidden = !message;
+  showNativeActivityNotice(message);
   planner.setStorageChanging(storageChanging);
   if (typeof activity.snapshot_id === 'string' && /^[0-9a-f]{64}$/.test(activity.snapshot_id) &&
       activity.snapshot_id !== state.snapshotID && !state.snapshotRequest && !elements.refresh.disabled) {
@@ -425,6 +429,7 @@ if (root.dataset.refreshAction && root.dataset.csrfToken) {
       eventURL: root.dataset.refreshEvents,
       request: async signal => (await fetchJSON(apiURL('activity'), {signal}, 'activity')).value,
       update: updateNativeActivity,
+      unavailable: () => showNativeActivityNotice(''),
       detail,
     });
   }

@@ -1,4 +1,4 @@
-export function watchNativeActivity({eventURL, request, update, detail}) {
+export function watchNativeActivity({eventURL, request, update, unavailable, detail}) {
   let timer;
   let pending;
   let subscription;
@@ -22,9 +22,12 @@ export function watchNativeActivity({eventURL, request, update, detail}) {
     const timeout = setTimeout(() => requestToken.abort(new DOMException('Activity check timed out', 'TimeoutError')), 7000);
     try {
       const result = await request(requestToken.signal);
-      if (active && pending === requestToken && !requestToken.signal.aborted) update(result);
+      if (active && pending === requestToken) {
+        if (requestToken.signal.aborted) unavailable();
+        else update(result);
+      }
     } catch {
-      // Inventory and manual refresh are usable when native activity is unavailable.
+      if (active && pending === requestToken) unavailable();
     } finally {
       clearTimeout(timeout);
       if (pending === requestToken) {

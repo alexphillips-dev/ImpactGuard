@@ -239,6 +239,8 @@ test('native activity preserves a pinned plan and manual refresh reports direct 
   let snapshotID = firstID;
   let mover = 'idle';
   let pending = false;
+  let storageRechecking = false;
+  let activityUnavailable = false;
   let poolSurvives = true;
   const streams = new Set();
   const signal = () => { for (const stream of streams) stream.write('data: ready\n\n'); };
@@ -283,7 +285,9 @@ test('native activity preserves a pinned plan and manual refresh reports direct 
         taskRequests++;
         return json(response, {}, 404);
       case 'activity':
-        return json(response, {snapshot_id: snapshotID, mover, pending_storage: pending, refreshing: pending});
+        if (activityUnavailable) return json(response, {}, 503);
+        return json(response, {snapshot_id: snapshotID, mover, pending_storage: pending,
+          storage_rechecking: storageRechecking, refreshing: storageRechecking});
       case 'graph':
         return json(response, {...graph, snapshot_id: snapshotID}, 200, headers);
       case 'status':
@@ -348,6 +352,25 @@ test('native activity preserves a pinned plan and manual refresh reports direct 
   assert.doesNotMatch(await text('planner-summary'), /path with verified file impact/);
   assert.match(await text('native-activity-status'), /Mover is active/);
   mover = 'idle';
+  storageRechecking = true;
+  signal();
+  const activityStatus = () => text('native-activity-status');
+  const bannerHidden = () => evaluate('document.getElementById("native-activity-status").hidden');
+  await until(async () => (await activityStatus()).includes('waiting for new evidence'), 'Active storage refresh did not show a banner');
+  storageRechecking = false;
+  signal();
+  await until(bannerHidden, 'Missing storage proof kept the completed refresh banner visible');
+  assert.match(await text('planner-status'), /Storage evidence needs rechecking/);
+  assert.doesNotMatch(await text('planner-summary'), /path with verified file impact/);
+  storageRechecking = true;
+  signal();
+  await until(async () => (await activityStatus()).includes('waiting for new evidence'), 'Storage banner did not resume during a new recheck');
+  activityUnavailable = true;
+  signal();
+  await until(bannerHidden, 'Failed activity poll left the previous banner visible');
+  assert.match(await text('planner-status'), /Storage evidence needs rechecking/);
+  activityUnavailable = false;
+  storageRechecking = false;
   pending = false;
   historySnapshots = 2;
   snapshotID = 'b'.repeat(64);

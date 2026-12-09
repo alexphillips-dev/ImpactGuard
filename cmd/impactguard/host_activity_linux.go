@@ -64,6 +64,11 @@ type activityFile struct {
 	StorageSnapshot   activityFileIdentity `json:"storage_snapshot"`
 }
 
+type activityResponse struct {
+	activityStatus
+	StorageRechecking bool `json:"storage_rechecking"`
+}
+
 func hostEvent(args []string) error {
 	if len(args) != 1 || os.Geteuid() != 0 {
 		return errors.New("invalid native lifecycle event request")
@@ -155,21 +160,36 @@ func hostActivity(args []string) error {
 	}
 	latest := readActivity(hostStateDir)
 	mover := hostevents.ReadMover()
-	latest.Mover, latest.MoverPhase = mover.State, mover.Phase
 	snapshot, _ := openSnapshot()
+	var info os.FileInfo
 	if snapshot != nil {
 		defer snapshot.Close()
-		info, _ := snapshot.Stat()
-		latest.PendingStorage = storageInTransition(latest, readStorageObservation(hostStateDir), activityIdentity(info), mover,
-			readStorageMountGeneration(hostStateDir, hostevents.MountGeneration), time.Now())
+		info, _ = snapshot.Stat()
 	}
+	status := activityForDisplay(latest, readStorageObservation(hostStateDir), activityIdentity(info), mover,
+		readStorageMountGeneration(hostStateDir, hostevents.MountGeneration), time.Now())
 	// Emit only a fixed status record. No file placement, command arguments,
 	// host names or raw events cross this native boundary.
 	_, err := fmt.Fprint(os.Stdout, "200\n\n")
 	if err != nil {
 		return err
 	}
-	return json.NewEncoder(os.Stdout).Encode(latest.activityStatus)
+	return json.NewEncoder(os.Stdout).Encode(status)
+}
+
+func activityForDisplay(latest activityFile, proof storageObservation, snapshot activityFileIdentity,
+	mover hostevents.Mover, mount storageMountGeneration, now time.Time,
+) activityResponse {
+	// Report progress from the live watcher. Missing proof can outlast a
+	// capture, so keep it as a separate safety signal for existing clients.
+	activeWatcher := latest.Watcher == "active" && !activityExpired(latest, now)
+	rechecking := latest.PendingStorage && latest.Refreshing && activeWatcher &&
+		mover.State == "idle" && latest.Mover == "idle" && mount.Digest != ""
+	status := latest.activityStatus
+	status.PendingStorage = storageInTransition(latest, proof, snapshot, mover, mount, now)
+	status.Refreshing = status.Refreshing && activeWatcher
+	status.Mover, status.MoverPhase = mover.State, mover.Phase
+	return activityResponse{activityStatus: status, StorageRechecking: rechecking}
 }
 
 // The stop marker and watcher use the same private lock. Package operations
