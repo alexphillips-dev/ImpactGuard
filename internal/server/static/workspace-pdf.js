@@ -1,5 +1,6 @@
 import {direction, locale, number, t} from './i18n.js';
-import {createPDF} from './pdf-format.js';
+import {createPDF, supportsPDFText} from './pdf-format.js';
+import {loadPDFArtwork} from './pdf-diagram.js';
 
 const pageWidth = 1120;
 const pageHeight = 792;
@@ -85,7 +86,8 @@ function pageImage(canvas) {
   });
 }
 
-export async function renderWorkspacePDF({title, subject, facts = [], metrics = [], highlights = [], sections = []}) {
+export async function renderWorkspacePDF({title, subject, brief, facts = [], metrics = [], highlights = [], sections = []}) {
+  const artwork = await loadPDFArtwork(sections);
   const canvas = document.createElement('canvas');
   canvas.width = pageWidth * pixelRatio;
   canvas.height = pageHeight * pixelRatio;
@@ -95,16 +97,19 @@ export async function renderWorkspacePDF({title, subject, facts = [], metrics = 
   context.textBaseline = 'alphabetic';
   const pages = [];
   const bookmarks = [];
+  const anchors = [];
   let y;
   let activeSection = '';
   let textRuns;
+  let links;
+  let vector;
   let pageOpen = false;
 
   // Coordinates remain logical so right-to-left reports keep the same margins,
   // table reading order, and visual hierarchy.
   const physical = (offset, width) => rtl ? pageWidth - margin - offset - width : margin + offset;
   const wrap = (value, width, font) => wrapText(context, value, width, font);
-  function put(text, offset, width, top, font, color = ink, {end = false, mono = false} = {}) {
+  function put(text, offset, width, top, font, color = ink, {end = false, mono = false, target} = {}) {
     context.direction = mono ? 'ltr' : direction;
     context.textAlign = rtl !== end ? 'right' : 'left';
     context.font = font;
@@ -116,7 +121,12 @@ export async function renderWorkspacePDF({title, subject, facts = [], metrics = 
     const baseline = top + (measured.fontBoundingBoxAscent ?? size);
     context.fillText(text, at, baseline);
     if (measured.width > 0) {
-      textRuns.push({text, x: at - (rightAligned ? measured.width : 0), y: baseline, width: measured.width, size});
+      const x = at - (rightAligned ? measured.width : 0);
+      textRuns.push({text, x, y: baseline, width: measured.width, size});
+      if (target) {
+        links.push({x, y: top, width: measured.width, height: size + 5, target});
+        context.fillRect(x, baseline + 2, measured.width, 1);
+      }
     }
   }
 
@@ -142,6 +152,8 @@ export async function renderWorkspacePDF({title, subject, facts = [], metrics = 
   function startPage({diagram = false} = {}) {
     pageOpen = true;
     textRuns = [];
+    links = [];
+    vector = undefined;
     context.fillStyle = paper;
     context.fillRect(0, 0, pageWidth, pageHeight);
     if (diagram) {
@@ -165,7 +177,7 @@ export async function renderWorkspacePDF({title, subject, facts = [], metrics = 
     }
     const current = t('Page {page}', {page: number(pages.length + 1)});
     put(current, bodyWidth - 260, 260, pageHeight - 32, fonts.small, muted, {end: true});
-    pages.push({...await pageImage(canvas), textRuns});
+    pages.push({...await pageImage(canvas), textRuns, links, vector});
     pageOpen = false;
   }
 
@@ -179,15 +191,16 @@ export async function renderWorkspacePDF({title, subject, facts = [], metrics = 
   }
 
   async function drawText(value, {font = fonts.body, color = ink, offset = 0, width = bodyWidth - offset,
-    leading = 23, after = 9, keep = 0, before = 0, mono = false, bullet = false} = {}) {
+    leading = 23, after = 9, keep = 0, before = 0, mono = false, bullet = false, anchor, target} = {}) {
     const lines = wrap(value, width, font);
     if (!lines.length) return;
     await ensure(before + Math.min(lines.length, 2) * leading + keep);
     y += before;
+    if (anchor) addAnchor(anchor, y);
     for (const [index, line] of lines.entries()) {
       await ensure(leading);
       if (bullet && !index) box(1, y + 9, 5, 5, {fill: tones.info.ink, radius: 2.5});
-      put(line, offset, width, y, font, color, {mono});
+      put(line, offset, width, y, font, color, {mono, target});
       y += leading;
     }
     y += after;
@@ -234,7 +247,7 @@ export async function renderWorkspacePDF({title, subject, facts = [], metrics = 
     }
   }
 
-  async function drawTable(columns, rows) {
+  async function drawTable(columns, rows, {compact = false} = {}) {
     if (!columns?.length || !rows?.length) return;
     const weights = columns.map(column => Number.isFinite(column.weight) && column.weight > 0 ? column.weight : 1);
     const total = weights.reduce((sum, value) => sum + value, 0);
@@ -248,8 +261,8 @@ export async function renderWorkspacePDF({title, subject, facts = [], metrics = 
     const heading = cells.map(cell => wrap(cell.label, cell.width - 22, fonts.label));
     const headerCount = Math.max(...heading.map(lines => lines.length));
     const headHeight = headerCount > 0 ? headerCount * 16 + 18 : 0;
-    const leading = 22;
-    const vpad = 8;
+    const leading = compact ? 19 : 22;
+    const vpad = compact ? 5 : 8;
     const minimum = headHeight + leading + vpad * 2;
 
     function header() {
@@ -285,13 +298,14 @@ export async function renderWorkspacePDF({title, subject, facts = [], metrics = 
         }
         const count = Math.min(room, remaining);
         const height = count * leading + vpad * 2;
+        if (!firstLine && values[0].anchor) addAnchor(values[0].anchor, y - 4);
         if (rowIndex % 2 === 0) box(0, y, bodyWidth, height, {fill: wash});
         box(0, y + height - 1, bodyWidth, 1, {fill: border});
         values.forEach((field, index) => {
           const {offset, width} = cells[index];
           field.lines.slice(firstLine, firstLine + count).forEach((line, lineIndex) => {
             put(line, offset + 11, width - 22, y + vpad + lineIndex * leading, field.font,
-              field.tone ? styleFor(field.tone).ink : ink, field);
+              field.target ? tones.info.ink : field.tone ? styleFor(field.tone).ink : ink, field);
           });
         });
         y += height;
@@ -384,10 +398,79 @@ export async function renderWorkspacePDF({title, subject, facts = [], metrics = 
     }
   }
 
-  async function drawFigure({diagram, note, legend = []}) {
-    const image = await diagram.image;
+  function addAnchor(id, top) {
+    anchors.push({id, pageIndex: pages.length, top: Math.max(0, top / pageHeight)});
+  }
+
+  function drawVector(diagram, x, top, scale) {
+    const {width, height, marks = []} = diagram;
+    const commands = [];
+    const glyphs = [];
+    let glyphCanvas;
+    for (const command of diagram.commands) {
+      if (command.type === 'artwork') {
+        const pixels = artwork.get(command.source);
+        if (pixels) glyphs.push({x: command.x, y: command.y, width: command.width, height: command.height, ...pixels});
+        else commands.push(command.fallback);
+        continue;
+      }
+      if (command.type !== 'text' || supportsPDFText(command.text)) {
+        commands.push(command);
+        continue;
+      }
+      const {text, x: at, y: baseline, size, align = 'left', color, bold} = command;
+      const font = `${bold ? 700 : 400} ${size}px system-ui, sans-serif`;
+      context.font = font;
+      const measured = context.measureText(text);
+      const textWidth = command.width > 0 ? Math.min(command.width, measured.width) : measured.width;
+      const textLeft = at - (align === 'right' ? textWidth : align === 'center' ? textWidth / 2 : 0);
+      const left = Math.max(0, textLeft - size / 2);
+      const glyphTop = Math.max(0, baseline - size * 1.35);
+      const right = Math.min(width, textLeft + textWidth + size / 2);
+      const glyphBottom = Math.min(height, baseline + size * 0.55);
+      if (!(right > left && glyphBottom > glyphTop && textWidth > 0)) continue;
+      glyphCanvas ??= document.createElement('canvas');
+      const density = scale * pixelRatio;
+      glyphCanvas.width = Math.ceil((right - left) * density);
+      glyphCanvas.height = Math.ceil((glyphBottom - glyphTop) * density);
+      const glyphContext = glyphCanvas.getContext('2d', {willReadFrequently: true});
+      if (!glyphContext) throw new Error('Could not draw a translated diagram label.');
+      glyphContext.scale(glyphCanvas.width / (right - left), glyphCanvas.height / (glyphBottom - glyphTop));
+      glyphContext.direction = command.rtl ? 'rtl' : 'ltr';
+      glyphContext.textAlign = 'left';
+      glyphContext.font = font;
+      glyphContext.textBaseline = 'alphabetic';
+      glyphContext.fillStyle = color || ink;
+      glyphContext.fillText(text, textLeft - left, baseline - glyphTop, textWidth);
+      glyphs.push({x: left, y: glyphTop, width: right - left, height: glyphBottom - glyphTop,
+        pixelWidth: glyphCanvas.width, pixelHeight: glyphCanvas.height,
+        rgba: new Uint8Array(glyphContext.getImageData(0, 0, glyphCanvas.width, glyphCanvas.height).data.buffer)});
+      const textStart = Math.max(0, textLeft);
+      const textEnd = Math.min(width, textLeft + textWidth);
+      if (textEnd > textStart && baseline >= 0 && baseline <= height) {
+        textRuns.push({text, x: x + textStart * scale, y: top + baseline * scale,
+          width: (textEnd - textStart) * scale, size: size * scale});
+      }
+    }
+    vector = {x, y: top, width: width * scale, height: height * scale, scene: {width, height, commands}, glyphs};
+    for (const mark of marks) {
+      const left = Math.max(0, mark.x);
+      const upper = Math.max(0, mark.y);
+      const right = Math.min(width, mark.x + mark.width);
+      const lower = Math.min(height, mark.y + mark.height);
+      if (right > left && lower > upper) {
+        links.push({x: x + left * scale, y: top + upper * scale,
+          width: (right - left) * scale, height: (lower - upper) * scale, target: mark.target});
+      }
+    }
+  }
+
+  async function drawFigure({diagram, note, legend = []}, heading) {
     const {width, height} = diagram;
-    if (!(width > 0 && height > 0 && image)) throw new Error('Invalid PDF diagram viewport.');
+    if (!(width > 0 && height > 0)) throw new Error('Invalid PDF diagram viewport.');
+    const labels = wrap(heading, bodyWidth, fonts.heading);
+    labels.forEach((label, index) => put(label, 0, bodyWidth, y + index * 24, fonts.heading));
+    if (labels.length) y += labels.length * 24 + 8;
     const {entries, height: legendHeight} = legendEntries(legend);
     const notes = wrap(note, bodyWidth, fonts.small);
     const detailsHeight = (entries.length ? legendHeight + 12 : 0) + (notes.length ? notes.length * 18 + 8 : 0);
@@ -397,7 +480,7 @@ export async function renderWorkspacePDF({title, subject, facts = [], metrics = 
     const drawnWidth = width * scale;
     const drawnHeight = height * scale;
     y += (maxHeight - drawnHeight) / 2;
-    context.drawImage(image, (pageWidth - drawnWidth) / 2, y, drawnWidth, drawnHeight);
+    drawVector(diagram, (pageWidth - drawnWidth) / 2, y, scale);
     y += drawnHeight;
     if (entries.length) {
       drawLegend(entries, y + 12);
@@ -422,16 +505,22 @@ export async function renderWorkspacePDF({title, subject, facts = [], metrics = 
   startPage();
   await drawText(title, {font: fonts.title, leading: 53, after: subject ? 2 : 13, keep: 50});
   if (subject) await drawText(subject, {font: fonts.subject, color: muted, leading: 31, after: 15, keep: 25});
-  await drawTiles(facts, false);
   await drawTiles(metrics, true);
-  for (const highlight of highlights) await drawHighlight(highlight);
-  for (const {title: heading, figure, blocks = []} of sections) {
+  const summarySection = {};
+  for (const section of [brief, summarySection, ...sections].filter(Boolean)) {
+    const {title: heading, id, figure, blocks = []} = section;
+    if (section === summarySection) {
+      await drawTiles(facts, false);
+      for (const highlight of highlights) await drawHighlight(highlight);
+      continue;
+    }
     if (figure) {
       if (pageOpen) await savePage();
       startPage({diagram: true});
       activeSection = heading;
       if (heading) bookmarks.push({title: heading, pageIndex: pages.length, top: 0});
-      await drawFigure(figure);
+      if (id) addAnchor(id, 0);
+      await drawFigure(figure, heading);
       await savePage();
       continue;
     }
@@ -445,6 +534,7 @@ export async function renderWorkspacePDF({title, subject, facts = [], metrics = 
       await ensure(lines.length * 34 + 25 + minimumBlock(blocks[0]));
       activeSection = heading;
       bookmarks.push({title: heading, pageIndex: pages.length, top: (y - 5) / pageHeight});
+      if (id) addAnchor(id, y - 5);
       y += 10;
       box(0, y + 6, 4, 22, {fill: tones.info.ink, radius: 2});
       lines.forEach((line, index) => put(line, 14, bodyWidth - 14, y + index * 34, fonts.section));
@@ -453,7 +543,7 @@ export async function renderWorkspacePDF({title, subject, facts = [], metrics = 
     for (const [index, block] of blocks.entries()) {
       switch (block.type) {
       case 'table':
-        await drawTable(block.columns, block.rows);
+        await drawTable(block.columns, block.rows, {compact: section === brief});
         break;
       case 'facts':
         await drawTable([{weight: 1}, {weight: 2.65}], block.items.map(({label, value}) => [
@@ -465,19 +555,21 @@ export async function renderWorkspacePDF({title, subject, facts = [], metrics = 
         break;
       case 'heading':
         await drawText(block.text, {font: fonts.heading, color: tones.info.ink, leading: 25,
-          before: 5, after: 5, keep: blocks[index + 1] ? Math.min(83, minimumBlock(blocks[index + 1])) : 0});
+          before: 5, after: 5, anchor: block.anchor,
+          keep: blocks[index + 1] ? Math.min(83, minimumBlock(blocks[index + 1])) : 0});
         break;
       case 'bullet':
         await drawText(block.text, {bullet: true, offset: 16, color: block.tone ? styleFor(block.tone).ink : ink});
         break;
       default:
-        await drawText(block.text, {color: block.tone ? styleFor(block.tone).ink : ink, mono: block.mono,
-          font: block.mono ? fonts.mono : fonts.body});
+        await drawText(block.text, {color: block.target ? tones.info.ink : block.tone ? styleFor(block.tone).ink : ink,
+          mono: block.mono, font: block.mono ? fonts.mono : fonts.body, target: block.target});
       }
     }
   }
   if (pageOpen) await savePage();
-  return createPDF(pages, {title: `ImpactGuard · ${title}`, subject, bookmarks, textSpace: {width: pageWidth, height: pageHeight}});
+  return createPDF(pages, {title: `ImpactGuard · ${title}`, subject, anchors, bookmarks,
+    textSpace: {width: pageWidth, height: pageHeight}});
 }
 
 export function bindWorkspacePDF(button, status, capture, filename, onResult) {
@@ -491,11 +583,12 @@ export function bindWorkspacePDF(button, status, capture, filename, onResult) {
     status.textContent = t('Preparing PDF…');
     status.hidden = false;
     try {
-      const file = await renderWorkspacePDF(capture());
+      const report = capture();
+      const file = await renderWorkspacePDF(report);
       const url = URL.createObjectURL(file);
       const link = document.createElement('a');
       link.href = url;
-      link.download = filename;
+      link.download = report.filename || filename;
       document.body.append(link);
       link.click();
       link.remove();

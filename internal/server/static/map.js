@@ -1,12 +1,13 @@
 import {backendText} from './backend-text.js';
-import {captureStateLabel, componentName, coverageReasonLabel, coverageSourceLabel, coverageStateLabel, dateText, displayLabel, evidenceSourceLabel, filterNodes} from './explorer.js';
+import {componentName, coverageReasonLabel, coverageSourceLabel, coverageStateLabel, dateText, displayLabel, evidenceSourceLabel, filterNodes} from './explorer.js';
 import {direction, locale, number, p, t} from './i18n.js';
 import {componentEvidenceFacts, dockerTemplateStatusLabel, isComparableDockerTemplate} from './map-evidence-facts.js';
 import {element, kindLabel} from './presentation.js';
 import {cardHeight, compareNodes, edgeKey, exactEdgeIndex, groupRelationships, layoutMap, minCardWidth, projectMap} from './map-model.js';
 import {createMapViewport, maxMapScale} from './map-viewport.js';
-import {captureDiagram} from './pdf-diagram.js';
 import {pdfSectionBlocks, pdfSections} from './pdf-content.js';
+import {buildPDFGraph, capturePDFViewport} from './pdf-graph.js';
+import {createPDFPrivacy} from './pdf-privacy.js';
 import {bindWorkspacePDF} from './workspace-pdf.js';
 
 const svgNS = 'http://www.w3.org/2000/svg';
@@ -302,7 +303,14 @@ export function createDependencyMap(root, {
   const viewport = createMapViewport(diagram, svg, plot, {moveNode, onScale: updateZoomControls});
   const diagnosticScope = idPrefix ? 'planner' : 'dependency_map';
   const diagnosticEvent = idPrefix ? 'planner' : 'map';
-  const setPDFReady = bindWorkspacePDF(find('map-download-pdf'), find('map-pdf-status'), capturePDF, pdf.filename,
+  const pdfScope = find('map-pdf-scope');
+  const pdfPrivacy = find('map-pdf-privacy');
+  const pdfDownload = find('map-download-pdf');
+  pdfPrivacy.addEventListener('change', () => {
+    pdfDownload.title = pdfPrivacy.value === 'shared' ? t('The PDF uses aliases and keeps the dependency structure.')
+      : t('The PDF includes the names and paths shown in this view.');
+  });
+  const setPDFReady = bindWorkspacePDF(pdfDownload, find('map-pdf-status'), capturePDF, pdf.filename,
     outcome => detail?.event(`${diagnosticEvent}_pdf_${outcome}`));
 
   function publishDiagnostics() {
@@ -325,62 +333,159 @@ export function createDependencyMap(root, {
 
   function capturePDF() {
     const showingOverview = !overview.hidden;
+    const shared = pdfPrivacy.value === 'shared';
+    const full = !showingOverview && pdfScope.value === 'full';
+    const privacy = createPDFPrivacy(index.nodes, {shared});
     const viewLabel = modeButtons.find(button => button.getAttribute('aria-pressed') === 'true')?.textContent;
     const selected = showingOverview ? undefined : index.nodes.get(selection);
     const summary = [
-      {label: t('Snapshot'), value: captureStateLabel(facts.captureState)},
-      {label: t('Captured at'), value: dateText(facts.capturedAt) || t('Capture time unavailable')},
-      {label: t('Resource type'), value: selected && kindLabel(selected.kind)},
+      {label: t('Snapshot'), value: privacy.captureState(facts.captureState)},
+      {label: t('Report privacy'), value: shared ? t('Share-safe PDF') : t('Detailed PDF')},
+      {label: t('Resource type'), value: selected && privacy.kind(selected.kind)},
+    ];
+    if (!shared) summary.push(
+      {label: t('Captured at'), value: privacy.time(facts.capturedAt) || t('Capture time unavailable')},
       {label: t('Simulated action'), value: simulation?.label},
       ...pdf.facts(),
-    ];
+    );
     const sections = [];
     const metrics = [];
+    const brief = pdf.brief?.({alias: privacy.alias, shared, report: showingOverview ? null : report, isHidden: isResultHidden});
     if (showingOverview) {
-      const type = overviewTypes.querySelector('[aria-pressed="true"]');
       summary.push(
-        {label: t('Resource type'), value: type?.firstElementChild?.textContent},
-        {label: t('Search by name or type'), value: overviewSearch.value.trim()},
+        {label: t('Resource type'), value: overviewKind && privacy.kind(overviewKind)},
+        {label: t('Search by name or type'), value: !shared && overviewSearch.value.trim()},
         {label: t('Displayed range'), value: overviewCount.textContent},
       );
       if (overviewRows.children.length) {
         metrics.push({label: t('Matching components'), value: number(overviewMatches), tone: 'info'},
           {label: t('Components shown'), value: number(overviewRows.children.length)});
       }
-      sections.push({title: viewLabel, blocks: overviewPDF()});
+      sections.push({title: viewLabel, blocks: overviewPDF(privacy)});
     } else {
       summary.push(
-        {label: t('Confidence'), value: confidence.value && confidence.selectedOptions[0]?.textContent},
-        {label: t('Relationship'), value: relation.value && relation.selectedOptions[0]?.textContent},
+        {label: t('Diagram scope'), value: full ? t('Full filtered map') : t('Current view')},
+        {label: t('Confidence'), value: confidence.value && privacy.confidence(confidence.value)},
+        {label: t('Relationship'), value: relation.value && privacy.relation(relation.value)},
       );
       metrics.push(...graphPDFMetrics());
       if (projection.hidden.size) summary.push({label: t('Components hidden by filters'), value: number(projection.hidden.size)});
-      if (!diagram.hidden) {
-        const diagram = captureDiagram(svg);
-        if (!diagram) throw new Error('The PDF diagram viewport is unavailable.');
-        const {visibleNodeIDs} = diagram;
-        sections.push({title: viewLabel, figure: {
-          diagram,
-          note: diagram.trimmed
-            ? t('Current viewport at {zoom} zoom with empty margins trimmed.', {zoom: zoomStatus.textContent})
-            : t('Current viewport at {zoom} zoom.', {zoom: zoomStatus.textContent}),
-          legend: diagramPDFLegend(visibleNodeIDs),
-        }});
-        const relationships = projection.edges.filter(([, edge]) => visibleNodeIDs?.has(edge.from) && visibleNodeIDs.has(edge.to));
-        if (relationships.length) {
-          sections.push({title: t('Relationships in the viewport'), blocks: [
-            {type: 'paragraph', text: t('Both components in each row appear in the captured diagram.')},
-            relationshipPDF(relationships),
-          ]});
+      const {graph, nodes, connections} = reportGraph(privacy);
+      const returns = new Map();
+      let shownNodes = new Set(graph.nodes.map(node => node.id));
+      let shownEdges = new Set(graph.edges.map(edge => edge.id));
+      if (full) {
+        for (const [i, page] of buildPDFGraph(graph).entries()) {
+          const id = page.id || 'diagram';
+          sections.push({id, title: page.title, figure: {diagram: page.diagram, note: page.note,
+            legend: i === 0 ? diagramPDFLegend(page.diagram, graph) : []}});
+          for (const key of [...(page.nodeIDs ?? []), ...(page.edgeIDs ?? [])]) {
+            if (i > 0 && returns.get(key) === 'diagram-overview') returns.set(key, id);
+            else if (!returns.has(key)) returns.set(key, id);
+          }
         }
-      } else {
-        sections.push({title: viewLabel, blocks: relationshipListPDF()});
+      } else if (!diagram.hidden) {
+        const current = capturePDFViewport(svg, graph);
+        if (current) {
+          shownNodes = current.visibleNodeIDs;
+          shownEdges = current.visibleEdgeIDs ?? new Set(graph.edges.filter(edge => shownNodes.has(edge.from)
+            && shownNodes.has(edge.to)).map(edge => edge.id));
+          sections.push({id: 'diagram', title: viewLabel, figure: {
+            diagram: current,
+            note: current.trimmed
+              ? t('Current viewport at {zoom} zoom with empty margins trimmed.', {zoom: zoomStatus.textContent})
+              : t('Current viewport at {zoom} zoom.', {zoom: zoomStatus.textContent}),
+            legend: diagramPDFLegend(current, graph),
+          }});
+          for (const key of [...shownNodes, ...shownEdges]) returns.set(key, 'diagram');
+        }
       }
-      sections.push(...pdfSections([{element: inspector}, {element: impactPanel}]));
+      const relationships = projection.edges.filter(([key]) => shownEdges.has(connections.get(key).id));
+      if (full || (!diagram.hidden && sections.some(section => section.figure))) {
+        if (relationships.length) sections.push({
+          title: full ? t('Relationships in the filtered map') : t('Relationships in the viewport'),
+          blocks: [relationshipPDF(relationships, privacy, connections)],
+        });
+      } else {
+        sections.push({title: t('List'), blocks: relationshipListPDF(privacy, connections)});
+      }
+      if (brief?.sections) sections.push(...brief.sections);
+      if (!shared) sections.push(...pdfSections([{element: inspector}, {element: impactPanel}]));
+      sections.push(...pdfEvidence(privacy, nodes, connections, shownNodes, shownEdges, returns));
     }
-    sections.push(...pdfSections([...pdf.sections, {element: find('snapshot-comparison')}]));
-    return {title: pdf.title, subject: selected && componentName(selected), facts: summary.filter(item => item.value),
-      metrics, highlights: pdf.highlights?.(), sections};
+    if (!shared) sections.push(...pdfSections([...pdf.sections, {element: find('snapshot-comparison')}]));
+    return {title: pdf.title, subject: selected && privacy.alias(selected.id), facts: summary.filter(item => item.value),
+      metrics, brief, highlights: shared ? [] : pdf.highlights?.(), sections,
+      filename: shared || full ? pdf.filename.replace(/\.pdf$/, `${full ? '-full-map' : ''}${shared ? '-share-safe' : ''}.pdf`) : pdf.filename};
+  }
+
+  function reportGraph(privacy) {
+    const nodes = new Map();
+    const connections = new Map();
+    for (const [key, {node, layer}] of projection.nodes) {
+      const ref = `N${nodes.size + 1}`;
+      nodes.set(key, {id: ref, label: privacy.alias(key), kind: privacy.kindCode(node.kind), kindLabel: privacy.kind(node.kind),
+        layer, state: simulatedNodes.get(key), stale: stale(nodeSources(node)), ref, target: `evidence-${ref}`,
+        artwork: !privacy.shared && node.kind === 'container' ? containerArtwork(node) : undefined});
+    }
+    for (const [key, edge] of projection.edges) {
+      const ref = `E${connections.size + 1}`;
+      const confidence = confidenceOf(edge);
+      connections.set(key, {id: ref, from: nodes.get(edge.from).id, to: nodes.get(edge.to).id,
+        label: privacy.relation(edge.relation), confidence, state: simulatedEdges.get(key),
+        stale: stale(edgeSources(edge)), ref, target: `evidence-${ref}`});
+    }
+    return {nodes, connections, graph: {
+      nodes: [...nodes.values()], edges: [...connections.values()], selected: nodes.get(selection)?.id,
+      viewportNodeID: key => nodes.get(key)?.id, viewportEdgeID: key => connections.get(key)?.id,
+    }};
+  }
+
+  function pdfEvidence(privacy, nodes, connections, shownNodes, shownEdges, returns) {
+    const link = record => returns.has(record.id) ? {text: t('Back to diagram'), target: returns.get(record.id)} : '';
+    const sections = [];
+    const components = [];
+    for (const [key, record] of nodes) {
+      if (!shownNodes.has(record.id)) continue;
+      const outcome = simulationStates[record.state]?.label;
+      const sources = nodeSources(index.nodes.get(key));
+      const labels = sources.map(source => {
+        const observed = privacy.time(source.last_success_at ?? source.observed_at);
+        const state = sourceStates.has(source.status) ? source.status : 'unknown';
+        return [privacy.source(source.source), displayLabel(state), observed].filter(Boolean).join(' · ');
+      });
+      components.push([{anchor: record.target, text: `${record.ref} · ${record.label}`},
+        [record.kindLabel, outcome, record.stale && t('Stale evidence')].filter(Boolean).join(' · '),
+        labels.join(' / ') || t('Source unavailable'), link(record)]);
+    }
+    if (components.length) sections.push({title: t('Component evidence'), blocks: [{
+      type: 'table', columns: [
+        {label: t('Component'), weight: 2.5}, {label: t('Status'), weight: 1.25},
+        {label: t('Source coverage'), weight: 2}, {label: t('Diagram')},
+      ], rows: components,
+    }]});
+    const relationships = [];
+    for (const [key, edge] of projection.edges) {
+      const record = connections.get(key);
+      if (!shownEdges.has(record.id)) continue;
+      const records = privacy.evidence(edge, facts.capturedAt);
+      const identity = t('{from} → {to} · {relation} · {confidence}', {
+        from: privacy.alias(edge.from), to: privacy.alias(edge.to), relation: record.label,
+        confidence: privacy.confidence(record.confidence),
+      });
+      relationships.push(
+        [{anchor: record.target, text: `${record.ref} · ${identity}`},
+          [simulationStates[record.state]?.label, record.stale && t('Stale evidence')].filter(Boolean).join(' · '), '', link(record)],
+        ...records.map(item => ['', [item.source, item.detail].filter(Boolean).join(' · '), item.timing, '']),
+      );
+    }
+    if (relationships.length) sections.push({title: t('Relationship evidence'), blocks: [{
+      type: 'table', columns: [
+        {label: t('Relationship'), weight: 2.8}, {label: t('Evidence'), weight: 2.7},
+        {label: privacy.shared ? t('Age at capture') : t('Observed at'), weight: 1.15}, {label: t('Diagram')},
+      ], rows: relationships,
+    }]});
+    return sections;
   }
 
   function graphPDFMetrics() {
@@ -403,30 +508,31 @@ export function createDependencyMap(root, {
     ];
   }
 
-  function diagramPDFLegend(visibleNodeIDs) {
+  function diagramPDFLegend({visibleNodeIDs, visibleEdgeIDs}, {nodes, edges}) {
     const legend = [{label: t('Observed'), style: 'solid'}, {label: t('Inferred'), style: 'dashed'}];
-    const states = new Set([
-      ...projection.edges.map(([key]) => simulatedEdges.get(key)),
-      ...[...projection.nodes.keys()].map(id => simulatedNodes.get(id)),
-    ]);
+    const shown = [...nodes.filter(node => !visibleNodeIDs || visibleNodeIDs.has(node.id)),
+      ...edges.filter(edge => !visibleEdgeIDs || visibleEdgeIDs.has(edge.id))];
+    const states = new Set(shown.map(record => record.state));
     if (states.has('broken')) legend.push({label: simulationStates.broken.label, style: 'broken', tone: 'danger'});
     if (states.has('uncertain')) legend.push({label: simulationStates.uncertain.label, style: 'warning', tone: 'warning'});
     if (states.has('partial')) legend.push({label: simulationStates.partial.label, style: 'solid', tone: 'danger'});
     if (states.has('keeps_access')) legend.push({label: simulationStates.keeps_access.label, style: 'check', tone: 'success'});
     if (states.has('affected')) legend.push({label: simulationStates.affected.label, style: 'solid', tone: 'info'});
-    if ([...(visibleNodeIDs ?? [])].some(id => diagramCards.get(id)?.dataset.stale === 'true')) {
+    if (shown.some(record => record.stale)) {
       legend.push({label: t('Stale evidence'), style: 'dot', tone: 'warning'});
     }
     return legend;
   }
 
-  function pdfResource(id) {
+  function pdfResource(id, privacy) {
     const node = index.nodes.get(id);
-    return {text: nodeName(node), mono: node?.kind === 'storage_path'};
+    return {text: t('{name} · {kind}', {name: privacy.alias(id), kind: privacy.kind(node?.kind)}),
+      mono: !privacy.shared && node?.kind === 'storage_path'};
   }
 
-  function relationshipPDF(entries) {
+  function relationshipPDF(entries, privacy, connections) {
     const columns = [
+      {label: t('Evidence'), weight: 0.85},
       {label: t('From'), weight: 2.5},
       {label: t('Relationship'), weight: 1.4},
       {label: t('To'), weight: 2.5},
@@ -434,13 +540,14 @@ export function createDependencyMap(root, {
     ];
     if (simulation) columns.push({label: t('Simulation outcome'), weight: 1.5});
     const rows = entries.map(([key, edge]) => {
+      const record = connections.get(key);
       const confidence = confidenceOf(edge);
       const isStale = stale(edgeSources(edge));
       const label = displayLabel(confidence);
       const possibleBacking = confidence === 'inferred' && edge.relation === 'hosted_on'
         && index.nodes.get(edge.from)?.attributes?.storage_resolution === 'virtual_share';
-      const relation = [kindLabel(edge.relation), possibleBacking && t('Possible backing')].filter(Boolean).join(' · ');
-      const row = [pdfResource(edge.from), relation, pdfResource(edge.to), {
+      const relation = [privacy.relation(edge.relation), possibleBacking && t('Possible backing')].filter(Boolean).join(' · ');
+      const row = [{text: record.ref, target: record.target}, pdfResource(edge.from, privacy), relation, pdfResource(edge.to, privacy), {
         text: isStale ? t('{label} · stale', {label}) : label,
         tone: isStale || confidence === 'inferred' ? 'warning' : 'neutral',
       }];
@@ -456,30 +563,33 @@ export function createDependencyMap(root, {
     return {type: 'table', columns, rows};
   }
 
-  function relationshipListPDF() {
+  function relationshipListPDF(privacy, connections) {
     const groups = groupRelationships(projection, selection);
     const blocks = [];
     for (const [key, label] of [['prerequisites', t('Prerequisites')], ['dependents', t('Dependents')]]) {
       for (const [depth, scope] of [['direct', t('Direct')], ['indirect', t('Indirect')]]) {
         const entries = groups[key][depth];
-        if (entries.length) blocks.push({type: 'heading', text: t('{label} · {scope}', {label, scope})}, relationshipPDF(entries));
+        if (entries.length) blocks.push({type: 'heading', text: t('{label} · {scope}', {label, scope})},
+          relationshipPDF(entries, privacy, connections));
       }
     }
-    if (groups.other.length) blocks.push({type: 'heading', text: t('Other relationships')}, relationshipPDF(groups.other));
+    if (groups.other.length) blocks.push({type: 'heading', text: t('Other relationships')},
+      relationshipPDF(groups.other, privacy, connections));
     return blocks.length ? blocks : [{type: 'paragraph', text: t('None shown')}];
   }
 
-  function overviewPDF() {
-    if (!overviewRows.children.length) return pdfSectionBlocks(overviewEmpty);
+  function overviewPDF(privacy) {
+    if (!overviewRows.children.length) return privacy.shared ? [{type: 'paragraph', text: t('No matching components')}]
+      : pdfSectionBlocks(overviewEmpty);
     const columns = [
       {label: t('Resource'), weight: 3.5}, {label: t('Resource type'), weight: 1.7},
       {label: t('Prerequisites'), weight: 1.2}, {label: t('Dependents'), weight: 1.2},
     ];
     const rows = [...overviewRows.querySelectorAll('[data-overview-node]')].map(entry => {
       const node = index.nodes.get(entry.dataset.overviewNode);
-      const status = node.kind === 'docker_template' ? dockerTemplateStatusLabel(node.attributes?.template_status) : undefined;
-      const label = [componentName(node), status].filter(Boolean).join(' · ');
-      return [{text: label, mono: node.kind === 'storage_path'}, kindLabel(node.kind),
+      const status = !privacy.shared && node.kind === 'docker_template' ? dockerTemplateStatusLabel(node.attributes?.template_status) : undefined;
+      const label = [privacy.alias(node.id), status].filter(Boolean).join(' · ');
+      return [{text: label, mono: !privacy.shared && node.kind === 'storage_path'}, privacy.kind(node.kind),
         ...[...entry.querySelectorAll('.map-overview-link-count strong')].map(count => count.textContent)];
     });
     return [{type: 'table', columns, rows}];
@@ -612,6 +722,7 @@ export function createDependencyMap(root, {
     const label = state ? [edgeName(edge), simulationStates[state].label].join(' · ') : edgeName(edge);
     const group = svgControl({
       class: 'map-edge', 'data-edge-from': edge.from, 'data-edge-to': edge.to, 'data-edge-relation': edge.relation,
+      'data-edge-key': key,
       'data-confidence': confidence, 'data-stale': isStale, 'data-highlighted': highlights.has(key),
       'data-active-path': projection.active.has(key),
     }, isStale ? t('{label} · stale evidence', {label}) : label, () => inspect('edge', key, media.matches));
@@ -1377,6 +1488,7 @@ export function createDependencyMap(root, {
     graphList.hidden = !hasSelection || view !== 'list';
     find('graph-empty').hidden = hasSelection;
     find('map-zoom').hidden = !hasSelection || view !== 'diagram';
+    pdfScope.disabled = view === 'overview';
     for (const button of modeButtons) button.setAttribute('aria-pressed', String(button.dataset.mapMode === view));
     setPDFReady(view === 'overview' ? overviewNodes.length > 0 : hasSelection);
     if (openingOverview) renderOverviewRows();

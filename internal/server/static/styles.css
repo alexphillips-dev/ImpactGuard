@@ -371,6 +371,25 @@ html:not(:where(.Theme--white, .Theme--black, .Theme--azure, .Theme--gray)) #imp
   border-bottom: 1px solid var(--ig-border);
 }
 #impactguard-app .map-header-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+#impactguard-app .map-pdf-options { position: relative; }
+#impactguard-app .map-pdf-options > summary { cursor: pointer; }
+#impactguard-app .map-pdf-settings {
+  position: absolute;
+  inset-block-start: calc(100% + 6px);
+  inset-inline-end: 0;
+  z-index: 5;
+  display: grid;
+  gap: 8px;
+  min-inline-size: 200px;
+  padding: 12px;
+  background: var(--ig-panel);
+  border: 1px solid var(--ig-border);
+  border-radius: 8px;
+}
+#impactguard-app .map-pdf-settings label { display: grid; gap: 4px; }
+@media (max-width: 760px) {
+  #impactguard-app .map-pdf-settings { position: static; margin-block-start: 6px; }
+}
 #impactguard-app .map-pdf-status { margin: 8px 14px; }
 #impactguard-app .map-segments {
   display: inline-flex;

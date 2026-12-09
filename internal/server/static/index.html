@@ -86,6 +86,19 @@
               </div>
               <div class="map-header-actions">
                 <button id="comparison-toggle" class="secondary" type="button" aria-controls="snapshot-comparison" aria-expanded="false">Compare snapshots</button>
+                <details class="map-pdf-options">
+                  <summary class="secondary">PDF options</summary>
+                  <div class="map-pdf-settings">
+                    <label for="map-pdf-scope">Diagram scope<select id="map-pdf-scope">
+                      <option value="current">Current view</option>
+                      <option value="full">Full filtered map</option>
+                    </select></label>
+                    <label for="map-pdf-privacy">Report privacy<select id="map-pdf-privacy">
+                      <option value="detailed">Detailed PDF</option>
+                      <option value="shared">Share-safe PDF</option>
+                    </select></label>
+                  </div>
+                </details>
                 <button id="map-download-pdf" class="secondary" type="button" title="The PDF includes the names and paths shown in this view." disabled>Download PDF</button>
               </div>
             </header>

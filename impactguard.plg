@@ -1,6 +1,14 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<PLUGIN name="impactguard" author="alexphillips-dev" version="2026.12.09.06" launch="ImpactGuard" icon="impactguard.png" min="7.2.9" pluginURL="https://raw.githubusercontent.com/alexphillips-dev/ImpactGuard/dev/impactguard.plg" support="https://github.com/alexphillips-dev/ImpactGuard">
+<PLUGIN name="impactguard" author="alexphillips-dev" version="2026.12.09.07" launch="ImpactGuard" icon="impactguard.png" min="7.2.9" pluginURL="https://raw.githubusercontent.com/alexphillips-dev/ImpactGuard/dev/impactguard.plg" support="https://github.com/alexphillips-dev/ImpactGuard">
   <CHANGES>
+### 2026.12.09.07
+- Open **PDF options** to export the **Current view** or the **Full filtered map**. The full report includes a map overview and landscape detail pages with repeated branch components, page references, and an evidence appendix. Both scopes use the filters applied in the workspace.
+- Click component or relationship references in the PDF to jump to evidence. Diagram lines and shapes stay sharp when zoomed. Diagram labels are searchable, including scripts that use browser-rendered glyphs.
+- The Planner report opens with a maintenance brief covering the first simulated disruption, affected components, verified retained access, restart blockers, and evidence gaps. A completed A/B comparison adds step outcomes and component differences.
+- Select **Share-safe PDF** to replace component names and paths with report-local aliases and limit evidence to collector categories and relative observation ages. Share-safe PDFs retain dependency structure and outcomes. Use sanitized diagnostics JSON for support.
+
+In Unraid, choose **Plugins → Check for Updates**, update ImpactGuard, and hard-refresh the WebGUI. Open Dependency Map or Planner, choose **PDF options**, then select **Download PDF**.
+
 ### 2026.12.09.06
 Dependency Map and Planner PDFs give the diagram its own landscape page. The diagram scales to the available width or height while preserving its proportions, the current viewport, and simulation marks. Its legend and viewport note stay with the diagram.
 
@@ -76,11 +84,6 @@ After updating, hard-refresh the WebGUI. Run a disk failure preview in Planner a
 
 ### 2026.12.08.37
 Removed the **Local workspace** badge. ImpactGuard’s navigation now follows the logo directly. After updating, hard-refresh the Unraid WebGUI.
-
-### 2026.12.08.36
-The Dependency Map’s **Hide results** menu opens wider on Unraid, with more room for **Observed** and **Inferred** and taller checkbox rows. The dropdown fits narrow screens. After updating, hard-refresh the WebGUI to load the new styles.
-
-Chromium verified the dropdown layout at desktop and phone widths with Unraid’s root font sizing. Live Unraid acceptance remains pending.
   </CHANGES>
 
   <FILE Run="/bin/bash">
@@ -101,7 +104,7 @@ for path in /boot/config/plugins/impactguard /usr/local/libexec/impactguard "$we
         exit 1
     fi
 done
-archive=/boot/config/plugins/impactguard/impactguard-2026.12.09.06-x86_64-1.txz
+archive=/boot/config/plugins/impactguard/impactguard-2026.12.09.07-x86_64-1.txz
 if [[ -L $archive || ( -e $archive && ! -f $archive ) ]]; then
     printf '%s\n' 'ImpactGuard archive cache path is not an ordinary file.' >&2
     exit 1
@@ -109,9 +112,9 @@ fi
     ]]></INLINE>
   </FILE>
 
-  <FILE Name="/boot/config/plugins/impactguard/impactguard-2026.12.09.06-x86_64-1.txz">
-    <URL>https://raw.githubusercontent.com/alexphillips-dev/ImpactGuard/dev/archive/impactguard-2026.12.09.06-x86_64-1.txz</URL>
-    <SHA256>53e3c0a184304bb2fb81042280780a9e77f74030db3c91c6cdfcfa7039579fb7</SHA256>
+  <FILE Name="/boot/config/plugins/impactguard/impactguard-2026.12.09.07-x86_64-1.txz">
+    <URL>https://raw.githubusercontent.com/alexphillips-dev/ImpactGuard/dev/archive/impactguard-2026.12.09.07-x86_64-1.txz</URL>
+    <SHA256>3b2ed3e11c0521d4ee598343e29881d951955939f6f056c3737416046085c589</SHA256>
   </FILE>
 
   <FILE Run="/bin/bash">
@@ -123,9 +126,9 @@ unset ROOT
 umask 077
 cache=/boot/config/plugins/impactguard
 runtime=/run/impactguard
-package=impactguard-2026.12.09.06-x86_64-1
+package=impactguard-2026.12.09.07-x86_64-1
 archive=$cache/$package.txz
-expected=53e3c0a184304bb2fb81042280780a9e77f74030db3c91c6cdfcfa7039579fb7
+expected=3b2ed3e11c0521d4ee598343e29881d951955939f6f056c3737416046085c589
 trust_mode=unsigned
 release_signature=''
 release_key=$cache/release-trust.pem
@@ -343,7 +346,7 @@ set -euo pipefail
 export PATH=/usr/bin:/usr/sbin:/bin:/sbin
 unset ROOT
 umask 077
-package=impactguard-2026.12.09.06-x86_64-1
+package=impactguard-2026.12.09.07-x86_64-1
 cache=/boot/config/plugins/impactguard
 runtime=/run/impactguard
 record=/var/lib/pkgtools/packages/$package

@@ -131,6 +131,8 @@
 - [x] Browser-local PDF of the active Dependency Map or Maintenance Planner view, including the displayed simulation and evidence.
 - [x] Print-ready PDF reports with snapshot summaries, viewport and relationship tables, paginated technical evidence, and section bookmarks.
 - [x] Give the exported diagram a dedicated landscape page and fit the current viewport to its available space.
+- [x] Export the full filtered graph as a vector overview and detail pages with linked component and relationship evidence.
+- [x] Export a Planner maintenance brief, aligned A/B outcomes, and a share-safe mode with report-local aliases and coarse evidence times.
 - [ ] Include evidence timestamps, graph hash, source freshness and unknowns.
 - **Accept:** deterministic report from the same snapshot/scenario.
 

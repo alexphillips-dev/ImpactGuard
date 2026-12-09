@@ -33,7 +33,9 @@ Select a share-level path in **Dependency Map** to see its backing outcome. The 
 
 ## Privacy and format
 
-The diagnostics route and the download each construct their own allowlisted JSON. Resource records, dependency paths, names, stable identifiers and hashes, IP and MAC addresses, credentials, private paths and URLs, full browser user agents, exact timestamps, command output, raw logs, and configuration contents are excluded. The PDF export represents the visible map and can include local names and paths. Use **Download sanitized JSON** when sharing a support file.
+The diagnostics route and the download each construct their own allowlisted JSON. Resource records, dependency paths, names, stable identifiers and hashes, IP and MAC addresses, credentials, private paths and URLs, full browser user agents, exact timestamps, command output, raw logs, and configuration contents are excluded. Use **Download sanitized JSON** when sharing a support file.
+
+**Detailed PDF** can include local names, paths, exact timestamps, and recorded evidence. **Share-safe PDF** replaces component identities with report-local aliases and uses allowlisted statuses, collector categories, and relative observation ages. It retains dependency structure, counts, and simulation outcomes. PDF generation runs in the browser.
 
 Host refresh history stays in the plugin's private boot-local runtime directory. Browser observations stay in memory for the current page. The bundle has no host identifier or persistent browser identifier. Inventory counts and version numbers describe the environment and are included to support troubleshooting.
 

@@ -3,6 +3,7 @@ import {element, kindLabel, renderReport} from './presentation.js';
 import {bindWorkspaceTabs, createDiagnostics} from './diagnostics.js';
 import {createDependencyMap} from './map.js';
 import {createPlanner} from './planner.js';
+import {impactPDFBrief} from './pdf-brief.js';
 import {createSnapshotComparison} from './comparison.js';
 import {createResultFilters} from './result-filters.js';
 import {msg, number, p, t} from './i18n.js';
@@ -49,6 +50,7 @@ const dependencyMap = createDependencyMap(root, {
   pdf: {
     title: t('Dependency Map'),
     filename: 'impactguard-dependency-map.pdf',
+    brief: ({report, isHidden}) => impactPDFBrief(report, isHidden),
     facts: () => [{label: t('Scenario'), value: elements.scenario.selectedOptions[0]?.textContent}],
     sections: [{element: elements.results, when: () => elements.resultsContent.childElementCount > 0}],
   },

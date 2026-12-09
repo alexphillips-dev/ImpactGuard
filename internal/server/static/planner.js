@@ -2,6 +2,7 @@ import {captureStateLabel, componentName, coverageStateLabel, dateText} from './
 import {locale, msg, number, p, t} from './i18n.js';
 import {createDependencyMap} from './map.js';
 import {compareNodes} from './map-model.js';
+import {plannerPDFBrief} from './pdf-brief.js';
 import {element, kindLabel, preflightSection} from './presentation.js';
 
 const operations = {
@@ -472,6 +473,50 @@ export function createPlanner(root, {request, reloadSnapshot, containerIconURL, 
     return {entry, rows, position};
   }
 
+  function evidencePending(value) {
+    return storageChanging || value.storage_changing || hasNewSnapshot() || rebasing
+      || !['fresh', 'demo'].includes(value.capture_freshness) || latest?.facts.captureState === 'stale';
+  }
+
+  function comparisonPDFView(value, position) {
+    const view = comparisonView(value, position);
+    if (!evidencePending(value)) return view;
+    return {...view, evidencePending: true, rows: outcomeRows(view.position === value.step ? value : view.entry, true)};
+  }
+
+  function exportBrief({alias}) {
+    const preview = displayedPreview;
+    if (!preview || preview.snapshot_id !== baseline?.id) return;
+    const pendingEvidence = evidencePending(preview);
+    const reviewed = preview.timeline ? comparisonPDFView(preview, preview.step) : {
+      entry: {node: preview.report.selected.id, action: preview.action, status: 'applied'},
+      rows: outcomeRows(preview, pendingEvidence),
+      position: 0,
+    };
+    const timeline = preview.timeline?.map((_, i) => comparisonPDFView(preview, i)) ?? [reviewed];
+    const through = compareStep.value === 'final' ? maxSteps : Number(compareStep.value);
+    const comparison = !hasNewSnapshot() && !rebasing && comparisonData?.every(value => value.snapshot_id === baseline.id)
+      ? {timelines: comparisonData.map(value => value.timeline.map((_, i) => comparisonPDFView(value, i))),
+        views: comparisonData.map(value => comparisonPDFView(value, through))} : undefined;
+    const storageForecast = storageAssessments.get(preview.storage_assessment);
+    return plannerPDFBrief({
+      preview, reviewed, timeline, comparison, evidencePending: pendingEvidence, alias,
+      storageForecast: !pendingEvidence && storageForecast ? t(storageForecast) : undefined,
+      labelAction: ({action, node}) => {
+        const title = t(operations[action].title);
+        const name = alias(node);
+        return name ? t('{action} · {name}', {action: title, name}) : title;
+      },
+      labelStatus: value => t(stepStatuses.get(value)),
+      labelOutcome: value => t(comparisonStates.get(value) ?? msg('No recorded impact')),
+      labelBlocker: ({id, reason}) => {
+        const text = t(blockerReasons.get(reason) ?? msg('Review this step before continuing.'));
+        const name = alias(id);
+        return name ? t('{name} · {reason}', {name, reason: text}) : text;
+      },
+    });
+  }
+
   function appendChanges(section, heading, left, right, before, after, messageWhenSame) {
     const changed = [...new Set([...left.keys(), ...right.keys()])]
       .filter(id => baseline.index.nodes.has(id) && left.get(id) !== right.get(id))
@@ -843,19 +888,14 @@ export function createPlanner(root, {request, reloadSnapshot, containerIconURL, 
       pdf: {
         title: t('Maintenance Planner'),
         filename: 'impactguard-planner.pdf',
+        brief: exportBrief,
         facts: () => [
           {label: t('Preview status'), value: status.textContent === t('Simulation updated.') ? '' : status.textContent},
           {label: t('Active plan'), value: plan.lists.length > 1 ? planButtons[plan.active].textContent : ''},
         ],
-        highlights: () => {
-          const assessment = displayedPreview?.storage_assessment;
-          const text = storageAssessments.get(assessment);
-          if (!text) return [];
-          const tone = assessment === 'pool_expected_unavailable' ? 'danger' : assessment === 'pool_outcome_unknown' ? 'warning' : 'info';
-          return [{title: t('Storage forecast'), text: t(text), tone}];
-        },
-        sections: [{element: timeline, when: () => stepList.children.length > 0}, {element: summary, title: t('Simulation results')},
-          {element: preflight}, {element: comparison}],
+        sections: [{element: timeline, when: () => stepList.children.length > 0},
+          {element: summary, title: t('Simulation results'), when: () => displayedPreview && !evidencePending(displayedPreview)},
+          {element: preflight}, {element: comparison, when: () => !displayedPreview}],
       },
     });
     if (latest) installBaseline(preferred);

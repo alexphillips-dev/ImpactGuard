@@ -1,0 +1,119 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {buildPDFGraph, capturePDFViewport} from '../../internal/server/static/pdf-graph.js';
+
+test('full graph covers every filtered relationship exactly once in readable detail tiles', () => {
+  const nodes = [
+    {id: 'N1', kind: 'pool', label: 'pool fixture', layer: 0, ref: 'N1', target: 'evidence-N1', state: 'unavailable'},
+    ...Array.from({length: 29}, (_, index) => ({
+      id: 'N' + (index + 2), kind: 'storage_path', label: 'storage alias ' + (index + 1), layer: index < 17 ? -1 : 1,
+    })),
+  ];
+  const edges = nodes.slice(1).map((node, index) => ({
+    id: 'E' + (index + 1), from: index < 17 ? node.id : 'N1', to: index < 17 ? 'N1' : node.id,
+    label: 'fixture relationship', confidence: index < 17 ? 'observed' : 'inferred', state: index === 0 ? 'broken' : undefined,
+    ref: 'E' + (index + 1), target: 'evidence-E' + (index + 1),
+  }));
+  edges.push({...edges[0], id: 'E30', ref: 'E30', target: 'evidence-E30', label: 'parallel relationship'});
+  edges.push({...edges[0], id: 'E31', ref: 'E31', target: 'evidence-E31', from: 'N1', to: 'N1', label: 'self relationship'});
+  edges.push({id: 'excluded-edge', from: 'N1', to: 'hidden-resource'});
+  const [overview, ...detail] = buildPDFGraph({nodes, edges, selected: 'N1'});
+  assert.equal(overview.id, 'diagram-overview');
+  assert.equal(overview.nodeIDs.size, 30);
+  assert.equal(overview.edgeIDs.size, 31);
+  assert.deepEqual(detail.map(page => page.edgeIDs.size), [8, 8, 8, 7]);
+  assert.deepEqual(new Set(detail.flatMap(page => [...page.edgeIDs])), overview.edgeIDs);
+  assert.deepEqual(new Set(detail.flatMap(page => [...page.nodeIDs])), overview.nodeIDs);
+  assert.ok(detail.every(page => page.nodeIDs.has('N1')));
+  assert.ok(detail.every(page => page.diagram.commands.some(cmd => cmd.type === 'text' && cmd.text.includes('pool fixture'))));
+  const destinations = new Set(detail.map(page => page.id));
+  for (const page of [overview, ...detail]) {
+    assert.ok(page.diagram.width <= 1050 && page.diagram.height <= 580);
+    for (const link of page.diagram.marks.filter(link => link.target.startsWith('diagram-detail-'))) {
+      assert.ok(destinations.has(link.target));
+      assert.ok(link.x >= 0 && link.y >= 0 && link.x + link.width <= page.diagram.width + 0.001
+        && link.y + link.height <= page.diagram.height + 0.001);
+    }
+  }
+  assert.ok(detail[1].diagram.marks.some(link => link.target === detail[0].id));
+  assert.ok(detail[0].diagram.commands.some(cmd => cmd.type === 'line' && cmd.stroke === '#9b332c'));
+  assert.ok(detail.at(-1).diagram.commands.some(cmd => cmd.type === 'path' && cmd.dash?.length));
+  assert.ok(detail.at(-1).diagram.marks.some(link => link.target === 'evidence-E31'));
+});
+
+test('small graphs fit on one page and connect evidence references', () => {
+  const result = buildPDFGraph({
+    nodes: [{id: 'N1', label: 'disk', kind: 'disk', layer: -1}, {id: 'N2', label: 'pool', kind: 'pool', layer: 0}],
+    edges: [{id: 'E1', from: 'N2', to: 'N1', label: 'uses', confidence: 'observed', ref: 'E1', target: 'evidence-E1'}],
+    selected: 'N2',
+  });
+  assert.equal(result.length, 1);
+  assert.ok(result[0].diagram.marks.some(mark => mark.target === 'evidence-E1'));
+  assert.ok(result[0].diagram.commands.some(cmd => cmd.type === 'text' && cmd.text === 'E1'));
+});
+
+function bounds(left, top, width, height) {
+  return {left, top, width, height, right: left + width, bottom: top + height};
+}
+
+function element(attributes, {left = 0, top = 0, scale = 1, rect, children = {}, className, dataset = {}, branch = []} = {}) {
+  return {
+    dataset,
+    classList: {contains: name => name === className},
+    getAttribute: key => attributes[key] ?? null,
+    hasAttribute: key => Object.hasOwn(attributes, key),
+    getBoundingClientRect: () => rect,
+    getScreenCTM: () => ({a: scale, b: 0, c: 0, d: scale, e: left, f: top}),
+    querySelector: selector => children[selector],
+    querySelectorAll: selector => selector === '.edge-line' || selector === '.map-edge, .map-node' ? branch : [],
+    getPointAtLength: () => ({x: 45, y: 10}),
+    getTotalLength: () => 100,
+    get textContent() { throw new Error('Viewport capture must use projected labels'); },
+  };
+}
+
+test('viewport uses live positions and zoom, clips links, and emits only mapped visible records', () => {
+  const viewport = bounds(50, 40, 500, 220);
+  const left = 104;
+  const top = 125;
+  const scale = 1.5;
+  const geometry = {left, top, scale};
+  const card = element({width: 160, height: 49}, {...geometry, rect: bounds(left, top, 160 * scale, 49 * scale)});
+  const node = element({}, {
+    className: 'map-node', dataset: {nodeId: 'raw-fixture-node'},
+    children: {'.map-node-box': card, '.map-node-kind': element({x: 21, y: 17}), foreignObject: element({x: 11, y: 22, width: 139})},
+  });
+  const outsideBox = element({width: 160, height: 49}, {left: 630, top: 50, scale, rect: bounds(630, 50, 240, 74)});
+  const outside = element({}, {
+    className: 'map-node', dataset: {nodeId: 'raw-offscreen-node'}, children: {'.map-node-box': outsideBox},
+  });
+  const line = element({d: 'M 248 64 C 200 64, 160 64, 160 64', 'marker-start': 'url(#irrelevant)'}, geometry);
+  const tail = element({d: 'M 155 64 C 130 64, 100 64, 90 82'}, geometry);
+  const badge = element({r: 8}, {left: 340, top: 220, scale});
+  const edge = element({}, {
+    className: 'map-edge', dataset: {edgeKey: 'raw-fixture-edge'},
+    rect: bounds(237, 217, 414, 31), branch: [line, tail], children: {'.map-simulation-glyph circle, .map-stale-edge': badge},
+  });
+  const svg = element({}, {rect: viewport, branch: [edge, node, outside], children: {':scope > g': card}});
+  const scene = capturePDFViewport(svg, {
+    nodes: [
+      {id: 'N1', kind: 'disk', kindLabel: 'Disk alias', label: 'Anonymous disk', ref: 'N1', target: 'evidence-N1'},
+      {id: 'N2', kind: 'pool', label: 'Outside viewport'},
+    ],
+    edges: [{id: 'E1', ref: 'E1', target: 'evidence-E1', state: 'broken', confidence: 'observed'}],
+    viewportNodeID: id => id === 'raw-fixture-node' ? 'N1' : 'N2',
+    viewportEdgeID: id => id === 'raw-fixture-edge' ? 'E1' : undefined,
+  });
+  assert.deepEqual([...scene.visibleNodeIDs], ['N1']);
+  assert.deepEqual([...scene.visibleEdgeIDs], ['E1']);
+  const activeCard = scene.commands.find(cmd => cmd.type === 'rect' && cmd.width === 240);
+  assert.equal(activeCard.height, 73.5);
+  const name = scene.commands.find(cmd => cmd.type === 'text' && cmd.text === 'Anonymous disk');
+  assert.equal(name.x, activeCard.x + 16.5);
+  assert.equal(name.y, activeCard.y + 51);
+  assert.equal(name.size, 18);
+  assert.equal(scene.commands.filter(cmd => cmd.type === 'path' && cmd.stroke === '#9b332c').length, 2);
+  assert.equal(scene.commands.filter(cmd => cmd.type === 'line' && cmd.stroke === '#9b332c').length, 2);
+  assert.ok(scene.marks.some(mark => mark.target === 'evidence-N1'));
+  assert.doesNotMatch(JSON.stringify(scene), /raw-fixture|raw-offscreen|Outside viewport/);
+});

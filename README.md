@@ -30,9 +30,9 @@ For an existing dev install, use **Plugins → Check for Updates**. The package 
 | **Dependency Map** | Explore prerequisites and dependents in a draggable diagram, a relationship list, or a system inventory. Filter by resource, relationship, and confidence, then inspect the source and age of the evidence. Compare saved snapshots to see what changed. |
 | **Maintenance Planner** | Simulate container stops or removals, pool outages, disk failures, and disk replacement with a rebuild. Preview ordered steps, review restart blockers, and compare two plans on the same snapshot. |
 | **Storage evidence** | Inspect mount resolution, share policy, pool membership, and file placement. Recheck a selected user-share path when physical backing remains unclear. |
-| **Reports and diagnostics** | Export searchable PDFs of the current map or plan, review preflight and recovery guidance, or download a sanitized diagnostics JSON for support. |
+| **Reports and diagnostics** | Export the current view or full filtered map as a searchable PDF with clickable evidence. Planner PDFs include a maintenance brief and A/B outcomes when a comparison is open. Use share-safe PDF aliases or download sanitized diagnostics JSON for support. |
 
-ImpactGuard refreshes affected inventory after relevant native events and identifies stale or incomplete evidence. Simulations never execute maintenance actions. Verified backing can establish where checked files reside. Application availability still depends on the workload and its prerequisites. PDFs include local names and paths. [Evidence model](docs/architecture/DEPENDENCY_RULES.md)
+ImpactGuard refreshes affected inventory after relevant native events and identifies stale or incomplete evidence. Simulations never execute maintenance actions. Verified backing can establish where checked files reside. Application availability still depends on the workload and its prerequisites. [Evidence model](docs/architecture/DEPENDENCY_RULES.md)
 
 ## Screenshots
 

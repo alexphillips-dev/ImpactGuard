@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026.12.09.07 — Full-map, maintenance, and share-safe PDF reports
+
+Export the current viewport or the full filtered map with vector diagrams, readable detail pages, and clickable evidence. Planner PDFs include a maintenance brief and the current A/B comparison. Share-safe PDFs replace names and paths with report-local aliases. See the [release notes](docs/releases/2026.12.09.07.md).
+
 ## 2026.12.09.06 — Full-page PDF diagrams
 
 Dependency Map and Planner diagrams now get a dedicated landscape page, with the current viewport scaled to fit. See the [release notes](docs/releases/2026.12.09.06.md).
