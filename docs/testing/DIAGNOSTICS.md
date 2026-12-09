@@ -21,7 +21,7 @@ Use the `storage-path-resolution` reason to distinguish mount table access, read
 
 **Saved Docker templates** shows how much saved configuration was read. **Docker engine storage** distinguishes configured storage from the active Linux mount. **Operator dependencies** appears when a catalog is present. The support bundle includes source outcomes and aggregate categories. Authenticated Evidence shows exact paths, settings, and relationship details.
 
-Under **Data coverage**, open **Saved Docker template findings** for local filenames and rejection reasons and **Storage paths needing verification** for individual paths and recorded backing limits. The sanitized support file includes aggregate template reasons under `server.coverage[].source_findings` and aggregate storage reasons under `server.inventory.storage_unresolved_reasons`. Both private lists use the current workspace capture.
+Under **Data coverage**, open **Saved Docker template findings** for local filenames and rejection reasons and **Storage path findings** for individual statuses and backing evidence. **Needs review** highlights missing or unresolved entries and share paths with multiple backing locations. A matched Unraid share location describes the checked entry and remains share-level evidence. The sanitized support file includes aggregate template reasons under `server.coverage[].source_findings` and aggregate storage reasons under `server.inventory.storage_unresolved_reasons`. Both private lists use the current workspace capture.
 
 Captures containing the new template findings require ImpactGuard 2026.12.09.09 or later. After a manual downgrade to an earlier dev build, run **Refresh** to create a capture in the format that build accepts.
 

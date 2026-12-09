@@ -1,6 +1,11 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<PLUGIN name="impactguard" author="alexphillips-dev" version="2026.12.09.09" launch="ImpactGuard" icon="impactguard.png" min="7.2.9" pluginURL="https://raw.githubusercontent.com/alexphillips-dev/ImpactGuard/dev/impactguard.plg" support="https://github.com/alexphillips-dev/ImpactGuard">
+<PLUGIN name="impactguard" author="alexphillips-dev" version="2026.12.09.10" launch="ImpactGuard" icon="impactguard.png" min="7.2.9" pluginURL="https://raw.githubusercontent.com/alexphillips-dev/ImpactGuard/dev/impactguard.plg" support="https://github.com/alexphillips-dev/ImpactGuard">
   <CHANGES>
+### 2026.12.09.10
+Open **Diagnostics → Data coverage → Storage path findings** to see the status and evidence for each path. The list opens on **Needs review** when there are paths in that group. Matched share locations and paths outside physical verification appear in separate groups. The Dependency Map and Planner continue to use the captured evidence and its confidence.
+
+In Unraid, select **Plugins → Check for Updates**, update ImpactGuard, and hard-refresh the WebGUI.
+
 ### 2026.12.09.09
 - Restore disk, pool, share, and storage path discovery on Unraid installations that link the WebGUI state directory to `/var/local/emhttp`. ImpactGuard reads the fixed runtime files directly and retains its file ownership, permissions, and symlink checks.
 - Open **Storage paths needing verification** under **Data coverage** to see the exact paths and their recorded reasons. Share paths with multiple backing locations can still show limited physical proof.
@@ -64,22 +69,6 @@ In Unraid, choose **Plugins → Check for Updates**, update ImpactGuard, and har
 - Keep the suppression applied when Aurora recreates its heading, and release it when enhancements are disabled.
 
 In Unraid, choose **Plugins → Check for Updates**, update to `2026.12.08.41`, and hard-refresh the ImpactGuard tab with Aurora active.
-
-### 2026.12.08.40
-## WebGUI fixes
-
-- Hide Aurora's duplicate ImpactGuard heading while Aurora's page enhancements are active.
-- Run both manual and automatic refresh inside ImpactGuard. The workspace reports progress and results directly, and concurrent WebGUI requests are limited.
-
-## Safer inventory and maintenance previews
-
-- Run native inventory readers in restricted processes with a read-only filesystem view. Read Btrfs topology from the selected pool mount.
-- Keep Planner, snapshot status, and Diagnostics consistent when storage evidence expires or the mount changes. Planner marks physical impact as uncertain until it can confirm the storage evidence again.
-- Require a dedicated directory for persistent CLI history. Preserve unrelated files in that directory and treat incomplete restore attestations as unverified.
-
-## Update on Unraid
-
-Open **Plugins**, select **Check for Updates**, and update ImpactGuard to `2026.12.08.40`. Hard-refresh the WebGUI, then open ImpactGuard with Aurora's page enhancements enabled to check the heading and run an inventory refresh. The public dev preview verifies the package SHA-256. Hosts enrolled in independent release signing require a signed build.
   </CHANGES>
 
   <FILE Run="/bin/bash">
@@ -100,7 +89,7 @@ for path in /boot/config/plugins/impactguard /usr/local/libexec/impactguard "$we
         exit 1
     fi
 done
-archive=/boot/config/plugins/impactguard/impactguard-2026.12.09.09-x86_64-1.txz
+archive=/boot/config/plugins/impactguard/impactguard-2026.12.09.10-x86_64-1.txz
 if [[ -L $archive || ( -e $archive && ! -f $archive ) ]]; then
     printf '%s\n' 'ImpactGuard archive cache path is not an ordinary file.' >&2
     exit 1
@@ -108,9 +97,9 @@ fi
     ]]></INLINE>
   </FILE>
 
-  <FILE Name="/boot/config/plugins/impactguard/impactguard-2026.12.09.09-x86_64-1.txz">
-    <URL>https://raw.githubusercontent.com/alexphillips-dev/ImpactGuard/dev/archive/impactguard-2026.12.09.09-x86_64-1.txz</URL>
-    <SHA256>511efea643a4a2470bde8d4d5c8826aae0d2de94606c30e0f40d11b3f41644b0</SHA256>
+  <FILE Name="/boot/config/plugins/impactguard/impactguard-2026.12.09.10-x86_64-1.txz">
+    <URL>https://raw.githubusercontent.com/alexphillips-dev/ImpactGuard/dev/archive/impactguard-2026.12.09.10-x86_64-1.txz</URL>
+    <SHA256>410b384476d00e80a33c19ba3e0a21dbc7a202469f6f6b45d997e32b7807e914</SHA256>
   </FILE>
 
   <FILE Run="/bin/bash">
@@ -122,9 +111,9 @@ unset ROOT
 umask 077
 cache=/boot/config/plugins/impactguard
 runtime=/run/impactguard
-package=impactguard-2026.12.09.09-x86_64-1
+package=impactguard-2026.12.09.10-x86_64-1
 archive=$cache/$package.txz
-expected=511efea643a4a2470bde8d4d5c8826aae0d2de94606c30e0f40d11b3f41644b0
+expected=410b384476d00e80a33c19ba3e0a21dbc7a202469f6f6b45d997e32b7807e914
 trust_mode=unsigned
 release_signature=''
 release_key=$cache/release-trust.pem
@@ -342,7 +331,7 @@ set -euo pipefail
 export PATH=/usr/bin:/usr/sbin:/bin:/sbin
 unset ROOT
 umask 077
-package=impactguard-2026.12.09.09-x86_64-1
+package=impactguard-2026.12.09.10-x86_64-1
 cache=/boot/config/plugins/impactguard
 runtime=/run/impactguard
 record=/var/lib/pkgtools/packages/$package

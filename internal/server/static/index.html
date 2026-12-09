@@ -304,8 +304,11 @@
           <p id="coverage-status" class="state-notice" role="status" hidden></p>
           <ul id="coverage-list" class="coverage-list" role="list"><li>Source coverage is unavailable.</li></ul>
           <details id="diagnostic-storage-path-details" class="diagnostic-coverage-details" hidden>
-            <summary>Storage paths needing verification</summary>
+            <summary>Storage path findings</summary>
             <p id="diagnostic-storage-path-freshness" class="impact-note" hidden>Stale evidence</p>
+            <label class="diagnostic-storage-path-filter" for="diagnostic-storage-path-group">
+              Show paths<select id="diagnostic-storage-path-group"></select>
+            </label>
             <ul class="diagnostic-coverage-detail-list" role="list"></ul>
             <div class="diagnostic-coverage-pagination" hidden>
               <button class="secondary" type="button">Previous</button>

@@ -926,6 +926,16 @@ html:not(:where(.Theme--white, .Theme--black, .Theme--azure, .Theme--gray)) #imp
   overflow-wrap: anywhere;
 }
 #impactguard-app .diagnostic-coverage-detail-list > li > span { grid-column: 2; color: var(--ig-muted); }
+#impactguard-app .diagnostic-storage-path-filter {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  margin-top: 10px;
+}
+#impactguard-app .diagnostic-storage-path-filter select { max-inline-size: 100%; }
+#impactguard-app .diagnostic-storage-path-detail { display: grid; gap: 4px; }
+#impactguard-app .diagnostic-storage-path-detail > span { color: var(--ig-muted); }
 #impactguard-app .diagnostic-coverage-pagination { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 @media (max-width: 600px) {
   #impactguard-app .diagnostic-coverage-detail-list > li { grid-template-columns: minmax(0, 1fr); }

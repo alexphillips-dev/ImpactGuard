@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026.12.09.10 — Group storage path findings by outcome
+
+Diagnostics show each path’s status and separate entries that need review from matched share locations and paths outside physical verification. See the [release notes](docs/releases/2026.12.09.10.md).
+
 ## 2026.12.09.09 — Restore Unraid storage coverage
 
 Read Unraid’s live disk and share inventory through its native runtime directory. Diagnostics identify storage paths and saved Docker templates that need attention. An intentionally disabled VM Manager has a distinct coverage status. See the [release notes](docs/releases/2026.12.09.09.md).
