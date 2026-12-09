@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026.12.09.04 — ImpactGuard branding and project README
+
+Use the new shield in Unraid and the new project banner in the GitHub README. The README now covers the current plugin, installation, support, and screenshot slots. See the [release notes](docs/releases/2026.12.09.04.md).
+
 ## 2026.12.09.03 — Redesigned PDF reports
 
 Export a print-ready Dependency Map or Planner report with a snapshot summary, readable diagrams, relationship tables, and bookmarks for technical evidence and simulation results. See the [release notes](docs/releases/2026.12.09.03.md).

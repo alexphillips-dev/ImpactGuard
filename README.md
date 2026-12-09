@@ -1,61 +1,63 @@
+![ImpactGuard banner showing a dependency map and the effect of a service failure](docs/assets/banner.png)
+
+[![Dev preview version](https://img.shields.io/badge/dynamic/xml?url=https%3A%2F%2Fraw.githubusercontent.com%2Falexphillips-dev%2FImpactGuard%2Fdev%2Fimpactguard.plg&query=%2FPLUGIN%2F%40version&label=Dev%20preview&color=b91c1c&style=flat-square)](https://github.com/alexphillips-dev/ImpactGuard/blob/dev/CHANGELOG.md)
+[![Unraid 7.2.9 through 7.4.x](https://img.shields.io/badge/Unraid-7.2.9%E2%80%937.4.x-f15a2d?style=flat-square&logo=unraid&logoColor=white)](docs/integrations/UNRAID_COMPATIBILITY.md)
+[![Dev build and tests](https://github.com/alexphillips-dev/ImpactGuard/actions/workflows/ci.yml/badge.svg?branch=dev&event=push)](https://github.com/alexphillips-dev/ImpactGuard/actions/workflows/ci.yml?query=branch%3Adev)
+[![Read-only analysis](https://img.shields.io/badge/Analysis-Read--only-176455?style=flat-square)](SECURITY.md)
+[![MIT license](https://img.shields.io/github/license/alexphillips-dev/ImpactGuard?style=flat-square)](LICENSE)
+
 # ImpactGuard
 
-ImpactGuard shows which Unraid containers, VMs, paths, shares, networks, and services could be affected by maintenance or a failure. The Dependency Map shows what each component uses, what depends on it, and the evidence behind each relationship. Scenario risk is a heuristic based on the evidence and recorded criticality.
+ImpactGuard is a read-only Unraid plugin for tracing dependencies and previewing maintenance. See which Docker containers, VMs, networks, shares, pools, disks, and paths a change could affect, and inspect the evidence behind each result in the Unraid WebGUI.
 
 ## Install the dev preview
 
-1. In the Unraid WebGUI, open **Plugins → Install Plugin** and paste the dev manifest URL. For an existing dev preview, use **Plugins → Check for Updates**. [ImpactGuard dev manifest](https://raw.githubusercontent.com/alexphillips-dev/ImpactGuard/dev/impactguard.plg)
-2. Open **ImpactGuard** in Unraid’s main navigation. ImpactGuard captures inventory once when the page loads.
-3. Select a component and run a scenario. Choose an affected component to trace its path and inspect the evidence. Use **List** for the same relationship controls on a smaller screen.
-4. Open **Planner**, choose a component, and preview a change. Add ordered steps for maintenance, select a step to inspect its diagram and preflight checks, or compare two plans on the same capture. Select a marked component or connection to see the dependency path and the evidence behind its result.
-5. Open **Diagnostics** to preview or download a sanitized support bundle. [Diagnostics guide](docs/testing/DIAGNOSTICS.md)
+1. In Unraid, open **Plugins → Install Plugin** and paste this manifest URL.
 
-The dev installer targets x86-64 Unraid 7.2.9+, 7.3.x, and 7.4.x within those release families. The initial preview is qualified against versioned source and an isolated Unraid 7.4.1 userland. Validate collection and removal on the intended host before relying on it during maintenance. Unraid 8 integration is deferred. See [the dev package notes](docs/integrations/UNRAID_DEV_PACKAGE.md) for the exact test boundary.
+   ```text
+   https://raw.githubusercontent.com/alexphillips-dev/ImpactGuard/dev/impactguard.plg
+   ```
 
-The public dev preview verifies the archive SHA-256. For independent release verification, use a signed build and enroll the maintainer's key through an independent channel. [Signed installation and upgrade](docs/integrations/UNRAID_DEV_PACKAGE.md#signed-install-and-update)
+2. Open **ImpactGuard** in the top navigation. The first inventory capture runs automatically.
+3. Select a component to explore its dependencies, or open **Planner** to simulate a change.
 
-## What the preview covers
+For an existing dev install, use **Plugins → Check for Updates**. The package targets x86-64 Unraid 7.2.9 and later releases in the 7.2, 7.3, and 7.4 series. [Compatibility and package verification](docs/integrations/UNRAID_DEV_PACKAGE.md)
 
-- Capture live and stopped Docker containers, recorded mounts and network assignments, VM definitions, and Unraid storage inventory. Collection runs locally when the page opens and on demand through **Refresh**. Last-known observations survive an incomplete source refresh and are marked stale.
-- Compare locally saved Unraid Docker templates with installed path, port, and network settings. Trace the Docker engine to its active storage and inspect its saved storage setting.
-- Trace direct and indirect impact for failure, removal, update, migration, path changes, and network changes. The map shows all captured dependents and prerequisites of the selected component. Open a link to see its confidence, source, and observation time, or browse the grouped system overview.
-- **Planner** previews ordered container, pool and disk changes on a pinned capture. Inspect the result after each step, including restart blockers and whether a later step assumes recovery. Evaluate a second member failure during a simulated replacement to see whether the observed pool layout can tolerate it. After an inventory refresh, select **Use latest snapshot** to evaluate the plan against the newer evidence.
-- Inspect a share's primary storage, secondary storage, and Mover policy. Regular user-share paths can show multiple possible backing locations when Unraid lists them and each candidate passes an exact-path check. Recognized external mounts, verified managed aliases, and the existing parent of a missing path appear in Evidence.
-- For pool-outage previews, Planner can show verified file impact on ordinary user-share paths. Select a marked path or relationship to see which checked files lose access, which have backing elsewhere, and which entries still need verification. The native **Recheck file placement** action prioritizes the selected path during a bounded metadata refresh. The refreshed capture is offered for review before the plan uses it. Application health remains a separate question.
-- **Download PDF** creates a print-ready report from the active Dependency Map or Planner. It includes a snapshot summary, the current viewport or list, structured relationship and evidence sections, and the visible simulation and comparison when present. The report includes local component names and paths.
-- Add [operator-defined application dependencies](docs/integrations/OPERATOR_DEPENDENCIES.md). Shared network membership alone creates separate container-to-network links.
-- Review evidence-based preflight findings, export reports with identifiers redacted by default, and view a manual recovery checklist. Recovery becomes verified only with operator evidence of a successful drill for the same artifact and scope.
-- Use **Compare snapshots** in the WebGUI to compare two captures saved during the current boot. For history across reboots, the local CLI supports an opt-in private history directory.
-- A local event watcher coalesces Unraid lifecycle, Mover, workload, configuration, device, network, and selected log signals. It refreshes affected inventory and keeps verified snapshots available between changes. Manual refresh shows progress and outcomes in ImpactGuard.
-- The authenticated WebGUI exposes fixed analysis reads and a rate-limited inventory refresh. ImpactGuard performs analysis and records snapshots. It has no workload control operations and requires no separate network listener. [Native activity and health integration](docs/integrations/UNRAID_NATIVE_ACTIVITY.md)
+## What you can do
 
-Coverage varies with host state and permissions. The preview uses local read-only collectors. GraphQL capability discovery, production history tooling, and external backup integrations are tracked in the [implementation backlog](docs/IMPLEMENTATION_BACKLOG.md).
+| Area | What it shows |
+| --- | --- |
+| **Dependency Map** | Explore prerequisites and dependents in a draggable diagram, a relationship list, or a system inventory. Filter by resource, relationship, and confidence, then inspect the source and age of the evidence. Compare saved snapshots to see what changed. |
+| **Maintenance Planner** | Simulate container stops or removals, pool outages, disk failures, and disk replacement with a rebuild. Preview ordered steps, review restart blockers, and compare two plans on the same snapshot. |
+| **Storage evidence** | Inspect mount resolution, share policy, pool membership, and file placement. Recheck a selected user-share path when physical backing remains unclear. |
+| **Reports and diagnostics** | Export searchable PDFs of the current map or plan, review preflight and recovery guidance, or download a sanitized diagnostics JSON for support. |
 
-## Local development
+ImpactGuard refreshes affected inventory after relevant native events and identifies stale or incomplete evidence. Simulations never execute maintenance actions. Verified backing can establish where checked files reside. Application availability still depends on the workload and its prerequisites. PDFs include local names and paths. [Evidence model](docs/architecture/DEPENDENCY_RULES.md)
 
-With Go 1.23 or later:
+## Screenshots
 
-```sh
-go test ./...
-go vet ./...
-bash scripts/check.sh
-bash scripts/smoke.sh
-go run ./cmd/impactguard serve -fixture fixtures/homelab.json
-```
+Screenshots will be added here.
 
-Open `http://127.0.0.1:8787` to explore synthetic data. `go run ./cmd/impactguard collect-docker` uses the local development Docker context. Native Unraid collection pins the local socket and fixed read-only commands.
+<!-- Paste the screenshots into docs/assets/screenshots/ and uncomment the matching lines. -->
+<!--
+### Dependency Map
+![Dependency Map diagram with a selected component and its evidence](docs/assets/screenshots/dependency-map.png)
+-->
+<!--
+### Maintenance Planner
+![Maintenance Planner showing a simulated disk failure and its effect](docs/assets/screenshots/maintenance-planner.png)
+-->
+<!--
+### Diagnostics
+![Diagnostics showing data coverage, system summary, and sanitized export](docs/assets/screenshots/diagnostics.png)
+-->
+<!--
+### PDF report
+![First page of an exported Maintenance Planner report](docs/assets/screenshots/pdf-report.png)
+-->
 
-On Unraid, run the installed CLI from the terminal.
+## Support and development
 
-```sh
-ig=/usr/local/libexec/impactguard/impactguard
-"$ig" history list
-"$ig" history diff -before BASE_ID -after COMPARISON_ID
-"$ig" history init -dir /private/local/history
-"$ig" history save -dir /private/local/history -fixture /run/impactguard/snapshot.json
-"$ig" recovery -fixture /run/impactguard/snapshot.json -node COMPONENT_ID -scenario failure
-```
+Report bugs or request features in [GitHub Issues](https://github.com/alexphillips-dev/ImpactGuard/issues). For troubleshooting, attach the sanitized JSON from **Diagnostics**. [Diagnostics guide](docs/testing/DIAGNOSTICS.md)
 
-Persistent history needs a dedicated private directory on a filesystem that supports atomic no-replace rename. Initialization accepts an empty directory or one containing only integrity-verified ImpactGuard snapshots. Existing captures remain readable with `history list -dir PATH`. Substitute snapshot and component IDs from the inventory. The recovery command can also read an operator-maintained catalog via `-catalog`. Run it without a catalog first to get the current `scope_id`. See [recovery evidence](docs/phases/PHASE_4_RECOVERY.md) for the catalog contract.
-
-Source and releases are distributed under the [MIT License](LICENSE).
+To explore synthetic data locally, run `go run ./cmd/impactguard serve -fixture fixtures/homelab.json` and open `http://127.0.0.1:8787`. See [Contributing](CONTRIBUTING.md), the [documentation index](docs/DOCUMENT_INDEX.md), and the [changelog](CHANGELOG.md).

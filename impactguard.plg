@@ -1,6 +1,12 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<PLUGIN name="impactguard" author="alexphillips-dev" version="2026.12.09.03" launch="ImpactGuard" icon="impactguard.png" min="7.2.9" pluginURL="https://raw.githubusercontent.com/alexphillips-dev/ImpactGuard/dev/impactguard.plg" support="https://github.com/alexphillips-dev/ImpactGuard">
+<PLUGIN name="impactguard" author="alexphillips-dev" version="2026.12.09.04" launch="ImpactGuard" icon="impactguard.png" min="7.2.9" pluginURL="https://raw.githubusercontent.com/alexphillips-dev/ImpactGuard/dev/impactguard.plg" support="https://github.com/alexphillips-dev/ImpactGuard">
   <CHANGES>
+### 2026.12.09.04
+- The new shield appears in the Unraid Plugins list and ImpactGuard sidebar. The main navigation tab uses a matching theme-aware icon.
+- The GitHub README now has the new banner, project badges, a quick installation guide, and places for screenshots of the Dependency Map, Planner, Diagnostics, and PDF reports.
+
+In Unraid, choose **Plugins → Check for Updates**, update ImpactGuard, and hard-refresh the WebGUI to see the new branding.
+
 ### 2026.12.09.03
 - Download redesigned PDF reports from Dependency Map and Maintenance Planner. Reports open with the selected component and snapshot context, then present the diagram, inventory or relationship tables, and technical evidence in clearly labeled sections.
 - Diagram exports preserve the active view and simulation marks in a print-friendly palette. Empty margins can be trimmed to make the visible graph easier to read. Planner reports include the visible simulation results, timeline, preflight checks, and comparison.
@@ -72,13 +78,6 @@ Chromium verified the dropdown layout at desktop and phone widths with Unraid’
 - Planner, preflight, and recovery check the age of relevant observations. Optional GraphQL outages leave local dependency conclusions available. Planner includes partially affected items in the affected total.
 - Diagnostics follow the accepted inventory and include pool-member counts. Focus stays on matching controls through redraws and moves to a visible fallback when a focused control disappears. Native refresh tasks carry history-save warnings and rate-limit results back to the page.
 - The package uses Go 1.26.12. CI checks both source and the verified executable in the archive for reachable advisories.
-
-### 2026.12.08.34
-When a simulated disk failure would take its pool offline, Planner now shows verified file impact on Docker bind mounts that consume files located only on that pool. Select a marked workload or mount to see the affected path and file counts. The bounded metadata check leaves application availability and unverified entries uncertain.
-
-A verified one-device Btrfs pool can establish the consequence of losing its sole device even if detailed health counters are unavailable. A healthy, supported redundant layout can still be forecast to stay online. Stale storage evidence and Mover activity continue to suppress file-level conclusions.
-
-Update from the Plugins tab, hard-refresh the WebGUI, and select **Simulate disk failure** on the cache pool member in Maintenance Planner.
   </CHANGES>
 
   <FILE Run="/bin/bash">
@@ -99,7 +98,7 @@ for path in /boot/config/plugins/impactguard /usr/local/libexec/impactguard "$we
         exit 1
     fi
 done
-archive=/boot/config/plugins/impactguard/impactguard-2026.12.09.03-x86_64-1.txz
+archive=/boot/config/plugins/impactguard/impactguard-2026.12.09.04-x86_64-1.txz
 if [[ -L $archive || ( -e $archive && ! -f $archive ) ]]; then
     printf '%s\n' 'ImpactGuard archive cache path is not an ordinary file.' >&2
     exit 1
@@ -107,9 +106,9 @@ fi
     ]]></INLINE>
   </FILE>
 
-  <FILE Name="/boot/config/plugins/impactguard/impactguard-2026.12.09.03-x86_64-1.txz">
-    <URL>https://raw.githubusercontent.com/alexphillips-dev/ImpactGuard/dev/archive/impactguard-2026.12.09.03-x86_64-1.txz</URL>
-    <SHA256>828c596bdc4769eab4a49da61c83f9922394f06cb6f7c463bf48c74f82367d5f</SHA256>
+  <FILE Name="/boot/config/plugins/impactguard/impactguard-2026.12.09.04-x86_64-1.txz">
+    <URL>https://raw.githubusercontent.com/alexphillips-dev/ImpactGuard/dev/archive/impactguard-2026.12.09.04-x86_64-1.txz</URL>
+    <SHA256>7150e3d6ab403cb7996c86699e59bbd64cb0037f0ee795c7309a5b2021d0d3e2</SHA256>
   </FILE>
 
   <FILE Run="/bin/bash">
@@ -121,9 +120,9 @@ unset ROOT
 umask 077
 cache=/boot/config/plugins/impactguard
 runtime=/run/impactguard
-package=impactguard-2026.12.09.03-x86_64-1
+package=impactguard-2026.12.09.04-x86_64-1
 archive=$cache/$package.txz
-expected=828c596bdc4769eab4a49da61c83f9922394f06cb6f7c463bf48c74f82367d5f
+expected=7150e3d6ab403cb7996c86699e59bbd64cb0037f0ee795c7309a5b2021d0d3e2
 trust_mode=unsigned
 release_signature=''
 release_key=$cache/release-trust.pem
@@ -341,7 +340,7 @@ set -euo pipefail
 export PATH=/usr/bin:/usr/sbin:/bin:/sbin
 unset ROOT
 umask 077
-package=impactguard-2026.12.09.03-x86_64-1
+package=impactguard-2026.12.09.04-x86_64-1
 cache=/boot/config/plugins/impactguard
 runtime=/run/impactguard
 record=/var/lib/pkgtools/packages/$package
