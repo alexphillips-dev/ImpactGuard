@@ -680,14 +680,16 @@ test('PDF downloads preserve the filtered map and failed-disk preview, including
   const app = {id: 'container:test', kind: 'container', name: 'Résumé fixture 東京'};
   const iconApp = {id: 'container:icon', kind: 'container', name: 'icon-fixture'};
   const extra = {id: 'path:extra', kind: 'storage_path', name: '/mnt/user/inferred-fixture'};
+  const earlierCapture = '2026-12-06T19:20:00Z';
   const member = {...edge, from: pool.id, to: disk.id, relation: 'pool_member'};
   const mount = {...edge, from: app.id, to: pool.id, relation: 'mounts', evidence: [
     {source: 'docker inspect', observed_at: capture, detail: 'private-credential-fixture in /mnt/private-host-fixture'},
+    {source: 'docker inspect', observed_at: earlierCapture, detail: 'Secondary observation fixture'},
   ]};
   const inferred = {...edge, from: extra.id, to: pool.id, relation: 'hosted_on', confidence: 'inferred'};
   const branch = Array.from({length: 13}, (_, i) => ({id: `container:private-fixture-${i}`, kind: 'container', name: `Hidden workload ${i}`}));
   const graph = {...initialGraph, nodes: [disk, pool, app, iconApp, extra, ...branch],
-    edges: [member, mount, inferred, {...edge, from: iconApp.id, to: pool.id, relation: 'requires'},
+    edges: [member, mount, inferred, {...edge, from: iconApp.id, to: pool.id, relation: 'requires', evidence: []},
     ...branch.map(node => ({...edge, from: node.id, to: pool.id, relation: 'requires', confidence: 'inferred'}))]};
   const snapshotID = 'e'.repeat(64);
   let previewRequests = 0;
@@ -748,9 +750,9 @@ test('PDF downloads preserve the filtered map and failed-disk preview, including
     window.pdfFixture = {pages: [], page: [], violations: []};
     document.addEventListener('securitypolicyviolation', event => pdfFixture.violations.push(event.violatedDirective));
     const {fillText} = CanvasRenderingContext2D.prototype;
-    CanvasRenderingContext2D.prototype.fillText = function(text, ...args) {
-      pdfFixture.page.push(text);
-      return fillText.call(this, text, ...args);
+    CanvasRenderingContext2D.prototype.fillText = function(text, x, y, ...args) {
+      pdfFixture.page.push({text, x, y});
+      return fillText.call(this, text, x, y, ...args);
     };
     const encode = HTMLCanvasElement.prototype.toBlob;
     HTMLCanvasElement.prototype.toBlob = function(...args) {
@@ -781,11 +783,18 @@ test('PDF downloads preserve the filtered map and failed-disk preview, including
     }
     const recorded = await evaluate('pdfFixture');
     assert.deepEqual(recorded.violations, []);
-    const pages = recorded.pages.map(page => page.join(' '));
+    const pages = recorded.pages.map(page => page.map(item => item.text).join(' '));
     const syntax = file.toString('latin1');
     const searchable = [...syntax.matchAll(/<FEFF([0-9a-f]+)>/gi)].map(([, hex]) =>
       Buffer.from(hex, 'hex').swap16().toString('utf16le')).join(' ');
-    return {text: pages.join(' '), pages, syntax, searchable};
+    return {text: pages.join(' '), pages, drawn: recorded.pages, syntax, searchable};
+  }
+
+  function assertEvidenceRow(report, relationship, evidence, timing) {
+    assert.ok(report.drawn.some(page => page.some(entry => entry.text.includes(evidence)
+      && page.some(left => left.x < entry.x && left.y === entry.y && relationship.test(left.text))
+      && page.some(right => right.x > entry.x && right.y === entry.y && right.text === timing))),
+    `Missing an aligned relationship, evidence and observation time for ${evidence}`);
   }
 
   const explorerDownload = 'impactguard-dependency-map.pdf';
@@ -816,6 +825,12 @@ test('PDF downloads preserve the filtered map and failed-disk preview, including
   assert.match(diagram.searchable, /Résumé fixture 東京/);
   assert.doesNotMatch(diagram.searchable, /inferred-fixture/);
   assert.match(diagram.searchable, /private-credential-fixture/);
+  const [firstTime, secondTime] = await evaluate(`import('/explorer.js').then(module =>
+    [${JSON.stringify(capture)}, ${JSON.stringify(earlierCapture)}].map(time => module.dateText(time)))`);
+  assertEvidenceRow(diagram, /^E\d+ · Résumé fixture 東京/, 'private-credential-fixture', firstTime);
+  assertEvidenceRow(diagram, /^E\d+ · Résumé fixture 東京/, 'Secondary observation', secondTime);
+  assert.ok(diagram.drawn.some(page => page.some(entry => /^E\d+ · icon-fixture → Example pool/.test(entry.text)
+    && page.some(right => right.x > entry.x && right.y === entry.y && right.text === 'Back to diagram'))));
   assert.match(diagram.text, /Synthetic note/);
   assert.doesNotMatch(diagram.text, /fixture-closed-evidence/);
   assert.match(diagram.pages[0], /Dependency Map.*Example pool.*Captured at/);
@@ -833,6 +848,8 @@ test('PDF downloads preserve the filtered map and failed-disk preview, including
   assert.match(full.searchable, /pool 1/i);
   assert.match(full.searchable, /Filtered map overview.*Relationships in the filtered map/s);
   assert.match(full.searchable, /Age at capture.*Under 1 minute/s);
+  assertEvidenceRow(full, /^E\d+ · container 1 → pool 1/i, 'Docker', 'Under 1 minute');
+  assertEvidenceRow(full, /^E\d+ · container 1 → pool 1/i, 'Docker', '1 to 7 days');
   assert.match(full.searchable, /Back to diagram/);
   assert.match(full.syntax, /\/Subtype \/Link.*\/Dest/);
   assert.doesNotMatch(full.searchable + full.syntax, /Résumé fixture|Example pool|Cache member|inferred-fixture|private-(credential|host)-fixture|Synthetic note|container:test|icon-fixture/);

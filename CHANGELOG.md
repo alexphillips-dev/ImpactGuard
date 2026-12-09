@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026.12.09.08 — Align relationship evidence in PDFs
+
+Dependency Map and Planner PDFs keep each relationship, evidence entry, and observation time on the same row. See the [release notes](docs/releases/2026.12.09.08.md).
+
 ## 2026.12.09.07 — Full-map, maintenance, and share-safe PDF reports
 
 Export the current viewport or the full filtered map with vector diagrams, readable detail pages, and clickable evidence. Planner PDFs include a maintenance brief and the current A/B comparison. Share-safe PDFs replace names and paths with report-local aliases. See the [release notes](docs/releases/2026.12.09.07.md).

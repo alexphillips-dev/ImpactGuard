@@ -1,6 +1,11 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<PLUGIN name="impactguard" author="alexphillips-dev" version="2026.12.09.07" launch="ImpactGuard" icon="impactguard.png" min="7.2.9" pluginURL="https://raw.githubusercontent.com/alexphillips-dev/ImpactGuard/dev/impactguard.plg" support="https://github.com/alexphillips-dev/ImpactGuard">
+<PLUGIN name="impactguard" author="alexphillips-dev" version="2026.12.09.08" launch="ImpactGuard" icon="impactguard.png" min="7.2.9" pluginURL="https://raw.githubusercontent.com/alexphillips-dev/ImpactGuard/dev/impactguard.plg" support="https://github.com/alexphillips-dev/ImpactGuard">
   <CHANGES>
+### 2026.12.09.08
+Relationship evidence in Dependency Map and Maintenance Planner PDFs now shows the relationship, its evidence, and the observation time on the same row. Each additional observation gets a row with the matching relationship. Share-safe reports use the same layout with relative observation ages. The time column has more room for localized timestamps.
+
+In Unraid, choose **Plugins → Check for Updates**, update ImpactGuard, and hard-refresh the WebGUI. Download a new PDF to check the **Relationship evidence** table.
+
 ### 2026.12.09.07
 - Open **PDF options** to export the **Current view** or the **Full filtered map**. The full report includes a map overview and landscape detail pages with repeated branch components, page references, and an evidence appendix. Both scopes use the filters applied in the workspace.
 - Click component or relationship references in the PDF to jump to evidence. Diagram lines and shapes stay sharp when zoomed. Diagram labels are searchable, including scripts that use browser-rendered glyphs.
@@ -74,16 +79,6 @@ The Diagnostics support file now uses format 2.0. It adds storage backing and fi
 The file contains aggregate counts, fixed codes, and relative time ranges. ImpactGuard excludes names, addresses, paths, identifiers, configuration contents, and raw logs. The browser assembles the file locally and provides a browser-only export when the server summary is unavailable.
 
 Update the plugin and hard-refresh the WebGUI. Reproduce the issue, then open **Diagnostics** and choose **Download sanitized JSON**.
-
-### 2026.12.08.38
-**Download PDF** saves the displayed Dependency Map or Maintenance Planner. Diagram exports preserve the current zoom, pan, card positions, filters, and simulation markings. List and System overview exports include the displayed rows. Planner includes the active simulation, current impact summary, and visible evidence.
-
-The browser creates the PDF on this device. Its image-based pages contain the component names and paths displayed in the selected view. Use the sanitized JSON export in Diagnostics for support files.
-
-After updating, hard-refresh the WebGUI. Run a disk failure preview in Planner and choose **Download PDF**.
-
-### 2026.12.08.37
-Removed the **Local workspace** badge. ImpactGuard’s navigation now follows the logo directly. After updating, hard-refresh the Unraid WebGUI.
   </CHANGES>
 
   <FILE Run="/bin/bash">
@@ -104,7 +99,7 @@ for path in /boot/config/plugins/impactguard /usr/local/libexec/impactguard "$we
         exit 1
     fi
 done
-archive=/boot/config/plugins/impactguard/impactguard-2026.12.09.07-x86_64-1.txz
+archive=/boot/config/plugins/impactguard/impactguard-2026.12.09.08-x86_64-1.txz
 if [[ -L $archive || ( -e $archive && ! -f $archive ) ]]; then
     printf '%s\n' 'ImpactGuard archive cache path is not an ordinary file.' >&2
     exit 1
@@ -112,9 +107,9 @@ fi
     ]]></INLINE>
   </FILE>
 
-  <FILE Name="/boot/config/plugins/impactguard/impactguard-2026.12.09.07-x86_64-1.txz">
-    <URL>https://raw.githubusercontent.com/alexphillips-dev/ImpactGuard/dev/archive/impactguard-2026.12.09.07-x86_64-1.txz</URL>
-    <SHA256>3b2ed3e11c0521d4ee598343e29881d951955939f6f056c3737416046085c589</SHA256>
+  <FILE Name="/boot/config/plugins/impactguard/impactguard-2026.12.09.08-x86_64-1.txz">
+    <URL>https://raw.githubusercontent.com/alexphillips-dev/ImpactGuard/dev/archive/impactguard-2026.12.09.08-x86_64-1.txz</URL>
+    <SHA256>82809314b2c44cd01dbb4a01e9930a7807bb31bd8feb931a4c86b59747ae2e26</SHA256>
   </FILE>
 
   <FILE Run="/bin/bash">
@@ -126,9 +121,9 @@ unset ROOT
 umask 077
 cache=/boot/config/plugins/impactguard
 runtime=/run/impactguard
-package=impactguard-2026.12.09.07-x86_64-1
+package=impactguard-2026.12.09.08-x86_64-1
 archive=$cache/$package.txz
-expected=3b2ed3e11c0521d4ee598343e29881d951955939f6f056c3737416046085c589
+expected=82809314b2c44cd01dbb4a01e9930a7807bb31bd8feb931a4c86b59747ae2e26
 trust_mode=unsigned
 release_signature=''
 release_key=$cache/release-trust.pem
@@ -346,7 +341,7 @@ set -euo pipefail
 export PATH=/usr/bin:/usr/sbin:/bin:/sbin
 unset ROOT
 umask 077
-package=impactguard-2026.12.09.07-x86_64-1
+package=impactguard-2026.12.09.08-x86_64-1
 cache=/boot/config/plugins/impactguard
 runtime=/run/impactguard
 record=/var/lib/pkgtools/packages/$package

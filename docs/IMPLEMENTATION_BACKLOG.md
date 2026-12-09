@@ -133,6 +133,7 @@
 - [x] Give the exported diagram a dedicated landscape page and fit the current viewport to its available space.
 - [x] Export the full filtered graph as a vector overview and detail pages with linked component and relationship evidence.
 - [x] Export a Planner maintenance brief, aligned A/B outcomes, and a share-safe mode with report-local aliases and coarse evidence times.
+- [x] Align each relationship observation with its evidence and time in the same PDF table row.
 - [ ] Include evidence timestamps, graph hash, source freshness and unknowns.
 - **Accept:** deterministic report from the same snapshot/scenario.
 

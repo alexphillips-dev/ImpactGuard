@@ -473,16 +473,21 @@ export function createDependencyMap(root, {
         from: privacy.alias(edge.from), to: privacy.alias(edge.to), relation: record.label,
         confidence: privacy.confidence(record.confidence),
       });
-      relationships.push(
-        [{anchor: record.target, text: `${record.ref} · ${identity}`},
-          [simulationStates[record.state]?.label, record.stale && t('Stale evidence')].filter(Boolean).join(' · '), '', link(record)],
-        ...records.map(item => ['', [item.source, item.detail].filter(Boolean).join(' · '), item.timing, '']),
-      );
+      const description = [record.ref, identity, simulationStates[record.state]?.label,
+        record.stale && t('Stale evidence')].filter(Boolean).join(' · ');
+      for (const [i, item] of (records.length ? records : [null]).entries()) {
+        relationships.push([
+          i === 0 ? {anchor: record.target, text: description} : description,
+          item ? [item.source, item.detail].filter(Boolean).join(' · ') : '',
+          item?.timing ?? '',
+          link(record),
+        ]);
+      }
     }
     if (relationships.length) sections.push({title: t('Relationship evidence'), blocks: [{
       type: 'table', columns: [
-        {label: t('Relationship'), weight: 2.8}, {label: t('Evidence'), weight: 2.7},
-        {label: privacy.shared ? t('Age at capture') : t('Observed at'), weight: 1.15}, {label: t('Diagram')},
+        {label: t('Relationship'), weight: 2.7}, {label: t('Evidence'), weight: 2.65},
+        {label: privacy.shared ? t('Age at capture') : t('Observed at'), weight: 1.65}, {label: t('Diagram'), weight: 1.2},
       ], rows: relationships,
     }]});
     return sections;
