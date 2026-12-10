@@ -1,6 +1,6 @@
 # Unraid compatibility and research notes
 
-The native dev package permits Unraid 7.2.9 and later stable releases in the 7.2, 7.3, and 7.4 series. Versioned WebGUI sources and isolated lifecycle results are recorded in [dev package verification](UNRAID_DEV_PACKAGE.md). Live installation and browser acceptance are tracked separately. The research notes below preserve the original integration decisions.
+The stable and dev installers support x86-64 Unraid 7.2.9 and later stable releases in the 7.2, 7.3, and 7.4 series. Versioned WebGUI sources and isolated lifecycle results are recorded in the [package verification guide](UNRAID_DEV_PACKAGE.md). Live installation and browser acceptance are tracked separately. The research notes below preserve the original integration decisions.
 
 **Checked:** 2026-11-04. These source references guide implementation; they do **not** mean the adapter or installer has been tested.
 

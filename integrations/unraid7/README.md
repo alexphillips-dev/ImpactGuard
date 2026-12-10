@@ -4,4 +4,4 @@ ImpactGuard opens as a native WebGUI tab at `/ImpactGuard`. The package installs
 
 A short-lived collector reads fixed local Docker, libvirt and storage metadata. The Go bridge opens an owner-only graph snapshot and passes its descriptor to a short-lived analysis worker with root credentials and supplementary groups dropped. State under `/run/impactguard` is boot-local. The native adapter does not read user-supplied paths, execute host workload changes, or return raw collector subprocess output.
 
-See the [dev package documentation](../../docs/integrations/UNRAID_DEV_PACKAGE.md) for build, installation, lifecycle and compatibility evidence.
+See the [Unraid package documentation](../../docs/integrations/UNRAID_DEV_PACKAGE.md) for stable and dev installation, build, lifecycle, and compatibility details.
