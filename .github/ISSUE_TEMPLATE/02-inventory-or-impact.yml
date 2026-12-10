@@ -1,0 +1,63 @@
+name: Incorrect inventory or impact
+description: Report missing or duplicate components, incorrect storage backing, or an unexpected impact result.
+title: "[Inventory or impact] "
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Use example names and paths in this public report. A copy of the coverage or evidence label helps identify which observation the result used.
+  - type: input
+    id: impactguard-version
+    attributes:
+      label: ImpactGuard version
+      description: Use the version shown on the Unraid Plugins page.
+      placeholder: "2026.12.10.01"
+    validations:
+      required: true
+  - type: input
+    id: unraid-version
+    attributes:
+      label: Unraid version
+      placeholder: "7.4.1"
+    validations:
+      required: true
+  - type: dropdown
+    id: component-type
+    attributes:
+      label: Affected component type
+      options:
+        - Docker container or saved template
+        - Virtual machine
+        - Network
+        - Share or storage path
+        - Pool or disk
+        - Service or operator dependency
+        - Multiple types or unsure
+    validations:
+      required: true
+  - type: textarea
+    id: impactguard-result
+    attributes:
+      label: What did ImpactGuard show?
+      description: Include the tab, selected component type, and result. Copy the exact coverage or evidence label when one is shown.
+    validations:
+      required: true
+  - type: textarea
+    id: expected-result
+    attributes:
+      label: What did you expect to see?
+      description: Describe what Unraid shows and where you checked it. For a simulated change, describe the expected effect and the evidence you based it on.
+    validations:
+      required: true
+  - type: textarea
+    id: planner-steps
+    attributes:
+      label: Planner actions and step
+      description: Optional. For a Planner report, list the actions in order and identify the step where the result diverged. Include which plan showed the issue if you were comparing two plans.
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Sanitized diagnostics or screenshot
+      description: |
+        Optional. With the result still visible and before reloading the WebGUI, open **Diagnostics → Download sanitized JSON**. Review the file and attach it here. Use this field for sanitized evidence only.

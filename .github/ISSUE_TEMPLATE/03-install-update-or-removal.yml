@@ -1,0 +1,55 @@
+name: Install, update, or removal problem
+description: Report a failed installation, update, channel switch, or removal.
+title: "[Install or update] "
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        You can complete this report from the Unraid Plugins page. This issue is public, so review errors and screenshots for private details before sharing them.
+  - type: dropdown
+    id: operation
+    attributes:
+      label: What were you doing?
+      options:
+        - Installing ImpactGuard
+        - Updating ImpactGuard
+        - Switching between stable and dev
+        - Reinstalling ImpactGuard
+        - Removing ImpactGuard
+        - Other or unsure
+    validations:
+      required: true
+  - type: dropdown
+    id: channel
+    attributes:
+      label: Installer or update channel
+      options:
+        - Stable
+        - Dev
+        - Independently signed build
+        - Unsure
+    validations:
+      required: true
+  - type: input
+    id: unraid-version
+    attributes:
+      label: Unraid version
+      placeholder: "7.4.1"
+    validations:
+      required: true
+  - type: input
+    id: impactguard-versions
+    attributes:
+      label: Installed and target ImpactGuard versions
+      description: Include both versions if known. Use “fresh install” if there was no previous version and “unknown” if the target version was unavailable.
+      placeholder: "Installed 2026.12.09.21, target 2026.12.10.01"
+    validations:
+      required: true
+  - type: textarea
+    id: failure
+    attributes:
+      label: Steps and exact error message
+      description: Include where you started the operation, the stage that failed, and the exact error with private paths, URLs, IP addresses, or credentials removed. If no error appeared, describe what happened.
+    validations:
+      required: true

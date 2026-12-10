@@ -1,0 +1,26 @@
+name: Feature request
+description: Suggest a new capability or a way to improve an existing workflow.
+title: "[Feature] "
+labels: [enhancement]
+body:
+  - type: textarea
+    id: goal
+    attributes:
+      label: What are you trying to accomplish?
+      description: Describe the situation where you would use this feature.
+    validations:
+      required: true
+  - type: textarea
+    id: current-workflow
+    attributes:
+      label: Where do you get stuck today?
+      description: Explain how you handle it now and which part is slow, unclear, or unavailable.
+    validations:
+      required: true
+  - type: textarea
+    id: desired-outcome
+    attributes:
+      label: What would a successful outcome look like?
+      description: Describe what you would want to see or do in ImpactGuard.
+    validations:
+      required: true

@@ -1,0 +1,64 @@
+name: Bug report
+description: Report a broken control, stuck refresh, export failure, or display problem.
+title: "[Bug] "
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This issue is public. Use example names and paths, and review any screenshots for private details before uploading them.
+  - type: input
+    id: impactguard-version
+    attributes:
+      label: ImpactGuard version
+      description: Use the version shown on the Unraid Plugins page.
+      placeholder: "2026.12.10.01"
+    validations:
+      required: true
+  - type: input
+    id: unraid-version
+    attributes:
+      label: Unraid version
+      placeholder: "7.4.1"
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Affected area
+      options:
+        - Dependency Map
+        - Maintenance Planner
+        - History
+        - Findings
+        - Diagnostics
+        - Reports and exports
+        - Unraid Dashboard or navigation
+        - Other or unsure
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Steps to reproduce
+      description: Include the clicks or selections leading up to the problem and whether it happens every time.
+    validations:
+      required: true
+  - type: textarea
+    id: expected-and-actual
+    attributes:
+      label: What did you expect, and what happened?
+      description: Include the displayed error or status message if there was one.
+    validations:
+      required: true
+  - type: input
+    id: browser-and-theme
+    attributes:
+      label: Browser and active Unraid theme
+      description: Optional. Helpful for layout, navigation, and export problems.
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Sanitized diagnostics or screenshot
+      description: |
+        Optional. While the problem is visible and before reloading the WebGUI, open **Diagnostics → Download sanitized JSON**. Review the file and attach it here. If Diagnostics offers a browser-only bundle, you can share that instead. Use this field for sanitized evidence only.
