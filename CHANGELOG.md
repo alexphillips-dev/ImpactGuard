@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026.12.10.01 — First stable release
+
+ImpactGuard is available on the stable Unraid channel with the Dependency Map, Maintenance Planner, History, Findings, Diagnostics, and evidence-backed reports. See the [full release notes](docs/releases/2026.12.10.01.md).
+
 ## 2026.12.09.21 — Restore the Unraid Dashboard tile
 
 The Dashboard renders the ImpactGuard inventory tile correctly. Aurora heading suppression applies only on the ImpactGuard tab. See the [release notes](docs/releases/2026.12.09.21.md).

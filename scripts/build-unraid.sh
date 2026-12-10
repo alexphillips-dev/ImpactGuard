@@ -8,17 +8,24 @@ output=$root
 dry_run=false
 trust_mode=
 signing_key=
-dev_preview=false
+channel=
 
 usage() {
     printf '%s\n' 'Usage: bash scripts/build-unraid.sh --dev [--version YYYY.MM.DD.NN] [--output DIR] [--dry-run]' \
+        '       bash scripts/build-unraid.sh --stable --output DIR [--version YYYY.MM.DD.NN] [--dry-run]' \
         '       bash scripts/build-unraid.sh --version YYYY.MM.DD.NN [--output DIR] [--dry-run] [--signing-key PEM | --unsigned]'
 }
 while (( $# )); do
     case $1 in
         --dev)
             [[ -z $trust_mode ]] || { usage >&2; exit 2; }
-            dev_preview=true
+            channel=dev
+            trust_mode=unsigned
+            shift
+            ;;
+        --stable)
+            [[ -z $trust_mode ]] || { usage >&2; exit 2; }
+            channel=main
             trust_mode=unsigned
             shift
             ;;
@@ -59,7 +66,7 @@ while (( $# )); do
 done
 output=$(realpath -m -- "$output")
 metadata="$root/scripts/dev_release_metadata.py"
-if [[ $dev_preview == true && -z $version ]]; then
+if [[ -n $channel && -z $version ]]; then
     version=$(python3 "$metadata" next "$output")
 fi
 if [[ ! $version =~ ^[0-9]{4}\.[0-9]{2}\.[0-9]{2}\.[0-9]{2}$ ]]; then
@@ -67,12 +74,16 @@ if [[ ! $version =~ ^[0-9]{4}\.[0-9]{2}\.[0-9]{2}\.[0-9]{2}$ ]]; then
     exit 2
 fi
 
-if [[ $dev_preview == true ]]; then
-    if [[ $output == "$root" && $(git -C "$root" branch --show-current) != dev ]]; then
+if [[ -n $channel ]]; then
+    if [[ $channel == dev && $output == "$root" && $(git -C "$root" branch --show-current) != dev ]]; then
         printf '%s\n' 'Publish stock dev artifacts from the dev branch.' >&2
         exit 2
     fi
-    python3 "$metadata" check-dev "$output" "$version"
+    if [[ $channel == main && $output == "$root" ]]; then
+        printf '%s\n' 'Build stable artifacts in a separate output directory for qualification.' >&2
+        exit 2
+    fi
+    python3 "$metadata" check-stock "$output" "$version" "$channel"
 fi
 release_day=${version%.*}
 if ! date -u -d "${release_day//./-}" +%F >/dev/null 2>&1; then
@@ -81,20 +92,21 @@ if ! date -u -d "${release_day//./-}" +%F >/dev/null 2>&1; then
 fi
 
 archive=impactguard-$version-x86_64-1.txz
-printf 'Dev package %s\nArchive %s/archive/%s\nManifest %s/impactguard.plg\n' "$version" "$output" "$archive" "$output"
+printf 'ImpactGuard %s package %s\nArchive %s/archive/%s\nManifest %s/impactguard.plg\n' "${channel:-fixture}" "$version" "$output" "$archive" "$output"
 [[ $dry_run == false ]] || exit 0
 if [[ -z $trust_mode ]]; then
-    printf '%s\n' 'Supply an offline Ed25519 signing key, or specify --unsigned for the compatibility dev lane.' >&2
+    printf '%s\n' 'Supply an offline Ed25519 signing key, or select a stock channel or compatibility build.' >&2
     exit 2
 fi
 
 cd -- "$root"
-if [[ $trust_mode == unsigned && $output == "$root" && $dev_preview != true ]]; then
+if [[ $trust_mode == unsigned && $output == "$root" && -z $channel ]]; then
     printf '%s\n' 'Unsigned compatibility builds require an explicit --output directory outside the publication root.' >&2
     exit 2
 fi
 notes_flags=()
-if [[ $dev_preview == true || $output == "$root" ]]; then notes_flags+=(--required); fi
+if [[ -n $channel ]]; then notes_flags+=(--required --channel "$channel"); fi
+if [[ -z $channel && $output == "$root" ]]; then notes_flags+=(--required); fi
 release_notes=$(python3 "$metadata" notes "$version" "${notes_flags[@]}")
 source_dir=integrations/unraid7/web
 static_dir=internal/server/static
@@ -170,13 +182,19 @@ install -m 0644 -- "$static_dir/index.html" "$libexec/index.html"
 install -m 0755 -- integrations/unraid7/install-verified.sh "$libexec/install-verified"
 sed 's/\r$//' LICENSE > "$libexec/LICENSE"
 printf '%s\n' "$version" > "$libexec/version"
-cat > "$files/install/slack-desc" <<'EOF'
+description='This is a development package.'
+package_label='ImpactGuard dev'
+if [[ $channel == main ]]; then
+    description='This is a stable release.'
+    package_label='ImpactGuard'
+fi
+cat > "$files/install/slack-desc" <<EOF
 impactguard: ImpactGuard (read-only maintenance planning)
 impactguard:
 impactguard: Inspect potential downstream impact for Unraid Docker, storage
 impactguard: and virtual machine resources in the Unraid WebGUI.
 impactguard:
-impactguard: This is a development package.
+impactguard: $description
 impactguard:
 impactguard:
 impactguard:
@@ -196,7 +214,8 @@ digest=$(sha256sum -- "$stage/$archive")
 digest=${digest%% *}
 printf '%s  %s\n' "$digest" "$archive" > "$stage/$archive.sha256"
 archive_sig=
-update_attr=' pluginURL="https://raw.githubusercontent.com/alexphillips-dev/ImpactGuard/dev/impactguard.plg"'
+base=https://raw.githubusercontent.com/alexphillips-dev/ImpactGuard/${channel:-dev}
+update_attr=" pluginURL=\"$base/impactguard.plg\""
 if [[ $trust_mode == signed ]]; then
     export OPENSSL_CONF=/dev/null
     [[ -f $signing_key ]] || { printf '%s\n' 'Signing key must be a local PEM file.' >&2; exit 1; }
@@ -217,6 +236,8 @@ if [[ $trust_mode == signed ]]; then
     update_attr=
 fi
 sed -e "s|@@VERSION@@|$version|g" -e "s|@@SHA256@@|$digest|g" -e "s| pluginURL=\"@@UPDATE_URL@@\"|$update_attr|g" \
+    -e "s|@@ARCHIVE_URL@@|$base/archive/$archive|g" \
+    -e "s|@@PACKAGE_LABEL@@|$package_label|g" \
     -e "s|@@TRUST_MODE@@|$trust_mode|g" -e "s|@@ARCHIVE_SIG@@|$archive_sig|g" "$template" > "$stage/manifest-template"
 printf '%s' "$release_notes" | python3 -c '
 from pathlib import Path
@@ -234,16 +255,16 @@ fi
 mkdir -- "$stage/archive"
 mv -- "$stage/$archive" "$stage/$archive.sha256" "$stage/archive/"
 if [[ $trust_mode == signed ]]; then mv -- "$stage/$archive.sha256.sig" "$stage/archive/"; fi
-if [[ $dev_preview == true ]]; then
-    bash "$root/scripts/test-unraid-package.sh" --allow-unsigned "$stage"
+if [[ -n $channel ]]; then
+    bash "$root/scripts/test-unraid-package.sh" --channel "$channel" --allow-unsigned "$stage"
 fi
 exec {publish_lock}<"$output"
 if ! flock -x -w 15 "$publish_lock"; then
     printf '%s\n' 'Another package build is publishing to this directory.' >&2
     exit 1
 fi
-if [[ $dev_preview == true ]]; then
-    python3 "$metadata" check-dev "$output" "$version"
+if [[ -n $channel ]]; then
+    python3 "$metadata" check-stock "$output" "$version" "$channel"
 fi
 if [[ $trust_mode == unsigned && ( -e $output/impactguard.plg.sig || -L $output/impactguard.plg.sig ) ]]; then
     printf '%s\n' 'Cannot replace signed release output with an unsigned build.' >&2

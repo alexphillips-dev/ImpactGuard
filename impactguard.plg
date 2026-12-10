@@ -1,6 +1,37 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<PLUGIN name="impactguard" author="alexphillips-dev" version="2026.12.09.21" launch="ImpactGuard" icon="impactguard.png" min="7.2.9" pluginURL="https://raw.githubusercontent.com/alexphillips-dev/ImpactGuard/dev/impactguard.plg" support="https://github.com/alexphillips-dev/ImpactGuard">
+<PLUGIN name="impactguard" author="alexphillips-dev" version="2026.12.10.01" launch="ImpactGuard" icon="impactguard.png" min="7.2.9" pluginURL="https://raw.githubusercontent.com/alexphillips-dev/ImpactGuard/main/impactguard.plg" support="https://github.com/alexphillips-dev/ImpactGuard">
   <CHANGES>
+### 2026.12.10.01
+The first stable release of **ImpactGuard** brings dependency mapping, maintenance simulations, and evidence-based troubleshooting to the Unraid WebGUI. Trace what a workload needs and see what a planned change could affect before touching the system.
+
+## Install on Unraid
+
+On x86-64 Unraid **7.2.9 or later in the 7.2, 7.3, or 7.4 series**, open **Plugins → Install Plugin** and paste the stable manifest URL.
+
+```text
+https://raw.githubusercontent.com/alexphillips-dev/ImpactGuard/main/impactguard.plg
+```
+
+Open **ImpactGuard** in the main navigation to start an inventory capture. Stable installations receive updates through **Plugins → Check for Updates**. The stock installer verifies the versioned archive with SHA-256.
+
+## Explore, plan, and troubleshoot
+
+- **Dependency Map** traces prerequisites and dependents across Docker containers, VMs, networks, shares, pools, disks, and storage paths. Navigate an interactive diagram, relationship list, or searchable system overview. Filter by resource, relationship, and confidence, then open a component or connection to check its evidence and age.
+- **Maintenance Planner** previews container stops, removals and starts, pool outages and returns, and disk failures, removals, replacements and completed rebuilds. Order up to eight steps, inspect cumulative effects and restart blockers, and compare two plans on the same capture. Recheck eligible user-share file placement when a forecast needs stronger evidence. Every action is a simulation.
+- **History** compares saved captures from the current boot, groups additions, removals, and configuration changes, and shows before-and-after evidence with coverage warnings. Open available components in the Map or Planner.
+- **Findings** groups confirmed missing workload paths and Docker network assignments by dependency and shows affected workloads. **Diagnostics** shows source health, storage verification, and capture status, and generates a previewable, sanitized JSON support file.
+- **Reports** include searchable Map and Planner PDFs for the current view or the full filtered map, with clickable evidence and plan comparisons where available. Share-safe PDFs use report-local aliases. Potential impact exports in JSON or Markdown start anonymized and can include preflight and manual recovery checklists.
+
+## Inventory and WebGUI integration
+
+- Distinguish installed Docker configuration from saved templates and active VM devices from next-start definitions. Trace supported storage backing using kernel mounts, Unraid share policy and file placement, Btrfs and ZFS topology, array emulation, and cached SMART observations. Optional local GraphQL status enrichment, operator declarations, and reviewed Caddy routes add context.
+- Use a saved capture while the watcher refreshes inventory after relevant workload, storage, or configuration changes. Inspect capture freshness in the native Dashboard tile and opt in to Unraid notifications for supported storage conditions.
+- The authenticated workspace follows Unraid's themes and language, with keyboard navigation, right-to-left layouts, and cached Docker icons. Aurora's duplicate heading is hidden only on the ImpactGuard tab while its page enhancements are active.
+
+ImpactGuard reads host metadata and keeps captures in private, boot-local storage. Incomplete, stale, or ambiguous evidence qualifies a result. Share-level candidates and verified file placement describe storage evidence. Application availability and restore readiness still depend on workload prerequisites and verified recovery steps.
+
+[Documentation and worked examples](https://github.com/alexphillips-dev/ImpactGuard/wiki) · [Diagnostics and support](https://github.com/alexphillips-dev/ImpactGuard/wiki/Diagnostics-and-Support) · [Report an issue](https://github.com/alexphillips-dev/ImpactGuard/issues)
+
 ### 2026.12.09.21
 - Fix the Unraid Dashboard showing PHP source where the ImpactGuard inventory tile should appear.
 - Keep the Dashboard heading visible with Aurora active. ImpactGuard hides Aurora's duplicate heading only on the ImpactGuard tab.
@@ -32,31 +63,6 @@ In Unraid, use **Plugins → Check for Updates**, update ImpactGuard, and hard-r
 - Configuration watches recover during continuous unrelated activity. Uninstall protects a live watcher when its shutdown script is missing. Standalone graph imports enforce the normalized size limit, and schema validation checks the UTF-8 byte limit for component IDs.
 
 In Unraid, use **Plugins → Check for Updates**, update ImpactGuard, and hard-refresh the WebGUI. The release is checked with synthetic inventories, Chromium, and an isolated Unraid 7.4.1 lifecycle. Live Docker, VM, and storage behavior still needs on-host confirmation.
-
-### 2026.12.09.17
-- Malformed Unraid disk or share records no longer replace a complete inventory or produce verified removals. A failed Shares listing can retry independently, and opt-in storage alerts can compare fresh evidence across an incomplete capture.
-- Planner recognizes missing user-share entries and unavailable Docker network namespace providers during a restart. Definite blockers established by plan order stay visible when storage evidence ages. The map keeps checking a pending storage revalidation when a status response is still fenced.
-- Live VM disk or NIC changes trigger a capture. History compares matching VM definition views, and recovery requires a matching restore drill when the saved next-start disk configuration changes. Docker template comparison recognizes equivalent verified network IDs and names.
-- Diagnostics generates coverage, summary, and sanitized support data from one capture. Inventory refresh preserves an active saved-snapshot comparison while its selected captures stay available.
-- Uninstall stops safely when its package record is missing and installed files remain. Graph imports check that component IDs can be addressed by the API.
-
-In Unraid, use **Plugins → Check for Updates**, update ImpactGuard, and hard-refresh the WebGUI. Review Diagnostics after a refresh or open Planner and try an ordered stop and start. Validation uses synthetic inventories, Chromium, and an isolated Unraid 7.4.1 lifecycle. Real Docker, VM, and storage events still require on-host confirmation.
-
-### 2026.12.09.16
-- Automatic capture retries incomplete source work. The Dependency Map, Planner, and Diagnostics update evidence when a capture ages or storage needs revalidation. Replaced configuration directories are watched for subsequent changes.
-- Storage discovery recognizes more valid Unraid pool names and verifies encrypted Btrfs backing when the mounted filesystem and device records agree. Saved Docker templates preserve custom network names. Running persistent VMs show their live dependencies and their saved next-start assignments.
-- Quick and ordered Planner previews use the same logical disk removal forecast. Potential upstream impacts produce conditional restart results. The diagram includes earlier, disconnected actions in the active plan.
-- Snapshot comparisons confirm Docker removals using Docker coverage and recognize exact mount path aliases. Native history remains usable if retention cleanup falls behind.
-- A failed reinstall or removal can restart the watcher after verifying the package. Opt-in alerts distinguish a confirmed missing path from a mount that could not be verified. Verified pool health carries the observation time required for degradation alerts.
-- Diagram filters reconcile the Evidence panel. Current-view PDFs use visible connector geometry and preserve highlights and simulation legend labels. The documentation distinguishes detailed PDFs from share-safe reports and sanitized support JSON.
-
-In Unraid, choose **Plugins → Check for Updates**, update ImpactGuard, and hard-refresh the WebGUI. Review evidence after a refresh and try an ordered Planner preview. Synthetic inventories and an isolated Unraid 7.4.1 installer check cover the release. Live encrypted pools and VM restart behavior still need on-host confirmation.
-
-### 2026.12.09.15
-- When an installed Docker mount and its saved template reference the same storage path, ImpactGuard displays one connector in Diagram, List, Planner, and PDFs. Evidence retains both records, including their mount destinations and observation times.
-- Relationship filters still let you inspect the installed mount or saved assignment separately. Planner shows a simulated break on the mounted connection and preserves the saved configuration evidence.
-
-In Unraid, choose **Plugins → Check for Updates**, update ImpactGuard, and hard-refresh the WebGUI. Reopen a container that previously showed two arrows to the same path and inspect its connector.
   </CHANGES>
 
   <FILE Run="/bin/bash">
@@ -67,7 +73,7 @@ IFS='=' read -r key release < /etc/unraid-version
 release=${release#\"}
 release=${release%\"}
 if [[ $key != version || ! $release =~ ^7\.[234]\.[0-9]+$ || $release =~ ^7\.2\.[0-8]$ || $(uname -m) != x86_64 ]]; then
-    printf '%s\n' 'ImpactGuard dev requires x86-64 Unraid 7.2.9 or later in the 7.2, 7.3, or 7.4 series.' >&2
+    printf '%s\n' 'ImpactGuard requires x86-64 Unraid 7.2.9 or later in the 7.2, 7.3, or 7.4 series.' >&2
     exit 1
 fi
 web=/usr/local/emhttp/plugins/impactguard
@@ -77,7 +83,7 @@ for path in /boot/config/plugins/impactguard /usr/local/libexec/impactguard "$we
         exit 1
     fi
 done
-archive=/boot/config/plugins/impactguard/impactguard-2026.12.09.21-x86_64-1.txz
+archive=/boot/config/plugins/impactguard/impactguard-2026.12.10.01-x86_64-1.txz
 if [[ -L $archive || ( -e $archive && ! -f $archive ) ]]; then
     printf '%s\n' 'ImpactGuard archive cache path is not an ordinary file.' >&2
     exit 1
@@ -85,9 +91,9 @@ fi
     ]]></INLINE>
   </FILE>
 
-  <FILE Name="/boot/config/plugins/impactguard/impactguard-2026.12.09.21-x86_64-1.txz">
-    <URL>https://raw.githubusercontent.com/alexphillips-dev/ImpactGuard/dev/archive/impactguard-2026.12.09.21-x86_64-1.txz</URL>
-    <SHA256>5ecb2a403e8eb88eeb32bb4f84d754f5007ccb5f4c02204a24467a97a5a93ba0</SHA256>
+  <FILE Name="/boot/config/plugins/impactguard/impactguard-2026.12.10.01-x86_64-1.txz">
+    <URL>https://raw.githubusercontent.com/alexphillips-dev/ImpactGuard/main/archive/impactguard-2026.12.10.01-x86_64-1.txz</URL>
+    <SHA256>65cf5b84cf7c40c2957366e145bed9b51bbb02b492fdcf4e3d3db9f6fa0c722f</SHA256>
   </FILE>
 
   <FILE Run="/bin/bash">
@@ -99,9 +105,9 @@ unset ROOT
 umask 077
 cache=/boot/config/plugins/impactguard
 runtime=/run/impactguard
-package=impactguard-2026.12.09.21-x86_64-1
+package=impactguard-2026.12.10.01-x86_64-1
 archive=$cache/$package.txz
-expected=5ecb2a403e8eb88eeb32bb4f84d754f5007ccb5f4c02204a24467a97a5a93ba0
+expected=65cf5b84cf7c40c2957366e145bed9b51bbb02b492fdcf4e3d3db9f6fa0c722f
 trust_mode=unsigned
 release_signature=''
 release_key=$cache/release-trust.pem
@@ -367,7 +373,7 @@ set -euo pipefail
 export PATH=/usr/bin:/usr/sbin:/bin:/sbin
 unset ROOT
 umask 077
-package=impactguard-2026.12.09.21-x86_64-1
+package=impactguard-2026.12.10.01-x86_64-1
 cache=/boot/config/plugins/impactguard
 runtime=/run/impactguard
 record=/var/lib/pkgtools/packages/$package

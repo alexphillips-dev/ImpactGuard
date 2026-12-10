@@ -78,3 +78,6 @@ jobs:
           openssl pkey -in "$work/test-key.pem" -pubout -out "$work/test-pub.pem"
           bash scripts/build-unraid.sh --version 2000.01.01.01 --output "$work/package" --signing-key "$work/test-key.pem"
           bash scripts/test-unraid-package.sh --trust-key "$work/test-pub.pem" --scan-vulnerabilities "$work/package"
+      - name: Verify the exact stable package and scan source and binary
+        if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release/')
+        run: bash scripts/test-unraid-package.sh --channel main --allow-unsigned --scan-vulnerabilities

@@ -5,14 +5,20 @@ root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 scan_vulnerabilities=false
 trust_key=
 allow_unsigned=false
+channel=dev
 output=
 usage() {
-    printf '%s\n' 'Usage: bash scripts/test-unraid-package.sh [--scan-vulnerabilities] [--trust-key PEM | --allow-unsigned] [output directory]' >&2
+    printf '%s\n' 'Usage: bash scripts/test-unraid-package.sh [--channel dev|main] [--scan-vulnerabilities] [--trust-key PEM | --allow-unsigned] [output directory]' >&2
     exit 2
 }
 while (( $# )); do
     case $1 in
         --scan-vulnerabilities) scan_vulnerabilities=true ;;
+        --channel)
+            (( $# >= 2 )) && [[ $2 == dev || $2 == main ]] || usage
+            channel=$2
+            shift
+            ;;
         --trust-key)
             if (( $# < 2 )) || [[ -n $trust_key || $allow_unsigned == true ]]; then usage; fi
             trust_key=$(realpath -e -- "$2")
@@ -26,7 +32,7 @@ while (( $# )); do
 done
 output=${output:-$root}
 
-OPENSSL_CONF=/dev/null python3 - "$output" "$root" "$scan_vulnerabilities" "$trust_key" "$allow_unsigned" <<'PY'
+OPENSSL_CONF=/dev/null python3 - "$output" "$root" "$scan_vulnerabilities" "$trust_key" "$allow_unsigned" "$channel" <<'PY'
 import base64
 import hashlib
 import json
@@ -43,12 +49,13 @@ from pathlib import Path
 output, root = map(Path, sys.argv[1:3])
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(root / "scripts"))
-from dev_release_metadata import render_notes
+from dev_release_metadata import RAW_BASE, render_notes
 
 scan_vulnerabilities = sys.argv[3] == "true"
 trust_key = sys.argv[4]
 allow_unsigned = sys.argv[5] == "true"
-base = "https://raw.githubusercontent.com/alexphillips-dev/ImpactGuard/dev"
+channel = sys.argv[6]
+base = f"{RAW_BASE}/{channel}"
 web = "usr/local/emhttp/plugins/impactguard"
 libexec = "usr/local/libexec/impactguard"
 manifest_file = output / "impactguard.plg"
@@ -60,7 +67,7 @@ signed = manifest_signature.exists() or manifest_signature.is_symlink()
 if signed and not trust_key:
     raise SystemExit("An independently obtained --trust-key is required to verify this release")
 if not signed and (trust_key or not allow_unsigned):
-    raise SystemExit("The release manifest is unsigned. Use --allow-unsigned only for the compatibility dev lane")
+    raise SystemExit("The release manifest is unsigned. Use --allow-unsigned only for an expected checksum-backed build")
 if b"<!DOCTYPE" in installer or re.search(rb"@@[A-Z0-9_]+@@", installer):
     raise SystemExit("Manifest contains unsupported XML declarations or unexpanded placeholders")
 
@@ -113,8 +120,9 @@ for step in (steps[0], steps[2], steps[3]):
 asset = steps[1]
 if asset.get("Name") != f"/boot/config/plugins/impactguard/{archive_name}":
     raise SystemExit("Manifest payload cache is outside the plugin namespace")
-if asset.findtext("URL") != f"{base}/archive/{archive_name}":
-    raise SystemExit("Manifest payload URL does not match the dev channel and version")
+archive_url = f"{base}/archive/{archive_name}"
+if asset.findtext("URL") != archive_url:
+    raise SystemExit("Manifest payload URL does not match the intended channel and version")
 archive = output / "archive" / archive_name
 with archive.open("rb") as stream:
     digest = hashlib.file_digest(stream, "sha256").hexdigest()
@@ -133,12 +141,16 @@ if signed:
 elif archive_signature.exists() or archive_signature.is_symlink():
     raise SystemExit("Unsigned manifest unexpectedly has a signed archive sidecar")
 template = (root / "integrations/unraid7/impactguard.plg.in").read_bytes()
+notes = render_notes(root, version, required=channel == "main" and not signed, channel=None if signed else channel)
+package_label = b"ImpactGuard" if channel == "main" else b"ImpactGuard dev"
 expected_installer = (template.replace(b"@@VERSION@@", version.encode())
                       .replace(b"@@SHA256@@", digest.encode())
                       .replace(b' pluginURL="@@UPDATE_URL@@"', update_attribute)
+                      .replace(b"@@ARCHIVE_URL@@", archive_url.encode())
+                      .replace(b"@@PACKAGE_LABEL@@", package_label)
                       .replace(b"@@ARCHIVE_SIG@@", embedded_signature)
                       .replace(b"@@TRUST_MODE@@", b"signed" if signed else b"unsigned")
-                      .replace(b"@@RELEASE_NOTES@@", render_notes(root, version).encode()))
+                      .replace(b"@@RELEASE_NOTES@@", notes.encode()))
 if installer != expected_installer:
     raise SystemExit("Packaged manifest differs from the reviewed installer template")
 

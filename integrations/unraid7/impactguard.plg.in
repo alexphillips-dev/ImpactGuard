@@ -12,7 +12,7 @@ IFS='=' read -r key release < /etc/unraid-version
 release=${release#\"}
 release=${release%\"}
 if [[ $key != version || ! $release =~ ^7\.[234]\.[0-9]+$ || $release =~ ^7\.2\.[0-8]$ || $(uname -m) != x86_64 ]]; then
-    printf '%s\n' 'ImpactGuard dev requires x86-64 Unraid 7.2.9 or later in the 7.2, 7.3, or 7.4 series.' >&2
+    printf '%s\n' '@@PACKAGE_LABEL@@ requires x86-64 Unraid 7.2.9 or later in the 7.2, 7.3, or 7.4 series.' >&2
     exit 1
 fi
 web=/usr/local/emhttp/plugins/impactguard
@@ -31,7 +31,7 @@ fi
   </FILE>
 
   <FILE Name="/boot/config/plugins/impactguard/impactguard-@@VERSION@@-x86_64-1.txz">
-    <URL>https://raw.githubusercontent.com/alexphillips-dev/ImpactGuard/dev/archive/impactguard-@@VERSION@@-x86_64-1.txz</URL>
+    <URL>@@ARCHIVE_URL@@</URL>
     <SHA256>@@SHA256@@</SHA256>
   </FILE>
 

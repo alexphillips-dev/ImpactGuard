@@ -1,6 +1,16 @@
-# Build and verify the Unraid 7 development package
+# Build and verify the Unraid 7 package
 
-ImpactGuard ships an amd64 Linux Go binary plus a native WebGUI adapter. The dev branch package targets Unraid 7.2.9 and later stable releases in the 7.2, 7.3, and 7.4 series. Source review and disposable package tests establish the recorded compatibility evidence. Installation and browser behavior on a running Unraid system require an authorized tester.
+ImpactGuard ships an amd64 Linux Go binary plus a native WebGUI adapter. Stable and dev packages target Unraid 7.2.9 and later stable releases in the 7.2, 7.3, and 7.4 series. Source review and disposable package tests establish the recorded compatibility evidence. Installation and browser behavior on a running Unraid system require an authorized tester.
+
+## Publish a stable release
+
+1. Verify the remote `main` and `dev` tips and the full change range. Prepare the candidate from the reviewed `dev` commit. Resolve the next version with `bash scripts/build-unraid.sh --stable --output "$work" --dry-run` in an empty staging directory. Write `docs/releases/<version>.md` with the title `# ImpactGuard <version> stable release` and add its top-level entry to `CHANGELOG.md`.
+2. Run the functional, browser, native and isolated installer tests. Build with `bash scripts/build-unraid.sh --stable --output "$work"`. This regenerates the manifest, archive and checksum for the `main` channel. Verify those staged bytes with `bash scripts/test-unraid-package.sh --channel main --allow-unsigned --scan-vulnerabilities "$work"`.
+3. Commit the verified files and qualify the exact candidate in the repository's **core checks** workflow using a `release/` branch. The stable job verifies the committed manifest and payload, rebuilds the packaged binary independently, and scans both source and binary. Fast-forward `main` to the qualified commit when CI passes.
+4. Verify `bash scripts/verify-dev-publication.sh --channel main --allow-unsigned`, then publish the GitHub release at tag `v<version>` with the curated notes, `impactguard.plg`, versioned archive and checksum. Verify the public release assets and tag against the qualified checkout.
+5. Synchronize `main` into `dev` while retaining the dev updater manifest and validating its payload. Fetch both channels and verify local and remote alignment. Update release documentation and the wiki to point to the stable installer.
+
+For a standard stable installation, open **Plugins → Install Plugin** and use the [stable manifest](https://raw.githubusercontent.com/alexphillips-dev/ImpactGuard/main/impactguard.plg). **Check for Updates** follows the installed manifest's channel. Install the stable URL to switch from an older dev build. Stock Unraid rejects ordinary installs of the same or an older version.
 
 ## Publish a dev preview
 
@@ -33,7 +43,7 @@ Run from the `dev` branch in GNU/Linux or WSL with Go, GNU tar, xz, Python 3.11 
    git rev-list --left-right --count HEAD...origin/dev
    ```
 
-The `--dev` option builds the checksum-backed preview used by the stock Unraid updater. Use `--unsigned --output /path/to/disposable-directory` with an explicit `--version` for a local compatibility fixture. A checksum-backed build cannot replace signed output, and a host with an enrolled release key requires a signed package. The builder and verifier use pinned Go 1.26.12. The verifier's `--scan-vulnerabilities` option scans the command's source and the exact extracted executable after byte verification.
+The `--dev` and `--stable` options build checksum-backed packages for the stock Unraid updater. Use `--unsigned --output /path/to/disposable-directory` with an explicit `--version` for a local compatibility fixture. A checksum-backed build cannot replace signed output, and a host with an enrolled release key requires a signed package. The builder and verifier use pinned Go 1.26.12. The verifier's `--scan-vulnerabilities` option scans the command's source and the exact extracted executable after byte verification.
 
 The package publishes the native pages and PHP bridge to `/usr/local/emhttp/plugins/impactguard/` and the browser CSS, JavaScript, and navigation SVG to the package-version directory under `assets/`. The Go executable, browser document, version marker, and license are installed under `/usr/local/libexec/impactguard/`. Graph snapshots remain outside the WebGUI document root. The package starts a local inventory watcher with no listening socket.
 

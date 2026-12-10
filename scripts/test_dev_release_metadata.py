@@ -4,7 +4,7 @@ import tempfile
 import unittest
 import xml.etree.ElementTree as xml
 
-from dev_release_metadata import DEV_URL, next_version, render_notes, require_dev_destination
+from dev_release_metadata import DEV_URL, RAW_BASE, next_version, render_notes, require_stock_destination
 
 
 class DevReleaseMetadata(unittest.TestCase):
@@ -24,9 +24,9 @@ class DevReleaseMetadata(unittest.TestCase):
     def artifact(self, version):
         (self.root / "archive" / f"impactguard-{version}-x86_64-1.txz").touch()
 
-    def note(self, version, body, changelog=False):
+    def note(self, version, body, changelog=False, label="dev preview"):
         relative = f"docs/releases/{version}.md"
-        (self.root / relative).write_text(f"# ImpactGuard {version} dev preview\n\n{body}\n", encoding="utf-8")
+        (self.root / relative).write_text(f"# ImpactGuard {version} {label}\n\n{body}\n", encoding="utf-8")
         if changelog:
             (self.root / "CHANGELOG.md").write_text(
                 f"# Changelog\n\n## {version} — Dev changes\n\n[Release notes]({relative})\n", encoding="utf-8"
@@ -46,16 +46,36 @@ class DevReleaseMetadata(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "99 releases"):
             next_version(self.root, self.root, dt.date(2026, 12, 8))
         with self.assertRaisesRegex(ValueError, "must be greater"):
-            require_dev_destination(self.root, self.root, "2026.12.08.98")
+            require_stock_destination(self.root, self.root, "2026.12.08.98", "dev")
 
     def test_stock_dev_cannot_overwrite_signed_destination(self):
         self.manifest("2026.12.08.39", update_url=None)
-        with self.assertRaisesRegex(ValueError, "signed manifest"):
-            require_dev_destination(self.root, self.root, "2026.12.08.40")
+        with self.assertRaisesRegex(ValueError, "independently signed"):
+            require_stock_destination(self.root, self.root, "2026.12.08.40", "dev")
         self.manifest("2026.12.08.39")
         (self.root / "impactguard.plg.sig").touch()
-        with self.assertRaisesRegex(ValueError, "signed manifest"):
-            require_dev_destination(self.root, self.root, "2026.12.08.40")
+        with self.assertRaisesRegex(ValueError, "independently signed"):
+            require_stock_destination(self.root, self.root, "2026.12.08.40", "dev")
+
+    def test_stock_channels_cannot_replace_each_other(self):
+        self.manifest("2026.12.08.39")
+        with self.assertRaisesRegex(ValueError, "different-channel"):
+            require_stock_destination(self.root, self.root, "2026.12.08.40", "main")
+        self.manifest("2026.12.08.39", f"{RAW_BASE}/main/impactguard.plg")
+        with self.assertRaisesRegex(ValueError, "different-channel"):
+            require_stock_destination(self.root, self.root, "2026.12.08.40", "dev")
+        require_stock_destination(self.root, self.root, "2026.12.08.40", "main")
+
+    def test_stable_notes_share_history_and_require_correct_channel(self):
+        self.artifact("2026.12.08.39")
+        self.note("2026.12.08.39", "- Dev changes.")
+        version = "2026.12.08.40"
+        self.note(version, "- First stable release.", changelog=True, label="stable release")
+        text = render_notes(self.root, version, True, "main")
+        self.assertIn(f"### {version}\n- First stable release.", text)
+        self.assertIn("### 2026.12.08.39\n- Dev changes.", text)
+        with self.assertRaisesRegex(ValueError, "title or body"):
+            render_notes(self.root, version, True, "dev")
 
     def test_curated_markdown_survives_xml_with_latest_first_archive_history(self):
         older = "2026.12.08.38"
