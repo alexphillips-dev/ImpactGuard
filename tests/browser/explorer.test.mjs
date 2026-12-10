@@ -32,8 +32,8 @@ const paths = [
   '/usr/bin/google-chrome', '/usr/bin/chromium', '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
 ].filter(Boolean);
 
-async function until(probe, text) {
-  const deadline = Date.now() + 7000;
+async function until(probe, text, timeout = 7000) {
+  const deadline = Date.now() + timeout;
   let failure;
   while (Date.now() < deadline) {
     try {
@@ -63,9 +63,12 @@ async function launchBrowser(t) {
     '--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`,
     '--no-first-run', '--no-default-browser-check', '--disable-default-apps',
     '--disable-background-networking', '--disable-component-update', '--disable-sync',
-  ], {stdio: 'ignore', windowsHide: true});
-  browser.on('error', () => {});
-  const exited = once(browser, 'exit');
+    ...(process.platform === 'linux' ? ['--disable-dev-shm-usage'] : []),
+  ], {stdio: ['ignore', 'ignore', 'pipe'], windowsHide: true});
+  let browserError;
+  let browserStderr = '';
+  browser.stderr.setEncoding('utf8').on('data', data => { browserStderr = (browserStderr + data).slice(-4000); });
+  const exited = once(browser, 'exit').catch(error => { browserError = error; });
   let socket;
   const pending = new Map();
   const runtimeErrors = [];
@@ -92,7 +95,9 @@ async function launchBrowser(t) {
     const data = await readFile(join(profile, 'DevToolsActivePort'), 'utf8');
     const targets = await fetch(`http://127.0.0.1:${data.split('\n')[0]}/json/list`).then(response => response.json());
     return targets.find(target => target.type === 'page')?.webSocketDebuggerUrl;
-  }, 'Chromium DevTools endpoint never became ready');
+  }, 'Chromium DevTools endpoint never became ready', 15_000).catch(error => {
+    throw new Error(`${error.message}. Browser output: ${browserStderr.trim() || '(empty)'}`, {cause: browserError ?? error});
+  });
   socket = new WebSocket(devtools);
   await once(socket, 'open');
   socket.addEventListener('message', ({data}) => {
@@ -1227,10 +1232,29 @@ test('PDF downloads preserve the filtered map and failed-disk preview, including
     return {text: pages.join(' '), pages, drawn: recorded.pages, syntax, searchable};
   }
 
+  function drawnEvidenceRows(report, relationship) {
+    return report.drawn.flatMap(page => {
+      const header = page.find(run => run.text === 'Relationship' && page.some(evidence =>
+        evidence.text === 'Evidence' && evidence.y === run.y && evidence.x > run.x));
+      if (!header) return [];
+      const columns = page.filter(run => run.y === header.y && run.x > header.x).sort((a, b) => a.x - b.x);
+      const starts = page.filter(run => run.x === header.x && run.y > header.y && /^E\d+ · /.test(run.text));
+      return starts.flatMap((start, index) => {
+        if (!relationship.test(start.text)) return [];
+        const end = starts[index + 1]?.y ?? Infinity;
+        return [columns.map(column => {
+          const lines = page.filter(run => run.x === column.x && run.y >= start.y && run.y < end);
+          // Text can wrap differently with each system font. The first baseline must still align.
+          return lines[0]?.y === start.y ? lines.map(run => run.text).join(' ') : '';
+        })];
+      });
+    });
+  }
+
   function assertEvidenceRow(report, relationship, evidence, timing) {
-    assert.ok(report.drawn.some(page => page.some(entry => entry.text.includes(evidence)
-      && page.some(left => left.x < entry.x && left.y === entry.y && relationship.test(left.text))
-      && page.some(right => right.x > entry.x && right.y === entry.y && right.text === timing))),
+    const withoutSpaces = text => text.replace(/\s+/gu, '');
+    assert.ok(drawnEvidenceRows(report, relationship).some(([detail, observed]) =>
+      withoutSpaces(detail).includes(withoutSpaces(evidence)) && withoutSpaces(observed) === withoutSpaces(timing)),
     `Missing an aligned relationship, evidence and observation time for ${evidence}`);
   }
 
@@ -1266,8 +1290,8 @@ test('PDF downloads preserve the filtered map and failed-disk preview, including
     [${JSON.stringify(capture)}, ${JSON.stringify(earlierCapture)}].map(time => module.dateText(time)))`);
   assertEvidenceRow(diagram, /^E\d+ · Résumé fixture 東京/, 'private-credential-fixture', firstTime);
   assertEvidenceRow(diagram, /^E\d+ · Résumé fixture 東京/, 'Secondary observation', secondTime);
-  assert.ok(diagram.drawn.some(page => page.some(entry => /^E\d+ · icon-fixture → Example pool/.test(entry.text)
-    && page.some(right => right.x > entry.x && right.y === entry.y && right.text === 'Back to diagram'))));
+  assert.ok(drawnEvidenceRows(diagram, /^E\d+ · icon-fixture → Example pool/)
+    .some(([detail, observed, link]) => !detail && !observed && link === 'Back to diagram'));
   assert.match(diagram.text, /Synthetic note/);
   assert.doesNotMatch(diagram.text, /fixture-closed-evidence/);
   assert.match(diagram.pages[0], /Dependency Map.*Example pool.*Captured at/);
