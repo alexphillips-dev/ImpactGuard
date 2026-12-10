@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Installation and updates
+    url: https://github.com/alexphillips-dev/ImpactGuard/wiki/Installation-and-Updates
+    about: Find the stable and dev installers and instructions for updating or switching channels.
+  - name: Troubleshooting guide
+    url: https://github.com/alexphillips-dev/ImpactGuard/wiki/Troubleshooting
+    about: Check common refresh, coverage, storage, and WebGUI issues before filing a report.
+  - name: Report a security vulnerability privately
+    url: https://github.com/alexphillips-dev/ImpactGuard/security/advisories/new
+    about: Send a confidential report to the maintainers through GitHub Security Advisories.
