@@ -10,7 +10,7 @@ ImpactGuard ships an amd64 Linux Go binary plus a native WebGUI adapter. Stable 
 4. Verify `bash scripts/verify-dev-publication.sh --channel main --allow-unsigned`, then publish the GitHub release at tag `v<version>` with the curated notes, `impactguard.plg`, versioned archive and checksum. Verify the public release assets and tag against the qualified checkout.
 5. Synchronize `main` into `dev` while retaining the dev updater manifest and validating its payload. Fetch both channels and verify local and remote alignment. Update release documentation and the wiki to point to the stable installer.
 
-For a standard stable installation, open **Plugins → Install Plugin** and use the [stable manifest](https://raw.githubusercontent.com/alexphillips-dev/ImpactGuard/main/impactguard.plg). **Check for Updates** follows the installed manifest's channel. Install the stable URL to switch from an older dev build. Stock Unraid rejects ordinary installs of the same or an older version.
+For the public installers and channel switching instructions, see [Installation, update, and removal](#installation-update-and-removal).
 
 ## Publish a dev preview
 
@@ -60,7 +60,12 @@ In addition to the manifest, archive, and checksum, a signed build writes `impac
 
 ## Installation, update, and removal
 
-In the stock WebGUI, open **Plugins → Install Plugin** and paste the dev manifest URL. A server on this dev preview can then use **Plugins → Check for Updates** to pick up the next version and view its release notes. [ImpactGuard dev manifest](https://raw.githubusercontent.com/alexphillips-dev/ImpactGuard/dev/impactguard.plg)
+In the stock WebGUI, open **Plugins → Install Plugin** and choose a channel.
+
+- **Stable** is recommended for regular use and follows `main`. [Stable manifest](https://raw.githubusercontent.com/alexphillips-dev/ImpactGuard/main/impactguard.plg)
+- **Dev** provides preview builds from `dev`. [Dev manifest](https://raw.githubusercontent.com/alexphillips-dev/ImpactGuard/dev/impactguard.plg)
+
+**Plugins → Check for Updates** follows the installed manifest’s channel. To switch channels, install the target URL if its version is newer than the installed version. Stock Unraid rejects ordinary installs of the same or an older version. [Channel switching instructions](https://github.com/alexphillips-dev/ImpactGuard/wiki/Installation-and-Updates#switch-channels)
 
 After installing ImpactGuard, open it from Unraid’s main navigation to run one read-only local capture. Use Refresh for another capture while the page is open. The earlier `/Settings/ImpactGuard` bookmark links to `/ImpactGuard`. Capture results and diagnostics stay under `/run/impactguard` until reboot.
 

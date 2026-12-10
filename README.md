@@ -13,16 +13,29 @@ ImpactGuard is a read-only Unraid plugin for tracing dependencies and previewing
 
 ## Install ImpactGuard
 
-1. In Unraid, open **Plugins → Install Plugin** and paste this manifest URL.
+ImpactGuard supports x86-64 Unraid 7.2.9 and later stable releases in the 7.2, 7.3, and 7.4 series. Open **Plugins → Install Plugin** and paste the URL for the channel you want.
 
-   ```text
-   https://raw.githubusercontent.com/alexphillips-dev/ImpactGuard/main/impactguard.plg
-   ```
+### Stable release · `main`
 
-2. Open **ImpactGuard** in the top navigation. The first inventory capture runs automatically.
-3. Select a component to explore its dependencies, or open **Planner** to simulate a change.
+Recommended for regular use. [Stable installer](https://raw.githubusercontent.com/alexphillips-dev/ImpactGuard/main/impactguard.plg) · [Latest release notes](https://github.com/alexphillips-dev/ImpactGuard/releases/latest)
 
-The package targets x86-64 Unraid 7.2.9 and later releases in the 7.2, 7.3, and 7.4 series. Use **Plugins → Check for Updates** to update the installed channel. To move from an older dev version to stable, install the stable URL above. [Installation and channel switching](https://github.com/alexphillips-dev/ImpactGuard/wiki/Installation-and-Updates) · [Dev preview installer](https://raw.githubusercontent.com/alexphillips-dev/ImpactGuard/dev/impactguard.plg)
+```text
+https://raw.githubusercontent.com/alexphillips-dev/ImpactGuard/main/impactguard.plg
+```
+
+### Dev preview · `dev`
+
+Use this channel to test changes before they reach stable. [Dev installer](https://raw.githubusercontent.com/alexphillips-dev/ImpactGuard/dev/impactguard.plg) · [Dev changelog](https://github.com/alexphillips-dev/ImpactGuard/blob/dev/CHANGELOG.md)
+
+```text
+https://raw.githubusercontent.com/alexphillips-dev/ImpactGuard/dev/impactguard.plg
+```
+
+### After installation
+
+Open **ImpactGuard** in the top navigation to start your first inventory capture. Select a component to explore its dependencies or open **Planner** to simulate a change.
+
+**Plugins → Check for Updates** follows the installed channel. To switch channels, install the target channel’s URL when its version is newer than the installed build. [Installation and channel switching](https://github.com/alexphillips-dev/ImpactGuard/wiki/Installation-and-Updates)
 
 ## What you can do
 
@@ -61,7 +74,7 @@ Screenshots will be added here.
 
 ## Support and development
 
-Report bugs or request features in [GitHub Issues](https://github.com/alexphillips-dev/ImpactGuard/issues). For troubleshooting, attach the sanitized JSON from **Diagnostics**. [Diagnostics guide](docs/testing/DIAGNOSTICS.md)
+Use the issue chooser to report a bug or request a feature. For troubleshooting, you can attach the sanitized JSON from **Diagnostics**. [Open an issue](https://github.com/alexphillips-dev/ImpactGuard/issues/new/choose) · [Diagnostics guide](docs/testing/DIAGNOSTICS.md)
 
 Find workflows, troubleshooting steps, and worked examples in the [ImpactGuard wiki](https://github.com/alexphillips-dev/ImpactGuard/wiki).
 
