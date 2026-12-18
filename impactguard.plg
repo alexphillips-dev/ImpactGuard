@@ -1,33 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<PLUGIN name="impactguard" author="alexphillips-dev" version="2026.12.18.02" launch="ImpactGuard" icon="impactguard.png" min="7.2.9" pluginURL="https://raw.githubusercontent.com/alexphillips-dev/ImpactGuard/main/impactguard.plg" support="https://github.com/alexphillips-dev/ImpactGuard">
+<PLUGIN name="impactguard" author="alexphillips-dev" version="2026.12.18.01" launch="ImpactGuard" icon="impactguard.png" min="7.2.9" pluginURL="https://raw.githubusercontent.com/alexphillips-dev/ImpactGuard/dev/impactguard.plg" support="https://github.com/alexphillips-dev/ImpactGuard">
   <CHANGES>
-### 2026.12.18.02
-## Dependency Map and inventory reads
-
-Fix a cause of **Snapshot unavailable** when capture succeeds but the map never loads. The analysis worker can now start even when a parent installation directory is accessible only to root. It still runs without root privileges, and shared directory and snapshot permissions stay unchanged. [Issue #1](https://github.com/alexphillips-dev/ImpactGuard/issues/1)
-
-## Installation and diagnostics
-
-- Installation and upgrades check the executable path and run an unprivileged health check before starting the inventory watcher. A failed check triggers the existing rollback process. The check works without a saved snapshot.
-- When the Diagnostics worker fails, the tab can show a failure code and include it in the browser-only support file. The code helps distinguish permission errors, startup failures, timeouts and unexpected exits without disclosing host paths or process output.
-- New automated checks exercise the packaged worker and PHP bridge, restricted directory access, rollback, and recovery after a worker failure.
-
-## Documentation and support
-
-The installation guide separates stable and dev updates and explains channel switching. New GitHub forms cover bugs, inventory and impact results, installation and removal, and feature requests. Use the [private reporting link](https://github.com/alexphillips-dev/ImpactGuard/security/advisories/new) for security concerns.
-
-## Update and verify
-
-On the stable channel, open **Plugins → Check for Updates** and update ImpactGuard. For a new installation, paste this URL into **Plugins → Install Plugin** on x86-64 Unraid 7.2.9 or later in the supported 7.2, 7.3 and 7.4 series.
-
-```text
-https://raw.githubusercontent.com/alexphillips-dev/ImpactGuard/main/impactguard.plg
-```
-
-Confirm **2026.12.18.02**, hard-refresh the WebGUI and open **ImpactGuard → Dependency Map**. Refresh inventory and check that the map and component list load. If the problem persists, open **Diagnostics** and share the failure code or sanitized support file.
-
-The restricted-directory failure was reproduced and tested in isolated Linux fixtures. Confirmation on the reporting Unraid 7.4.1 server is pending.
-
 ### 2026.12.18.01
 - Restore the Dependency Map and other inventory reads when the analysis worker cannot traverse a private installation directory.
 - Check that the unprivileged worker starts before activating the inventory watcher. Existing snapshots and shared directory permissions stay unchanged.
@@ -73,6 +46,23 @@ ImpactGuard reads host metadata and keeps captures in private, boot-local storag
 - Keep the Dashboard heading visible with Aurora active. ImpactGuard hides Aurora's duplicate heading only on the ImpactGuard tab.
 
 In Unraid, use **Plugins → Check for Updates**, update ImpactGuard, and hard-refresh the WebGUI. Open **Dashboard** to check the heading and the ImpactGuard inventory tile, then switch to **ImpactGuard** to check the tab heading.
+
+### 2026.12.09.20
+- Open **History** to compare saved captures from the current boot. The workspace automatically compares the latest pair, shows before-and-after evidence, and links available components to the Dependency Map and Planner.
+- Open **Findings** to review confirmed missing paths used by running workloads and missing configured Docker networks. Findings group affected workloads and distinguish limited coverage from a clear result.
+- Both tabs use the current theme. The sanitized support file records workspace activity using fixed categories, without including local finding details.
+
+In Unraid, use **Plugins → Check for Updates**, update ImpactGuard, and hard-refresh the WebGUI. Use two saved captures to review History. Findings update with the current capture and its evidence.
+
+### 2026.12.09.19
+- Preserve the last complete disk inventory when a live array mount contradicts the disk list. Verify encrypted EXT4 through supported mapper evidence and recheck Docker storage when its active root is remounted.
+- Evaluate confirmed missing Docker networks and occupied host ports when Planner simulates a restart. Account for earlier starts, stops, and removals. Keep explicit pool outages and unrelated Docker blockers visible when storage evidence expires.
+- Keep VM History comparisons tied to definitions that were actually read. Qualify disk preflight findings when the VM assignment is stale.
+- Share the current storage evidence status between Planner and the Dependency Map. Expire sanitized Diagnostics when a supporting source observation ages out.
+- Reconcile exact Docker network IDs from current active endpoints when network listing fails. Match Caddy’s Docker DNS names regardless of capitalization or a final dot.
+- Recover a running watcher on the first verified reinstall when its stop wrapper is missing. Reject malformed Unicode graph escapes and keep maximum-size graph exports within the import limit.
+
+In Unraid, use **Plugins → Check for Updates**, update ImpactGuard, and hard-refresh the WebGUI after installation. The development checks use synthetic data, Chromium, and an isolated Unraid 7.4.1 lifecycle. Live storage and workload behavior depends on the host’s settings and current evidence.
   </CHANGES>
 
   <FILE Run="/bin/bash">
@@ -83,7 +73,7 @@ IFS='=' read -r key release < /etc/unraid-version
 release=${release#\"}
 release=${release%\"}
 if [[ $key != version || ! $release =~ ^7\.[234]\.[0-9]+$ || $release =~ ^7\.2\.[0-8]$ || $(uname -m) != x86_64 ]]; then
-    printf '%s\n' 'ImpactGuard requires x86-64 Unraid 7.2.9 or later in the 7.2, 7.3, or 7.4 series.' >&2
+    printf '%s\n' 'ImpactGuard dev requires x86-64 Unraid 7.2.9 or later in the 7.2, 7.3, or 7.4 series.' >&2
     exit 1
 fi
 web=/usr/local/emhttp/plugins/impactguard
@@ -93,7 +83,7 @@ for path in /boot/config/plugins/impactguard /usr/local/libexec/impactguard "$we
         exit 1
     fi
 done
-archive=/boot/config/plugins/impactguard/impactguard-2026.12.18.02-x86_64-1.txz
+archive=/boot/config/plugins/impactguard/impactguard-2026.12.18.01-x86_64-1.txz
 if [[ -L $archive || ( -e $archive && ! -f $archive ) ]]; then
     printf '%s\n' 'ImpactGuard archive cache path is not an ordinary file.' >&2
     exit 1
@@ -101,9 +91,9 @@ fi
     ]]></INLINE>
   </FILE>
 
-  <FILE Name="/boot/config/plugins/impactguard/impactguard-2026.12.18.02-x86_64-1.txz">
-    <URL>https://raw.githubusercontent.com/alexphillips-dev/ImpactGuard/main/archive/impactguard-2026.12.18.02-x86_64-1.txz</URL>
-    <SHA256>4febe85cbc4263aa738568f25ece97f79e93ecc2274380c3cd313800a00cfd6f</SHA256>
+  <FILE Name="/boot/config/plugins/impactguard/impactguard-2026.12.18.01-x86_64-1.txz">
+    <URL>https://raw.githubusercontent.com/alexphillips-dev/ImpactGuard/dev/archive/impactguard-2026.12.18.01-x86_64-1.txz</URL>
+    <SHA256>0a509ede1f36471778f3f209d901b8ee66e3f0e5fa50f67a30d74941fb50f9e4</SHA256>
   </FILE>
 
   <FILE Run="/bin/bash">
@@ -115,9 +105,9 @@ unset ROOT
 umask 077
 cache=/boot/config/plugins/impactguard
 runtime=/run/impactguard
-package=impactguard-2026.12.18.02-x86_64-1
+package=impactguard-2026.12.18.01-x86_64-1
 archive=$cache/$package.txz
-expected=4febe85cbc4263aa738568f25ece97f79e93ecc2274380c3cd313800a00cfd6f
+expected=0a509ede1f36471778f3f209d901b8ee66e3f0e5fa50f67a30d74941fb50f9e4
 trust_mode=unsigned
 release_signature=''
 release_key=$cache/release-trust.pem
@@ -405,7 +395,7 @@ set -euo pipefail
 export PATH=/usr/bin:/usr/sbin:/bin:/sbin
 unset ROOT
 umask 077
-package=impactguard-2026.12.18.02-x86_64-1
+package=impactguard-2026.12.18.01-x86_64-1
 cache=/boot/config/plugins/impactguard
 runtime=/run/impactguard
 record=/var/lib/pkgtools/packages/$package
