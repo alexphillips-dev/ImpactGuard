@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026.12.18.02 — Restore inventory reads and report worker failures
+
+The Dependency Map can load through a restricted installation path. The installer checks worker startup, and Diagnostics can identify a failed worker in a browser-only support file. This release also includes updated installation guidance and issue forms. See the [release notes](docs/releases/2026.12.18.02.md).
+
 ## 2026.12.18.01 — Restore analysis reads under private directories
 
 The Dependency Map can load when a parent installation directory is restricted. Installation now checks worker startup, and Diagnostics can report a sanitized failure code. See the [release notes](docs/releases/2026.12.18.01.md).
