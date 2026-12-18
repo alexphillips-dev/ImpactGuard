@@ -47,6 +47,14 @@ The `--dev` and `--stable` options build checksum-backed packages for the stock 
 
 The package publishes the native pages and PHP bridge to `/usr/local/emhttp/plugins/impactguard/` and the browser CSS, JavaScript, and navigation SVG to the package-version directory under `assets/`. The Go executable, browser document, version marker, and license are installed under `/usr/local/libexec/impactguard/`. Graph snapshots remain outside the WebGUI document root. The package starts a local inventory watcher with no listening socket.
 
+### Analysis worker activation
+
+Before starting the watcher, the installer checks that the executable is a regular, single-link `root:root` file with mode `0755` and that its parent directories are root-owned, ordinary directories without group or other write access. The installer leaves shared directory permissions unchanged. It runs `web-worker-check` with an empty health request. A failed probe triggers the existing activation failure and rollback handling.
+
+Linux starts the analysis child through `/proc/self/exe`, so a private parent directory does not prevent re-execution. The child verifies UID and GID 65534 and an empty supplementary group list before processing the input. The installer probe uses the same launcher without opening the current inventory. It depends on working procfs and permission to execute the binary as the child.
+
+After verifying a test package, run `sudo bash scripts/test-unraid-web-worker.sh /path/to/package` on an isolated Linux test machine with mount namespaces. The test mounts private temporary filesystems over the installation and runtime locations in its own namespace. It exercises a private parent directory, denied execution, recovery and a malformed snapshot.
+
 ## Build an independently signed release
 
 Signed builds require OpenSSL 3 and a local Ed25519 private key available only to the signer. Use a dedicated output directory for a signed candidate when the worktree serves the stock dev preview.

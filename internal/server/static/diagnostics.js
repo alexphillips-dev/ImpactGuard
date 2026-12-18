@@ -23,6 +23,10 @@ const coverageStates = ['complete', 'partial', 'unavailable', 'demo', 'unknown']
 const completeness = ['complete', 'partial', 'unknown'];
 const operations = ['graph', 'status', 'impact', 'planner', 'planner-recheck', 'refresh', 'diagnostics', 'history', 'compare'];
 const operationOutcomes = ['ok', 'warning', 'http_error', 'network_error', 'invalid_response', 'aborted', 'timed_out', 'snapshot_changed'];
+const workerFailures = [
+  'worker_permission_denied', 'worker_executable_missing', 'worker_privilege_failed', 'worker_timeout',
+  'worker_terminated', 'worker_exit_failed', 'worker_start_failed', 'worker_io_failed',
+];
 const scenarios = ['failure', 'remove', 'update', 'migration', 'path_change', 'network_change'];
 
 const inventoryFields = {
@@ -389,6 +393,7 @@ export function createDiagnostics(root, request, refreshEvidence, storageEvidenc
   const recentOperations = [];
   const detail = createBrowserDiagnostics(root);
   let server = null;
+  let workerFailure;
   let localCoverage = null;
   let activeScenario = null;
   let lastScenario = null;
@@ -426,6 +431,7 @@ export function createDiagnostics(root, request, refreshEvidence, storageEvidenc
   function serializedBundle() {
     const compatibleServer = serverForExport();
     const checks = supportChecks(compatibleServer);
+    if (workerFailure) checks.push(workerFailure);
     if (storageEvidencePending() && !checks.includes('storage_revalidation_pending')) checks.push('storage_revalidation_pending');
     return JSON.stringify({
       schema_version: '2.0',
@@ -564,8 +570,12 @@ export function createDiagnostics(root, request, refreshEvidence, storageEvidenc
     const requestedAt = Date.now();
     const signal = AbortSignal.timeout(10_000);
     try {
-      const value = await request(signal).catch(() => undefined);
+      let failure;
+      const value = await request(signal).catch(error => {
+        if (error?.status === 503 && workerFailures.includes(error.code)) failure = error.code;
+      });
       if (needsReload) return;
+      workerFailure = failure;
       const workspace = asRecord(value?.support) ? value : null;
       server = projectDiagnosticSummary(workspace?.support ?? value);
       if (value !== undefined && !server) {
@@ -601,6 +611,7 @@ export function createDiagnostics(root, request, refreshEvidence, storageEvidenc
         status.textContent = server
           ? t('The support file is ready to preview or download.')
           : t('Server diagnostics are unavailable. You can still download the browser diagnostics.');
+        if (workerFailure) status.textContent += ` (${workerFailure})`;
         render();
         if (downloadPending) {
           downloadPending = false;

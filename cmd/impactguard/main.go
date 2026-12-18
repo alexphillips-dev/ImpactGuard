@@ -57,6 +57,10 @@ func run(args []string) error {
 		return hostActivity(args[1:])
 	case "web-api":
 		return webWorker(args[1:])
+	case "web-worker-check":
+		return webWorkerCheck(args[1:])
+	case "web-query-worker":
+		return nativeWebQuery(args[1:])
 	case "web-query":
 		return runWebQuery(args[1:], os.Stdin, os.Stdout)
 	case "serve":

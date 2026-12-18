@@ -2,6 +2,23 @@
 
 Reproduce the problem, then open **Diagnostics** in the same WebGUI page. Use **Reload diagnostics** to update the host summary if the tab was already open. **Preview support file** shows the JSON, filename, and size. **Download sanitized JSON** saves the displayed file locally. When the diagnostics endpoint cannot be reached, the panel offers a browser-only bundle that still includes the failed request categories and the page's recent workflow.
 
+## Analysis worker failures
+
+If inventory capture succeeds but the map stays unavailable, open **Diagnostics**. When the native analysis process fails during that request, its code appears in the status and in the browser-only download under `checks`. **Reload diagnostics** checks again. A successful retry clears the code.
+
+| Code | Meaning |
+| --- | --- |
+| `worker_permission_denied` | Linux denied access during worker launch. |
+| `worker_executable_missing` | The executable reference was unavailable at launch. |
+| `worker_privilege_failed` | Linux rejected a privileged launch operation. The exact step is unknown. |
+| `worker_start_failed` | Another launch error occurred. |
+| `worker_timeout` | The worker exceeded its deadline. |
+| `worker_terminated` | A signal terminated the worker. |
+| `worker_exit_failed` | The worker exited unsuccessfully. |
+| `worker_io_failed` | The parent could not complete the worker data exchange. |
+
+The code describes this Diagnostics request. Other reads can fail independently. The parent omits raw errors, process output and local paths. Share the code and plugin version with support. Keep the snapshot and runtime directory private.
+
 ## What the download contains
 
 | Field | Support data |

@@ -259,9 +259,14 @@ class ActivationTest(unittest.TestCase):
         (self.records / package_name(prior_version)).touch()
         library = self.root / "library"
         library.mkdir()
+        library.chmod(0o755)
         self.binary = library / "impactguard"
-        self.binary.write_text("synthetic executable")
-        self.binary.chmod(0o700)
+        self.binary.write_text('#!/bin/bash\nset -eu\n[[ "$#" == 1 && "$1" == web-worker-check ]]\n'
+                               '[[ ! -e /proc/self/fd/8 && ! -e /proc/self/fd/9 ]]\n'
+                               'if flock -n "$IG_CAPTURE_LOCK" true; then exit 2; fi\n'
+                               'printf "probe\\n" >> "$IG_FIXTURE_LOG"\n'
+                               '[[ "$IG_FAIL_PROBE" != 1 ]]\n')
+        self.binary.chmod(0o755)
         web = self.root / "web"
         web.mkdir()
         self.page = web / "ImpactGuard.page"
@@ -305,7 +310,7 @@ class ActivationTest(unittest.TestCase):
         return private
 
     def run_activation(self, fail_stop=False, fail_install=False, fail_start=False, signature=None,
-                       tamper_cache=False, force_legacy=False):
+                       tamper_cache=False, force_legacy=False, fail_probe=False):
         script = (activation.replace("@@VERSION@@", version)
                   .replace("@@SHA256@@", hashlib.sha256(self.current_fixture).hexdigest())
                   .replace("@@TRUST_MODE@@", "unsigned" if signature is None else "signed")
@@ -319,12 +324,15 @@ class ActivationTest(unittest.TestCase):
                   .replace("/usr/local/emhttp/plugins/impactguard/ImpactGuard.page", shlex.quote(str(self.page)))
                   .replace("/usr/local/libexec/impactguard/impactguard", shlex.quote(str(self.binary)))
                   .replace("/sbin/upgradepkg", shlex.quote(str(self.upgrade)))
-                  .replace("/sbin/removepkg", "false")
+                  .replace("/sbin/removepkg", 'printf "remove %s\\n" >> "$IG_FIXTURE_LOG"')
+                  .replace("while [[ -n $directory ]]", 'while [[ $directory == "$IG_FIXTURE_ROOT"* ]]')
+                  .replace("0:0:755:1", f"{os.geteuid()}:{os.getegid()}:755:1")
                   .replace("0:0:700", f"{os.geteuid()}:{os.getegid()}:700")
                   .replace("0:600:0", f"{os.geteuid()}:600:0")
                   .replace("flock -x -w 5 9", "flock -x -w 0.1 9"))
         return subprocess.run(["bash"], input=script, text=True, capture_output=True, env={
             **os.environ, "IG_FIXTURE_LOG": str(self.log), "IG_CURRENT": str(self.current),
+            "IG_FIXTURE_ROOT": str(self.root), "IG_FAIL_PROBE": str(int(fail_probe)),
             "IG_FAIL_STOP": str(int(fail_stop)), "IG_FAIL_INSTALL": str(int(fail_install)),
             "IG_FAIL_START": str(int(fail_start)), "IG_ACTIVE": str(self.active),
             "IG_CAPTURE_LOCK": str(self.lock),
@@ -332,11 +340,65 @@ class ActivationTest(unittest.TestCase):
             "IG_LEGACY": str(self.legacy), "IG_FORCE_LEGACY": str(int(force_legacy)),
         })
 
+    def prepare_fresh_install(self):
+        (self.records / package_name(prior_version)).unlink()
+        self.legacy.unlink()
+        self.previous.unlink()
+        self.previous.with_suffix(".txz.sha256").unlink()
+        self.active.unlink()
+        commands = []
+        for target in (self.binary, self.watch, self.page):
+            source = target.rename(self.root / target.name)
+            commands.append(f'mv -- {shlex.quote(str(source))} {shlex.quote(str(target))}\n')
+        commands.append(f'touch {shlex.quote(str(self.records / package_name(version)))}\n')
+        self.upgrade.write_text(self.upgrade.read_text() + "".join(commands))
+
+    def test_fresh_install_probes_worker_before_watcher(self):
+        self.prepare_fresh_install()
+        result = self.run_activation()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.log.read_text().splitlines(), [self.current.name, "probe", "start"])
+        self.assertEqual(self.root.stat().st_mode & 0o777, 0o700)
+
+    def test_failed_fresh_probe_removes_candidate_without_starting_watcher(self):
+        self.prepare_fresh_install()
+        result = self.run_activation(fail_probe=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(self.log.read_text().splitlines(), [self.current.name, "probe", "remove " + package_name(version)])
+        self.assertFalse(self.current.with_suffix(".txz.sha256").exists())
+
     def test_upgrade_restarts_only_after_installation(self):
         result = self.run_activation()
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(self.log.read_text().splitlines(), ["stop", self.current.name, "start"])
+        self.assertEqual(self.log.read_text().splitlines(), ["stop", self.current.name, "probe", "start"])
         self.assertFalse(self.legacy.exists())
+
+    def test_failed_worker_probe_rolls_back_before_watcher_start(self):
+        result = self.run_activation(fail_probe=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Restored the previous ImpactGuard package", result.stdout)
+        self.assertEqual(self.log.read_text().splitlines(), ["stop", self.current.name, "probe", self.previous.name, "start"])
+        self.assertEqual(self.active.read_text(), self.previous.name)
+        self.assertFalse(self.current.with_suffix(".txz.sha256").exists())
+
+    def assert_unsafe_path_rolled_back(self):
+        result = self.run_activation()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("worker path or permissions are unsafe", result.stderr)
+        self.assertEqual(self.log.read_text().splitlines(), ["stop", self.current.name, self.previous.name, "start"])
+
+    def test_writable_worker_directory_prevents_probe(self):
+        self.binary.parent.chmod(0o777)
+        self.assert_unsafe_path_rolled_back()
+
+    def test_redirected_worker_directory_prevents_probe(self):
+        target = self.binary.parent.rename(self.root / "alternate")
+        self.binary.parent.symlink_to(target)
+        self.assert_unsafe_path_rolled_back()
+
+    def test_unexpected_executable_mode_prevents_probe(self):
+        self.binary.chmod(0o700)
+        self.assert_unsafe_path_rolled_back()
 
     def test_failed_upgrade_restores_previous_watcher(self):
         result = self.run_activation(fail_install=True)
@@ -355,8 +417,11 @@ class ActivationTest(unittest.TestCase):
         watcher_script = self.root / "verified-watch-script"
         watcher_script.write_bytes(self.watch.read_bytes())
         self.watch.unlink()
+        worker = self.root / "verified-worker"
+        worker.write_bytes(self.binary.read_bytes())
         self.binary.write_text('#!/bin/bash\nprintf "unverified local executable\\n" >> "$IG_FIXTURE_LOG"\nexit 2\n')
         self.upgrade.write_text(self.upgrade.read_text() +
+                                f'install -m 0755 -- {shlex.quote(str(worker))} {shlex.quote(str(self.binary))}\n'
                                 f'install -m 0700 -- {shlex.quote(str(watcher_script))} {shlex.quote(str(self.watch))}\n')
 
         watcher_lock = self.runtime / "host-watch.lock"
@@ -391,7 +456,7 @@ class ActivationTest(unittest.TestCase):
         result = self.run_activation()
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(watcher.wait(timeout=2), 0)
-        self.assertEqual(self.log.read_text().splitlines(), ["verified stop", self.current.name, "start"])
+        self.assertEqual(self.log.read_text().splitlines(), ["verified stop", self.current.name, "probe", "start"])
         self.assertTrue(self.watch.is_file())
 
     def test_missing_stop_script_and_unusable_archive_helper_preserve_installation(self):
@@ -452,7 +517,7 @@ class ActivationTest(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("Restored the previous ImpactGuard package", result.stdout)
         self.assertEqual(self.log.read_text().splitlines(),
-                         ["stop", self.current.name, "start", "stop", self.previous.name, "start"])
+                         ["stop", self.current.name, "probe", "start", "stop", self.previous.name, "start"])
         self.assertEqual(self.active.read_text(), self.previous.name)
         self.assertFalse(self.current.with_suffix(".txz.sha256").exists())
 

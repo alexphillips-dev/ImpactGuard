@@ -140,7 +140,7 @@ async function fetchJSON(url, options, operation) {
         const seconds = Number(response.headers.get('Retry-After'));
         error.noticeDuration = 1000 * (Number.isSafeInteger(seconds) && seconds > 0 ? Math.min(seconds, 60) : defaultRefreshRetrySeconds);
       }
-      if (operation === 'planner-recheck') {
+      if (operation === 'planner-recheck' || (operation === 'diagnostics' && response.status === 503)) {
         const failure = await response.json().catch(() => null);
         error.code = failure?.code;
       }

@@ -244,12 +244,34 @@ elif [[ -e $watcher_lock || -L $watcher_lock ]]; then
     fi
     exec 7>&-
 fi
+# The parent launches as root. Reject writable or redirected install paths,
+# but allow root-only directories without changing their permissions.
+trusted_worker_path() {
+    local directory=${binary%/*} attributes uid mode
+    while [[ -n $directory ]]; do
+        [[ -d $directory && ! -L $directory ]] || return 1
+        attributes=$(stat -c '%u %a' -- "$directory") || return 1
+        read -r uid mode <<< "$attributes"
+        [[ $uid == "$EUID" && $mode =~ ^[0-7]{3,4}$ ]] && (( (8#$mode & 8#022) == 0 )) || return 1
+        directory=${directory%/*}
+    done
+    ordinary "$binary" && [[ -x $binary && $(stat -c '%u:%g:%a:%h' -- "$binary") == '0:0:755:1' ]]
+}
+check_web_worker() {
+    if ! trusted_worker_path; then
+        printf '%s\n' 'ImpactGuard analysis worker path or permissions are unsafe.' >&2
+        return 1
+    fi
+    # Exercise the real privilege drop without opening the previous snapshot.
+    "$binary" web-worker-check 8>&- 9>&-
+}
 watch_attempted=false
 activate() {
     /sbin/upgradepkg --install-new --reinstall "$staged_archive" 8>&- 9>&- &&
-        [[ -x $binary && -f $page ]] &&
+        [[ -f $page ]] &&
         [[ ! -e $legacy_capture && ! -L $legacy_capture ]] &&
         [[ -x $watch && ! -L $watch ]] &&
+        check_web_worker &&
         { watch_attempted=true; "$watch" start 8>&- 9>&-; } &&
         verify_archive "$archive" "$expected" &&
         { [[ $trust_mode != signed ]] || mv -fT -- "$pending_sig" "$archive.sha256.sig"; } &&

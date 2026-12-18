@@ -206,6 +206,7 @@
 - [x] Use the same shield artwork in the ImpactGuard sidebar.
 - [ ] Authenticated WebGUI integration, permissions, read-only backend isolation, CSRF posture, secure same-origin proxy.
 - [x] Dev package uses the native authenticated PHP gateway, fixed local worker, privilege drop and versioned browser assets.
+- [x] [Issue #1](https://github.com/alexphillips-dev/ImpactGuard/issues/1) — Preserve analysis reads through private installation directories and test the privilege drop before watcher startup.
 - [x] Register ImpactGuard in the native main navigation and use the same route for the plugin launch link.
 - [ ] `.plg` + package checksum/signature, safe upgrade/uninstall, boot/persistence, offline reinstall, lab verification.
 - [x] Dev manifest uses SHA-256 and has isolated vendor lifecycle coverage. Live host qualification remains pending.
@@ -233,6 +234,7 @@
 
 ### IG-022 — Sanitized support diagnostics
 
+- [x] Show a fixed worker failure code in the browser-only support file when native Diagnostics cannot run the analysis worker.
 - [x] Show captured consumers beside missing paths and export anonymous, nonduplicated counts by workload category.
 
 - [x] Restore stock Unraid runtime storage state discovery and expose per-path and per-template coverage issues only in the authenticated workspace.

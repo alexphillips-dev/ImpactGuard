@@ -25,7 +25,9 @@
       "items": {"enum": [
         "server_diagnostics_unavailable", "snapshot_unavailable", "capture_or_source_stale", "coverage_incomplete",
         "retained_observations_present", "storage_path_coverage_incomplete", "unresolved_storage_paths_present",
-        "recent_capture_failures", "history_entries_unavailable", "watcher_stale", "storage_revalidation_pending"
+        "recent_capture_failures", "history_entries_unavailable", "watcher_stale", "storage_revalidation_pending",
+        "worker_permission_denied", "worker_executable_missing", "worker_privilege_failed", "worker_timeout",
+        "worker_terminated", "worker_exit_failed", "worker_start_failed", "worker_io_failed"
       ]},
       "maxItems": 11
     },

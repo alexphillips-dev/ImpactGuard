@@ -2392,7 +2392,8 @@ test('impact explorer works with Chromium and the native gateway contract', {tim
           if (request.method !== 'GET' || [...url.searchParams.keys()].join() !== 'route,workspace' ||
               url.searchParams.get('workspace') !== '1') return json(response, {error: 'Unexpected diagnostics request'}, 400);
           diagnosticReads += 1;
-          if (diagnosticMode === 'failure') return json(response, {error: diagnosticsSecret}, 503);
+          if (diagnosticMode === 'failure') return json(response, {error: diagnosticsSecret, code: `worker_${diagnosticsSecret}`}, 503);
+          if (diagnosticMode === 'worker') return json(response, {error: diagnosticsSecret, code: 'worker_permission_denied'}, 503);
           if (diagnosticMode === 'invalid') return json(response, {...diagnosticSummary, sanitized: false});
           if (diagnosticMode === 'invalid-backing') return json(response, {
             ...diagnosticSummary,
@@ -2669,6 +2670,21 @@ test('impact explorer works with Chromium and the native gateway contract', {tim
   assert.doesNotMatch(supportText, /private-scope|target_ids|mount_digest|41225/);
   if (diagnosticFixtureDir) await writeFile(join(diagnosticFixtureDir, 'support-full.json'), supportText);
 
+  diagnosticMode = 'worker';
+  await evaluate("document.querySelector('#diagnostic-reload').click()");
+  await waitFor("document.querySelector('#diagnostic-status').textContent.includes('worker_permission_denied')", 'Worker code missing');
+  const workerStatus = await state("document.querySelector('#diagnostic-status').textContent");
+  assert.match(workerStatus, /Server diagnostics are unavailable/);
+  assert.doesNotMatch(workerStatus, new RegExp(diagnosticsSecret));
+  await evaluate("document.querySelector('#diagnostic-download').click()");
+  const workerFallback = JSON.parse(await evaluate('window.downloadedReport.text()'));
+  assert.equal(workerFallback.server_status, 'unavailable');
+  assert.equal(workerFallback.server, null);
+  assert.deepEqual(workerFallback.checks, ['server_diagnostics_unavailable', 'worker_permission_denied']);
+  assert.deepEqual(workerFallback, JSON.parse(await state("document.querySelector('#diagnostic-preview').textContent")));
+  assert.doesNotMatch(JSON.stringify(workerFallback), new RegExp(diagnosticsSecret));
+  if (diagnosticFixtureDir) await writeFile(join(diagnosticFixtureDir, 'support-browser-only.json'), JSON.stringify(workerFallback));
+
   diagnosticMode = 'failure';
   await evaluate("document.querySelector('#diagnostic-reload').click()");
   await waitFor("document.querySelector('#diagnostic-status').textContent.includes('Server diagnostics are unavailable')", 'Diagnostics failure fallback did not render');
@@ -2685,7 +2701,7 @@ test('impact explorer works with Chromium and the native gateway contract', {tim
   assert.ok(fallback.browser.operations.some(event => event.operation === 'diagnostics' && event.outcome === 'http_error' && event.http_status === 503));
   assert.doesNotMatch(JSON.stringify(fallback), new RegExp(diagnosticsSecret));
   assert.deepEqual(fallback.checks, ['server_diagnostics_unavailable']);
-  if (diagnosticFixtureDir) await writeFile(join(diagnosticFixtureDir, 'support-browser-only.json'), JSON.stringify(fallback));
+  assert.doesNotMatch(await state("document.querySelector('#diagnostic-status').textContent"), /worker_/);
 
   diagnosticMode = 'invalid';
   await evaluate("document.querySelector('#diagnostic-reload').click()");
@@ -2694,6 +2710,7 @@ test('impact explorer works with Chromium and the native gateway contract', {tim
   await evaluate("document.querySelector('#diagnostic-reload').click()");
   await waitFor("document.querySelector('#diagnostic-status').textContent.includes('ready')", 'Diagnostics could not recover after reload');
   const invalidBacking = JSON.parse(await state("document.querySelector('#diagnostic-preview').textContent"));
+  assert.equal(invalidBacking.checks.some(check => check.startsWith('worker_')), false);
   assert.equal(Object.hasOwn(invalidBacking.server.inventory, 'storage_possible_backing'), false);
   assert.doesNotMatch(await state("document.querySelector('#diagnostic-summary').textContent"), /with possible backing/);
   diagnosticMode = 'legacy';

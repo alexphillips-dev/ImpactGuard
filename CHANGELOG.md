@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026.12.18.01 — Restore analysis reads under private directories
+
+The Dependency Map can load when a parent installation directory is restricted. Installation now checks worker startup, and Diagnostics can report a sanitized failure code. See the [release notes](docs/releases/2026.12.18.01.md).
+
 ## 2026.12.10.01 — First stable release
 
 ImpactGuard is available on the stable Unraid channel with the Dependency Map, Maintenance Planner, History, Findings, Diagnostics, and evidence-backed reports. See the [full release notes](docs/releases/2026.12.10.01.md).
